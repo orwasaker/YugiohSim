@@ -764,7 +764,7 @@ func play_visual_events(events: Array) -> void:
 					damage_cost_landed_at = DuelAnimationClock.now_usec()
 			"random_hand_selection":
 				var following: Dictionary = events[event_index + 1] if event_index + 1 < events.size() else {}
-				var discard_follows := following.get("type") == "discard" and int(following.get("player", -1)) == seat
+				var discard_follows: bool = following.get("type") == "discard" and int(following.get("player", -1)) == seat
 				await animate_random_hand_selection(seat, event.slots, discard_follows)
 			"spell_arrive", "spell_activate", "spell_to_grave":
 				await animate_spell(event, seat)
