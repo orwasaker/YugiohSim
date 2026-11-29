@@ -2344,8 +2344,10 @@ func set_deck_top(seat: int, card) -> void:
 func reveal_deck_top(seat: int, card: Dictionary, followed_by_draw: bool) -> void:
 	var face: TextureRect = pile_art["deck:%d" % seat]
 	var previous := face.texture
-	set_deck_top(seat, card)
-	await get_tree().create_timer(0.65 * effects.playback_scale).timeout
+	var revealed := deck_card_texture(card)
+	if revealed != null:
+		await effects.turn_card(face, revealed, face.rotation, 0.290, Callable(), 0.290, true)
+	await get_tree().create_timer(0.360 * effects.playback_scale).timeout
 	if not followed_by_draw:
 		face.texture = previous
 
