@@ -563,7 +563,7 @@ class PlayableDuel:
                 elif self.equip_preview is not None and self.equip_preview["card"]["id"] == code and self.equip_preview["player"] == player:
                     # Already presented before the native target-selection prompt.
                     pass
-                elif self.is_self_equip_candidate(code, location):
+                elif location == LOCATION_HAND and self.is_self_equip_candidate(code, location):
                     # Wait for the authoritative move into a backrow slot. A self-equipping
                     # monster flashes in that slot, not in the hand/monster zone.
                     self.deferred_equip_activations[chain_id] = self.monster_activation_event(
@@ -1111,6 +1111,9 @@ class PlayableDuel:
                 self.record(kind, body)
                 if self.result:
                     return self.snapshot()
+            if status == CONTINUE and any(event["type"] == "turn" for event in self.visual_events):
+                # Publish the completed End Phase resets before the next turn's actions.
+                return self.snapshot()
             if status != AWAITING:
                 if status == CONTINUE:
                     continue
@@ -1498,7 +1501,7 @@ class PlayableDuel:
         response = action_response(raw, slots if player == 0 else choice.slots)
         if choice.action in ("activate", "chain"):
             self.activating_code = raw.code
-            if raw.origin and self.is_self_equip_candidate(raw.code, raw.origin[1]):
+            if raw.origin and raw.origin[1] == LOCATION_HAND and self.is_self_equip_candidate(raw.code, raw.origin[1]):
                 self.equip_activation_offer = self.monster_activation_event(raw.code, player, raw.origin[1], raw.origin[2])
                 self.equip_activation_offer.pop("type", None)
         if (choice.action in ("activate", "chain") and raw.origin and raw.origin[1] == LOCATION_HAND
