@@ -200,6 +200,7 @@ class PlayableDuel:
         self.revived_slots = set()
         self.decks_reversed = False
         self.visible_deck_cards = ({}, {})
+        self.cyber_revealed = [None, None]
         self.revealed_hands = ({}, {})
         self.deck_sizes = [len(deck) for deck in orders]
         self.banished = ([], [])
@@ -340,7 +341,11 @@ class PlayableDuel:
                                                "elapsed_turns": value})
         elif kind == CONFIRM_DECK_TOP:
             player, count = unpack_from("<BI", body)
-            if count:
+            if self.resolving_code == 34124316:
+                # The native script confirms a group, but the presentation
+                # reveals individual cards when their actual destination is known.
+                pass
+            elif count:
                 code, = unpack_from("<I", body, 5)
                 card = self.decks_visible_card(code)
                 if card is not None:
@@ -611,6 +616,7 @@ class PlayableDuel:
                         self.activated_fields[seat] = code
                         self.new_field = (seat, code)
         elif kind == CHAIN_END:
+            self.cyber_revealed = [None, None]
             self.equip_activation_offer = None
             self.equip_preview = None
             for chain_id in tuple(self.deferred_equip_activations):
@@ -677,6 +683,10 @@ class PlayableDuel:
                 self.record_position(player, slot, pos, "flip_summon", opening_stats=True)
         elif kind == MOVE:
             code, old_player, old_location, slot, previous, player, location, new_slot, pos, reason = move
+            cyber_departure = self.resolving_code == 34124316 and old_location == LOCATION_DECK and location in (LOCATION_MZONE, LOCATION_HAND, LOCATION_GRAVE)
+            if cyber_departure:
+                self.reveal_cyber_card(old_player, code)
+                self.cyber_revealed[old_player] = None
             backrow_move = location == LOCATION_SZONE and (old_player, old_location, slot) != (player, location, new_slot)
             # Match the actual moving monster to its own resolving chain, never just the card type.
             activation = self.take_equip_activation(code, old_player, old_location, slot)
@@ -686,7 +696,7 @@ class PlayableDuel:
             if activation is not None and (not backrow_move or not pos & FACE_UP):
                 self.visual_events.append(activation)
                 activation = None
-            visible_deck_source = (old_location == LOCATION_DECK and slot == self.deck_sizes[old_player] - 1
+            visible_deck_source = cyber_departure or (old_location == LOCATION_DECK and slot == self.deck_sizes[old_player] - 1
                                    and self.visible_deck_cards[old_player].get(0) == code)
             if old_location == LOCATION_DECK:
                 self.deck_sizes[old_player] -= 1
@@ -903,7 +913,7 @@ class PlayableDuel:
                          "old_location": old_location, "start_index": new_slot,
                          "card": self.describe(state.hands[player][new_slot]) if player == 0 or self.debug_mode else None,
                          "source_card": self.describe(state.hands[player][new_slot])
-                         if old_location == LOCATION_GRAVE else None}
+                         if old_location == LOCATION_GRAVE or cyber_departure else None}
                 if old_location == LOCATION_GRAVE:
                     grave = state.graves[old_player]
                     event.update(grave_player=old_player, grave_count=len(grave),
@@ -1003,6 +1013,15 @@ class PlayableDuel:
                 event["source_card"] = self.decks_visible_card(code)
         self.visual_events.append(event)
 
+    def reveal_cyber_card(self, player, code):
+        if self.cyber_revealed[player] == code:
+            return
+        card = self.decks_visible_card(code)
+        if card is not None:
+            self.cyber_revealed[player] = code
+            self.visual_events.append({"type": "deck_reveal", "player": player, "card": card,
+                                       "keep_visible": True})
+
     def decks_visible_card(self, code):
         card = self.state.cards.get(code)
         return self.describe(card) if card is not None else None
@@ -1063,6 +1082,8 @@ class PlayableDuel:
                 raise RuntimeError("The engine requested a response without a prompt.")
             kind, body = batch[-1]
             player, actions = decode_prompt(kind, body, include_cancel=True)
+            if kind == SELECT_POSITION and self.resolving_code == 34124316 and actions:
+                self.reveal_cyber_card(player, actions[0].code)
             if kind == PLACE and self.has_field_tribute_picks():
                 index = -1 if self.special_summon_pending else 0
                 seat, _, slot = self.summon_tribute_picks[index]
@@ -1689,7 +1710,7 @@ class PlayableDuel:
                              "card": self.describe(self.state.cards[code]) if face_up or seat == 0 else None}
                             for slot, (code, face_up) in row.items()] for seat, row in enumerate(self.spells)],
                 "lp": [view.life, view.opposing_life], "deck_counts": [self.count(p, LOCATION_DECK) for p in (0, 1)],
-                "deck_tops": [self.deck_top(p) for p in (0, 1)],
+                "deck_tops": [self.decks_visible_card(self.cyber_revealed[p]) or self.deck_top(p) for p in (0, 1)],
                 "field_scene": self.field_scene,
                 "field_assets": asset_queue,
                 "extra_counts": extra_counts,
