@@ -763,7 +763,9 @@ func play_visual_events(events: Array) -> void:
 				if not effects.pending_damage.is_empty():
 					damage_cost_landed_at = DuelAnimationClock.now_usec()
 			"random_hand_selection":
-				await animate_random_hand_selection(seat, event.slots)
+				var following: Dictionary = events[event_index + 1] if event_index + 1 < events.size() else {}
+				var discard_follows := following.get("type") == "discard" and int(following.get("player", -1)) == seat
+				await animate_random_hand_selection(seat, event.slots, discard_follows)
 			"spell_arrive", "spell_activate", "spell_to_grave":
 				await animate_spell(event, seat)
 			"backrow_transfer":
@@ -1364,7 +1366,7 @@ func animate_fusion_material(event: Dictionary, arrival: Dictionary) -> int:
 	return landed_at
 
 
-func animate_random_hand_selection(seat: int, slots: Array) -> void:
+func animate_random_hand_selection(seat: int, slots: Array, hold_for_discard := false) -> void:
 	var strip := hand_strip if seat == 0 else opposing_hand_strip
 	var selection := {}
 	for slot in slots:
@@ -1378,7 +1380,7 @@ func animate_random_hand_selection(seat: int, slots: Array) -> void:
 			if selection.has(index):
 				picked.append(art)
 	cards.sort_custom(func(a, b): return a.global_position.x < b.global_position.x)
-	await effects.show_random_hand_selection(cards, picked, seat)
+	await effects.show_random_hand_selection(cards, picked, seat, hold_for_discard)
 
 
 func advance_grave_pile(event: Dictionary, skip_stale := false) -> void:
