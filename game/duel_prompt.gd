@@ -2,7 +2,7 @@ extends Control
 
 signal answered(accepted: bool)
 
-enum Mode { YES_NO, OK, PICK_CARD, NOTICE, COIN, POSITION }
+enum Mode { YES_NO, OK, PICK_CARD, NOTICE, COIN, POSITION, SELECT_OPTION }
 
 const DuelArt = preload("res://duel_art.gd")
 const OPEN_TIME := 0.233
@@ -31,6 +31,13 @@ var mode := Mode.YES_NO
 var choices: ItemList
 var picked_index := -1
 var discard_markers: Array[TextureRect] = []
+var effect_rows: Array[TextureButton] = []
+var effect_planets: Array[TextureRect] = []
+var effect_highlights: Array[Texture2D] = []
+var planet_frames: Array[Texture2D] = []
+var effect_row_idle: Texture2D
+var effect_scroll: ScrollContainer
+var effect_labels: Array[Label] = []
 
 
 func setup(board: Control, art: DuelArt, question: String, time_scale: float, prompt_mode: Mode,
@@ -47,11 +54,14 @@ func setup(board: Control, art: DuelArt, question: String, time_scale: float, pr
 	var top := art.bitmap("dialog/win_top")
 	var middle := art.bitmap("dialog/win_mid")
 	var single_button := mode != Mode.YES_NO
-	var blank_bottom := mode in [Mode.NOTICE, Mode.COIN, Mode.POSITION]
+	var blank_bottom := mode in [Mode.NOTICE, Mode.COIN, Mode.POSITION, Mode.SELECT_OPTION]
 	var bottom_file := "win_bot_non" if blank_bottom else ("win_bot_ok_e" if single_button else "win_bot_yes_e")
 	var bottom := art.bitmap("dialog/" + bottom_file)
 	var top_height := float(top.get_height()) if top != null else 48.0
 	var bottom_height := float(bottom.get_height()) if bottom != null else 119.0
+	var prompt_font := SystemFont.new()
+	prompt_font.font_names = PackedStringArray(["Tahoma", "Arial", "Liberation Sans"])
+	message.add_theme_font_override("normal_font", prompt_font)
 	message.add_theme_font_size_override("normal_font_size", 15)
 	message.add_theme_color_override("default_color", Color("#fff5de"))
 	message.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.75))
@@ -67,7 +77,7 @@ func setup(board: Control, art: DuelArt, question: String, time_scale: float, pr
 	var text_width := FRAME_WIDTH - 46.0
 	var text_height := message.get_theme_font("normal_font").get_multiline_string_size(message.get_parsed_text(),
 		HORIZONTAL_ALIGNMENT_LEFT, text_width, 15).y
-	var list_height := minf(entries.size(), 6) * 24.0 if mode == Mode.PICK_CARD else 0.0
+	var list_height := minf(entries.size(), 6) * 24.0 if mode in [Mode.PICK_CARD, Mode.SELECT_OPTION] else 0.0
 	var mid_height := maxf(MID_MIN, ceilf(text_height) + 15.0) + list_height
 	if mode == Mode.POSITION:
 		mid_height += 78.0
@@ -79,7 +89,7 @@ func setup(board: Control, art: DuelArt, question: String, time_scale: float, pr
 	backing.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	backing.position = Vector2(15.0, top_height - 2.0)
 	backing.size = Vector2(FRAME_WIDTH - 30.0, ceilf(text_height) + 11.0 + (36.0 if discard_count > 0 else 0.0))
-	if mode == Mode.POSITION:
+	if mode in [Mode.POSITION, Mode.SELECT_OPTION]:
 		backing.size.y = bottom_y - backing.position.y
 	frame.add_child(backing)
 	var border := TextureRect.new()
@@ -114,6 +124,8 @@ func setup(board: Control, art: DuelArt, question: String, time_scale: float, pr
 		choices.item_selected.connect(func(_index: int): options[0].disabled = false)
 		choices.item_activated.connect(func(_index: int): choose(true))
 		frame.add_child(choices)
+	if mode == Mode.SELECT_OPTION:
+		build_effect_options(art, entries, top_height + maxf(MID_MIN, ceilf(text_height) + 15.0), list_height, prompt_font)
 	var stems := [] if blank_bottom else (["ok"] if single_button else ["yes", "no"])
 	for index in range(stems.size()):
 		var stem: String = stems[index]
@@ -190,6 +202,85 @@ func setup(board: Control, art: DuelArt, question: String, time_scale: float, pr
 	_process(0.0)
 
 
+func build_effect_options(art: DuelArt, entries: Array[String], y: float, height: float, font: Font) -> void:
+	effect_row_idle = art.bitmap("dialog/3taku_off", Color.BLACK)
+	for index in range(6):
+		effect_highlights.append(art.crop("dialog/3taku_on", Rect2(0, index * 22, 299, 22), Color.BLACK))
+	for index in range(12):
+		planet_frames.append(art.crop("dialog/planet", Rect2(index * 26, 0, 26, 26), Color.BLACK))
+	effect_scroll = ScrollContainer.new()
+	effect_scroll.position = Vector2(21.5, y)
+	effect_scroll.size = Vector2(325, height)
+	effect_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	effect_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO if entries.size() > 6 else ScrollContainer.SCROLL_MODE_DISABLED
+	frame.add_child(effect_scroll)
+	var rows := VBoxContainer.new()
+	rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rows.add_theme_constant_override("separation", 4)
+	effect_scroll.add_child(rows)
+	for index in range(entries.size()):
+		var button := TextureButton.new()
+		button.name = "EffectOption%d" % index
+		button.accessibility_name = entries[index]
+		button.ignore_texture_size = true
+		button.stretch_mode = TextureButton.STRETCH_SCALE
+		button.texture_normal = effect_row_idle
+		button.texture_disabled = effect_row_idle
+		button.custom_minimum_size = Vector2(0, 20)
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		button.focus_mode = Control.FOCUS_NONE
+		button.disabled = true
+		rows.add_child(button)
+		var label := Label.new()
+		label.text = entries[index]
+		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		label.add_theme_font_override("font", font)
+		label.add_theme_font_size_override("font_size", 13)
+		label.add_theme_color_override("font_color", Color.WHITE)
+		label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		button.tooltip_text = entries[index]
+		button.add_child(label)
+		label.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		label.offset_left = 22
+		label.offset_right = -22
+		var planet := TextureRect.new()
+		planet.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		planet.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		planet.position = Vector2(-3, -3)
+		planet.size = Vector2(26, 26)
+		planet.hide()
+		button.add_child(planet)
+		button.pressed.connect(pick_effect_option.bind(index))
+		effect_rows.append(button)
+		effect_planets.append(planet)
+		effect_labels.append(label)
+
+
+func pick_effect_option(index: int) -> void:
+	if picked_at >= 0 or effect_rows[index].disabled:
+		return
+	picked_index = index
+	answer = true
+	picked_at = DuelAnimationClock.now_usec()
+	for row in effect_rows:
+		row.disabled = true
+
+
+func animate_effect_options(age: float) -> void:
+	var tick := maxi(0, floori(age / 0.067))
+	for index in range(effect_rows.size()):
+		var row := effect_rows[index]
+		row.disabled = age < OPEN_TIME or picked_at >= 0
+		var lit := (row.is_hovered() and not row.disabled) or picked_index == index
+		var texture := effect_highlights[tick % 6] if lit else effect_row_idle
+		row.texture_normal = texture
+		row.texture_disabled = texture
+		effect_planets[index].visible = lit
+		effect_planets[index].texture = planet_frames[tick % 12]
+
+
 func compose_border(top: Texture2D, middle: Texture2D, bottom: Texture2D, bottom_y: int) -> Texture2D:
 	if top == null or middle == null or bottom == null:
 		return null
@@ -215,7 +306,7 @@ func compose_border(top: Texture2D, middle: Texture2D, bottom: Texture2D, bottom
 
 
 func _input(event: InputEvent) -> void:
-	if mode in [Mode.NOTICE, Mode.POSITION]:
+	if mode in [Mode.NOTICE, Mode.POSITION, Mode.SELECT_OPTION]:
 		return
 	if mode == Mode.COIN:
 		if event is InputEventKey and event.pressed and not event.echo and event.keycode in [KEY_H, KEY_T]:
@@ -292,6 +383,8 @@ func _process(_delta: float) -> void:
 	frame.position = center - frame.pivot_offset
 	var open_fraction := smoothstep(0.09, OPEN_TIME, age)
 	frame.scale = Vector2(lerpf(0.012, 1.0, open_fraction), lerpf(1.56, 1.0, open_fraction)) * zoom
+	if mode == Mode.SELECT_OPTION:
+		animate_effect_options(age)
 	if picked_at < 0:
 		message.visible_characters = maxi(0, floori((age - OPEN_TIME) * TEXT_RATE))
 		if age >= OPEN_TIME and not options.is_empty() and options[0].disabled and (choices == null or choices.is_anything_selected()):
@@ -299,6 +392,12 @@ func _process(_delta: float) -> void:
 				option.disabled = false
 	else:
 		var close_age := (now - picked_at) / (1000000.0 * timing)
+		if mode == Mode.SELECT_OPTION:
+			if close_age < POSITION_FLASH_TIME:
+				return
+			message.visible_characters = 0
+			effect_scroll.hide()
+			close_age -= POSITION_FLASH_TIME
 		if mode == Mode.POSITION:
 			if close_age < POSITION_FLASH_TIME:
 				var lit := int(close_age / POSITION_FLASH_STEP) % 2 == 1
