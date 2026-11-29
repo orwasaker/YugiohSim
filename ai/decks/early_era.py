@@ -4,7 +4,7 @@ from ai.decks.beatdown import score_choices as combat, ScoredChoice
 from ai.decks.yugi_set1 import score_choices as yugi
 from ai.early_effects import effect_score, monster_value, hand_value
 from ai.evaluation import strongest_attack, attack_power
-from ai.predictive import plan, EQUIPS, REBORN, CONTROL, POLY, RITUAL, BOARD, MESSAGES, TRAPS, FLIPS, FUSIONS
+from ai.predictive import plan, initial, evaluate, equip_transition, EQUIPS, REBORN, CONTROL, POLY, RITUAL, BOARD, MESSAGES, TRAPS, FLIPS, FUSIONS
 
 SEARCHERS={26202165,78010363,83011277,83011278,95178994,23401839,57617178}
 RECOVERY={31560081,28933734}
@@ -70,9 +70,12 @@ def tactical(c,v,profile,mandatory):
             if a=="reposition" and any(m.slot==c.slot and not m.face_up for m in v.own):return 55
         if a=="normal_summon" and code==93013676 and any(x.code in EQUIPS for x in v.hand):return 65
     if a=="equip_target" and card:
-        if v.effect_code==22046459:
-            benefit=card.attack if v.life<v.opposing_life else -card.attack/2 if v.life>v.opposing_life else 0
-            return (-benefit if c.opposing_target else benefit)/100
+        if v.effect_code in EQUIPS:
+            state=initial(v)
+            row=state.opp if c.opposing_target else state.own
+            target=next((m for m in row if m.slot==c.slot and m.card),None)
+            if target:
+                return 20*(evaluate(equip_transition(state,v.effect_code,target,c.opposing_target),profile)-evaluate(state,profile))
         return (-80 if c.opposing_target else 40)+card.attack/100+(25 if code==93013676 else 0)
     if a in ("search_card","grave_target") and card:
         return utility(card,v,profile)+(card.attack/120 if a=="grave_target" else 0)
@@ -105,7 +108,13 @@ def score_choices(view,choices,profile,planning=False):
             pass
         key=(c.action,c.card.code if c.card else c.source_code)
         if key in predictions:
-            parts["predicted_sequence"]=max(-30,min(80,predictions[key]*7))
+            gain=predictions[key]
+            if c.action=="activate":
+                # A modeled optional activation must earn its cost against
+                # waiting; legacy heuristics cannot force a negative-value play.
+                parts={"predicted_sequence":max(-100,min(150,gain*24-2))}
+            else:
+                parts["predicted_sequence"]=max(-30,min(80,gain*7))
         if c.action=="discard_group":parts={"discard":-sum(utility(view.hand[i],view,profile) for i in c.slots)}
         if c.action=="tribute_group":parts={"tribute":sum(100 if m.slot in view.stolen_slots else -utility(m.card,view,profile) for m in view.own if m.slot in c.slots)}
         if c.action=="effect_group":parts={"cost":-sum(utility(m.card,view,profile) for m in view.own if m.slot in c.slots)}
