@@ -894,6 +894,8 @@ class PlayableDuel:
                     event = {"type": "tribute" if tribute else "destroy", "player": old_player, "slot": slot,
                              "grave_player": player, "grave_count": len(state.graves[player]),
                              "card": card, "attack": bool(previous & IN_ATTACK), "battle": battle}
+                    if battle and len(self.battle_defeats) == 2:
+                        event["mutual_battle"] = [list(location) for location in sorted(self.battle_defeats)]
                     material = (old_player, old_location, slot)
                     if tribute and material in self.summon_tribute_picks:
                         event["tribute_order"] = self.summon_tribute_picks.index(material)
