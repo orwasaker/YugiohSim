@@ -172,12 +172,34 @@ local function refresh_flip_locks()
     end
 end
 
+-- Native activation checks inspect STATUS_SET_TURN directly. Preserve the
+-- lock for the same card instance so disabling Debug restores normal rules.
+local backrow_locks = {}
+local function refresh_backrow_locks()
+    local turn = Duel.GetTurnCount()
+    for card,saved in pairs(backrow_locks) do
+        local same = card:IsLocation(LOCATION_SZONE) and card:GetFieldID()==saved.id and card:IsFacedown()
+        if not same or saved.turn~=turn or not enabled or card:GetControler()~=0 then
+            if same and saved.turn==turn then card:SetStatus(STATUS_SET_TURN,true) end
+            backrow_locks[card]=nil
+        end
+    end
+    if not enabled then return end
+    for card in aux.Next(Duel.GetFieldGroup(0,LOCATION_SZONE,0)) do
+        if card:IsFacedown() and (card:IsType(TYPE_TRAP) or card:IsType(TYPE_QUICKPLAY)) and card:IsStatus(STATUS_SET_TURN) then
+            backrow_locks[card]={turn=turn,id=card:GetFieldID()}
+            card:SetStatus(STATUS_SET_TURN,false)
+        end
+    end
+end
+
 local adjust = Effect.GlobalEffect()
 adjust:SetType(EFFECT_TYPE_FIELD | EFFECT_TYPE_CONTINUOUS)
 adjust:SetCode(EVENT_ADJUST)
 adjust:SetOperation(function()
     if enabled then refresh_limits() end
     refresh_flip_locks()
+    refresh_backrow_locks()
 end)
 Duel.RegisterEffect(adjust, 0)
 
@@ -226,6 +248,7 @@ add_command(0x59530001, function() return not enabled end, function()
     end
     refresh_limits()
     refresh_flip_locks()
+    refresh_backrow_locks()
 end)
 
 add_command(0x59530002, function() return enabled end, function()
@@ -236,6 +259,7 @@ add_command(0x59530002, function() return enabled end, function()
     activation_permissions = {}
     refresh_limits()
     refresh_flip_locks()
+    refresh_backrow_locks()
 end)
 
 local function add_pile_command(description, location)
