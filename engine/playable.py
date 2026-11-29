@@ -1110,23 +1110,19 @@ class PlayableDuel:
                     self.identifier += 1
                     self.waiting = (kind, actions, choices, available)
                     return self.snapshot()
-                damage_effects = [choice for choice in choices if choice.action == "chain"
-                                  and self.damage_calculation and actions[choice.index].code in self.resources.cards]
-                if damage_effects:
-                    available = [self.present(choice, actions[choice.index]) for choice in choices
-                                 if choice in damage_effects or choice.action == "pass_chain"]
-                    self.identifier += 1
-                    self.waiting = (kind, actions, choices, available)
-                    return self.snapshot()
+                # MSG_SELECT_CHAIN begins with player, special-count, forced.
+                # Preserve native timing and let the UI choose its response policy.
+                pass_choice = next((choice for choice in choices if choice.action == "pass_chain"), None)
                 player_chains = [choice for choice in choices if choice.action == "chain"
-                                 and actions[choice.index].code in self.resources.cards
-                                 and (actions[choice.index].origin[1] == LOCATION_HAND
-                                      or (actions[choice.index].origin[1] == LOCATION_SZONE
-                                          and self.resources.cards[actions[choice.index].code].type & 0x6))]
-                if player_chains:
+                                 and actions[choice.index].code in self.resources.cards]
+                if pass_choice is not None:
+                    if not player_chains:
+                        self.respond(player, pass_choice, actions[pass_choice.index])
+                        continue
                     available = [self.present(choice, actions[choice.index]) for choice in player_chains]
-                    available.extend(self.present(choice, actions[choice.index]) for choice in choices
-                                     if choice.action == "pass_chain")
+                    passing = self.present(pass_choice, actions[pass_choice.index])
+                    passing["chain_special_count"] = body[1]
+                    available.append(passing)
                     self.identifier += 1
                     self.waiting = (kind, actions, choices, available)
                     return self.snapshot()
@@ -1242,8 +1238,8 @@ class PlayableDuel:
             presented["number"] = action.code
         if choice.action == "sort_deck" and self.resolving_code == BIG_EYE:
             presented["partial"] = True
-        if choice.action == "chain" and self.damage_calculation and action.code in self.resources.cards:
-            presented["damage_calculation"] = True
+        if choice.action == "chain" and action.code in self.resources.cards:
+            presented["damage_calculation"] = self.damage_calculation
             presented["card_id"] = action.code
             presented["card_name"] = self.resources.cards[action.code].name
         if choice.action == "yes" and action.origin is not None and action.code in self.resources.cards:
