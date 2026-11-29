@@ -782,6 +782,8 @@ func play_visual_events(events: Array) -> void:
 					while deck_send_end < events.size() and is_deck_send(events[deck_send_end]):
 						deck_send_end += 1
 					await animate_deck_sends(events.slice(event_index, deck_send_end))
+				elif bool(event.get("ritual_material", false)) and int(event.location) in [2, 4]:
+					await animate_ritual_banish(event)
 				else:
 					await animate_banish(event, bool(banish_targets.get(Vector2i(seat, int(event.slot)), false)))
 			"banish_count":
@@ -1563,6 +1565,32 @@ func finish_deck_banish(flight: TextureRect, center: Vector2, height: float, eve
 		if meter.text.to_int() == count:
 			set_banish_button_flash(owner, lit))
 	entries[0] -= 1
+
+
+func animate_ritual_banish(event: Dictionary) -> void:
+	var seat := int(event.player)
+	var owner := int(event.owner)
+	var slot := int(event.slot)
+	var source := effect_target_art([seat, int(event.location), slot])
+	if int(event.location) == 4:
+		cancel_stat_change(seat, slot)
+		var tile: Control = ui_buttons.get("field:%d:%d" % [seat, slot])
+		if source != null and tile != null:
+			var caption := tile.find_child("CardCaption", true, false) as Control
+			await effects.send_tribute(tribute_key([seat,4,slot]), source, caption,
+				present_banish_landing.bind(event), tribute_spin_lead(0,1))
+		else:
+			present_banish_landing(event)
+		return
+	var face := card_texture(event.card) if event.card != null else card_back
+	var texture := source.texture if source != null and source.texture != null else card_back
+	var origin := effects.center_of(source) if source != null else hand_card_point(seat, slot)
+	var marker: TextureButton = banish_markers[owner]
+	var hand_size := source.size if source != null else portrait_card_size(Vector2(HAND_CARD_SIZE.x, hand_art_height()))
+	var landing_size := field_picture_size(monster_picture_bounds(ui_buttons["field:%d:0" % owner]))
+	await effects.move_hand_to_pile(texture, face, origin, effects.center_of(marker), hand_size, landing_size,
+		monster_card_angle(seat,true), monster_card_angle(owner,true), hand_departure(seat,slot))
+	present_banish_landing(event)
 
 
 func animate_banish(event: Dictionary, targeted := false) -> void:
@@ -3484,6 +3512,7 @@ func card_tile(parent: Control, card, facedown: bool, stance: String, dimensions
 		var pick_from_hand := (card_choices.any(func(choice): return choice.action == "hand_to_deck_target")
 			or (in_hand and group_available and not find_action("hand_to_deck_group").is_empty()))
 		tile.set_meta("PassiveInspectCard", card)
+		tile.set_meta("HoverLocation", location)
 		add_hover_corners(tile, artwork, owner, not fusion_selected and not tribute_selected and
 			(pick_from_hand or (not in_hand and (not card_choices.is_empty() or group_available))))
 	if (not stance.is_empty() and int(location[0]) == int(snapshot.turn_player) and int(location[1]) == 4
@@ -3557,13 +3586,15 @@ func add_hover_corners(tile: Button, artwork: TextureRect, owner: int, interacti
 	tile.mouse_entered.connect(func():
 		if artwork != direct_attack_art and artwork.texture != null:
 			corners.show()
-			if interactive and not tile.disabled:
+			var can_act := interactive
+			if tile.has_meta("HoverLocation") and not find_action("select_sum").is_empty():
+				can_act = group_slot_available(tile.get_meta("HoverLocation"))
+			if can_act and not tile.disabled:
 				set_hover_glow(artwork, true, browsing))
 	tile.mouse_exited.connect(func():
 		if artwork != direct_attack_art:
 			corners.hide()
-			if interactive:
-				set_hover_glow(artwork, false))
+			set_hover_glow(artwork, false))
 
 
 func update_list_background_hover() -> void:
@@ -4412,21 +4443,6 @@ func sum_material_available(choice: Dictionary, index: int) -> bool:
 			func(i): return sum_group_contains(group, int(i))))
 
 
-func refresh_sum_material_highlights(choice: Dictionary) -> void:
-	for index in range(choice.targets.size()):
-		var location: Array = choice.targets[index]
-		if int(location[1]) not in [2, 4, 8]:
-			continue
-		var art := effect_target_art(location)
-		if art == null:
-			continue
-		var available := sum_material_available(choice, index)
-		art.self_modulate = CARD_HOVER_GLOW if available else Color.WHITE
-		var corners := art.get_node_or_null("OwnerHoverCorners") as Control
-		if corners != null:
-			corners.visible = available
-
-
 func sum_material_at_point(choice: Dictionary, point: Vector2) -> int:
 	# Use the actual displayed artwork bounds, even under the notice frame.
 	var best := -1
@@ -4459,7 +4475,6 @@ func show_ritual_requirement(choice: Dictionary) -> void:
 	if not choice.has("ritual"):
 		question = "Select materials to satisfy the required " + requirement + "."
 	open_prompt_window(question, DuelPrompt.Mode.NOTICE, Callable(), Callable(), [], 0, [], choice)
-	refresh_sum_material_highlights(choice)
 	if choice.targets.any(func(location): return int(location[1]) not in [2,4,8]):
 		var labels: Array = choice.cards
 		open_deck_card_list(labels, {"locations": choice.targets,
@@ -4481,14 +4496,6 @@ func pick_sum_material(choice: Dictionary, index: int) -> void:
 		total += int(choice.values[i])
 	if is_instance_valid(prompt_window) and is_instance_valid(prompt_window.ritual_progress):
 		prompt_window.ritual_progress.set_amount(total)
-	var location: Array = choice.targets[index]
-	var source := effect_target_art(location)
-	if source != null:
-		if ritual_selected.has(index):
-			effects.mark_tribute("ritual:%d" % index, source)
-		else:
-			effects.clear_tribute_marker("ritual:%d" % index)
-	refresh_sum_material_highlights(choice)
 	if choice.valid_groups.any(func(group): return group.size() == ritual_selected.size() and ritual_selected.all(func(i): return sum_group_contains(group, int(i)))):
 		playing_animation = true
 		await get_tree().create_timer(0.35 * effects.playback_scale).timeout
