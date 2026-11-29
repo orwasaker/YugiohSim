@@ -1351,15 +1351,16 @@ func animate_hand_shuffle(seat: int) -> void:
 			resting.append(card.position)
 	if cards.size() < 2:
 		return
-	# PoC slides the entire hand past the screen edge and brings it back.
-	# Half of the approximately 1.2 second reference window.
-	var offset := Vector2(0, (HAND_CARD_SIZE.y + HAND_HOVER_GUTTER) * (1 if seat == 0 else -1))
+	# Each card converges on a shared off-screen point, then fans out.
+	var center_x: float = (resting[0].x + resting.back().x) * 0.5
+	var center_y: float = resting[0].y + (HAND_CARD_SIZE.y + HAND_HOVER_GUTTER) * (1 if seat == 0 else -1)
+	var convergence := Vector2(center_x, center_y)
 	instructions.text = "Shuffling hand…"
 	effects.sfx.play(&"card_move")
 	await effects.play_timeline(0.150 * effects.playback_scale, func(seconds: float):
 		var progress := smoothstep(0.0, 0.150 * effects.playback_scale, seconds)
 		for index in range(cards.size()):
-			cards[index].position = resting[index] + offset * progress)
+			cards[index].position = resting[index].lerp(convergence, progress))
 	for card in cards:
 		card.hide()
 	await get_tree().create_timer(0.300 * effects.playback_scale).timeout
@@ -1369,7 +1370,7 @@ func animate_hand_shuffle(seat: int) -> void:
 	await effects.play_timeline(0.150 * effects.playback_scale, func(seconds: float):
 		var progress := smoothstep(0.0, 0.150 * effects.playback_scale, seconds)
 		for index in range(cards.size()):
-			cards[index].position = resting[index] + offset * (1.0 - progress))
+			cards[index].position = convergence.lerp(resting[index], progress))
 	layout_hand(strip, seat)
 
 
@@ -2426,7 +2427,23 @@ func reveal_deck_top(seat: int, card: Dictionary, followed_by_draw: bool) -> voi
 	var previous := face.texture
 	var revealed := deck_card_texture(card)
 	if revealed != null:
+		# Keep the next card on the deck stationary beneath the flipping top.
+		var under: TextureRect
+		if displayed_decks[seat] > 1:
+			under = TextureRect.new()
+			under.texture = card_back
+			under.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			under.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			under.size = face.size
+			under.position = face.position
+			under.pivot_offset = face.pivot_offset
+			under.rotation = face.rotation
+			face.get_parent().add_child(under)
+			face.get_parent().move_child(under, face.get_index())
 		await effects.turn_card(face, revealed, face.rotation, 0.290, Callable(), 0.290, true)
+		if is_instance_valid(under):
+			under.hide()
+			under.queue_free()
 	await get_tree().create_timer(0.360 * effects.playback_scale).timeout
 	if not followed_by_draw:
 		face.texture = previous
@@ -2501,20 +2518,32 @@ func animate_summon(event: Dictionary, seat: int, tile: Control, launch_at_usec:
 			elapsed = DuelEffects.SPECIAL_LIGHT_ON * effects.playback_scale
 		var depart := hand_departure(seat, index, 1.0)
 		var deck_source = event.get("deck_source")
+		var cyber := bool(event.get("cyber_jar", false)) and deck_source != null
+		var release_deck := Callable()
 		if deck_source != null:
 			var deck_seat := int(deck_source)
-			displayed_decks[deck_seat] = int(event.deck_count)
-			show_deck_count(deck_seat, displayed_decks[deck_seat])
-			set_deck_top(deck_seat, null)
+			release_deck = func():
+				displayed_decks[deck_seat] = int(event.deck_count)
+				show_deck_count(deck_seat, displayed_decks[deck_seat])
+				set_deck_top(deck_seat, null)
+			if not cyber:
+				release_deck.call()
 		var grave_source = event.get("grave_source")
 		if grave_source != null:
 			await get_tree().create_timer(DuelEffects.REVIVAL_ZONE_DELAY * effects.playback_scale).timeout
 			depart = advance_grave_pile.bind(grave_source)
 		var show_stats := show_entry_stats.bind(caption, seat, int(event.slot), event.card, stance)
 		var face := flip_to if face_up and flip_to != null else texture
+		var cyber_release := Callable()
+		if cyber:
+			cyber_release = func():
+				release_deck.call()
+				if face_up:
+					show_stats.call()
 		await effects.special_summon(face, art, monster_card_angle(seat, not sideways), sideways,
-			depart, elapsed, grave_source != null)
-		show_stats.call()
+			depart, elapsed, grave_source != null, cyber_release, seat == 1)
+		if not cyber:
+			show_stats.call()
 		return
 	var hand_size := source_art.size if source_art != null else portrait_card_size(Vector2(HAND_CARD_SIZE.x, hand_art_height()))
 	var hand := Rect2(origin - hand_size * 0.5, hand_size)
