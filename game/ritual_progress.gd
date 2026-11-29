@@ -25,7 +25,7 @@ func setup(source, requirement: Dictionary) -> void:
 
 func load_star(name: String) -> Texture2D:
 	for path in ["dialog/" + name, "detail/" + name, "effect/" + name, name]:
-		var texture: Texture2D = art.bitmap(path)
+		var texture: Texture2D = art.bitmap(path, Color.BLUE)
 		if texture != null:
 			return texture
 	return null
