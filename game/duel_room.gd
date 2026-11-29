@@ -371,7 +371,7 @@ func show_phase_menu() -> bool:
 	var main2 := find_action("main_phase_2")
 	var phase := str(snapshot.phase[0])
 	if phase == "main" and not battle.is_empty():
-		var entries: Array[String] = ["Enter Battle Phase", "Complete turn", "Continue Main Phase"]
+		var entries: Array[String] = ["Enter [color=#ef8ab5]Battle Phase[/color]", "Complete turn", "Continue [color=#75c9ef]Main Phase[/color]"]
 		var callbacks: Array[Dictionary] = [battle, end_turn, {}]
 		if end_turn.is_empty():
 			entries.remove_at(1)
@@ -380,9 +380,10 @@ func show_phase_menu() -> bool:
 			func(index: int): 
 				if not callbacks[index].is_empty():
 					act(callbacks[index]), Callable(), entries)
+		prompt_window.dismissible_options = true
 		return true
 	if phase == "battle" and not main2.is_empty():
-		var entries: Array[String] = ["Proceed to Main Phase 2.", "Complete your turn.", "Continue Battle Phase."]
+		var entries: Array[String] = ["Proceed to [color=#ef8ab5]Main Phase 2[/color].", "Complete your turn.", "Continue [color=#75c9ef]Battle Phase[/color]."]
 		var callbacks: Array[Dictionary] = [main2, end_turn, {}]
 		if end_turn.is_empty():
 			entries.remove_at(1)
@@ -391,6 +392,7 @@ func show_phase_menu() -> bool:
 			func(index: int):
 				if not callbacks[index].is_empty():
 					act(callbacks[index]), Callable(), entries)
+		prompt_window.dismissible_options = true
 		return true
 	if phase in ["main", "main2", "battle"] and not end_turn.is_empty():
 		show_yes_no("End your turn?", act.bind(end_turn), Callable())
