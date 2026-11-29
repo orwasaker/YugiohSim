@@ -34,7 +34,7 @@ NEW_PHASE = 41
 CHAINING, CHAIN_SOLVING, CHAIN_END, BECOME_TARGET, EQUIP = 70, 72, 74, 83, 93
 CHAIN_SOLVED, CHAIN_NEGATED, CHAIN_DISABLED = 73, 75, 76
 RANDOM_SELECTED = 81
-TOSS_COIN = 130
+TOSS_COIN, TOSS_DICE = 130, 131
 CARD_HINT, HINT_TURN_COUNTER = 160, 1
 SWORDS_OF_REVEALING_LIGHT = 72302403
 FIELD_SLOT = 5
@@ -428,6 +428,13 @@ class PlayableDuel:
                 self.visual_events.append({"type": "draw", "player": player,
                                            "start_index": len(hand) - count, "cards": cards,
                                            "flight_faces": flight_faces, "deck_top": self.deck_top(player)})
+        elif kind == TOSS_DICE:
+            player, count = unpack_from("<BB", body)
+            results = unpack_from(f"<{count}B", body, 2)
+            self.visual_events.append({"type": "dice_toss", "player": player, "results": results,
+                                       "origin": self.resolving_origin,
+                                       "_human_hand_token": self.chain_visual_links.get(
+                                           self.resolving_chain_id, {}).get("_human_hand_token")})
         elif kind == TOSS_COIN:
             player, count = unpack_from("<BB", body)
             results = unpack(f"<{count}B", body[2:])
