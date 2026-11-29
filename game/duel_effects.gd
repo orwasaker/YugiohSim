@@ -115,8 +115,9 @@ const DAMAGE_DECISION_PAUSE := 25 * FIELD_VIDEO_FRAME
 const PREVENTED_DAMAGE_HOLD := 3 * FIELD_VIDEO_FRAME
 const HAND_EFFECT_HOLD := 11 * FIELD_VIDEO_FRAME
 const RANDOM_HAND_STEP := 2 * FIELD_VIDEO_FRAME
-const RANDOM_HAND_STEPS := 19
-const RANDOM_HAND_SETTLE := 3 * FIELD_VIDEO_FRAME
+const RANDOM_HAND_STEPS := 17
+const RANDOM_HAND_RISE := 6 * FIELD_VIDEO_FRAME
+const RANDOM_HAND_SETTLE := 13 * FIELD_VIDEO_FRAME
 const FIELD_SPELL_TRAVEL := 8 * FIELD_VIDEO_FRAME
 const FIELD_SPELL_HOLD := 8 * FIELD_VIDEO_FRAME
 const FIELD_SPELL_FLASH := 15 * FIELD_VIDEO_FRAME
@@ -1345,38 +1346,61 @@ func confirm_effect_targets(art: Array[CanvasItem], elapsed := 0.0, hand_selecti
 	pulsing_targets.clear()
 
 
-func show_random_hand_selection(cards: Array[TextureRect], picked: Array[TextureRect], seat: int) -> void:
-	if picked.is_empty():
+func show_random_hand_selection(cards: Array[TextureRect], picked: Array[TextureRect], seat: int,
+		hold_for_discard := false) -> void:
+	if picked.is_empty() or cards.is_empty():
 		return
 	var resting: Array[Dictionary] = []
 	for card in cards:
+		# Animate the hand wrapper, not CardArt's fitted position. The wrapper
+		# has the reserved hover travel and keeps the outline with the card.
+		var visual := card.get_parent() as Control
+		while visual != null and visual.name != "HandVisual":
+			visual = visual.get_parent() as Control
+		if visual == null:
+			return
+		var tile := visual.get_parent() as Control
+		if visual.has_meta("HoverTween"):
+			var hover := visual.get_meta("HoverTween") as Tween
+			if hover != null and hover.is_valid():
+				hover.kill()
+		var travel := maxf(0.0, tile.size.y - visual.size.y)
+		var home := travel if seat == 0 else 0.0
 		var corners := card.get_node_or_null("OwnerHoverCorners") as Control
-		resting.append({"position": card.position, "z": card.z_index, "tint": card.self_modulate,
-			"corners": corners, "outlined": corners != null and corners.visible})
-	var route: Array[int] = []
-	var cosmetic_rng := RandomNumberGenerator.new()
-	cosmetic_rng.randomize()
-	var cursor := cards.size() - 1
-	for index in range(RANDOM_HAND_STEPS):
-		route.append(cursor)
-		if cards.size() > 1:
-			cursor = cosmetic_rng.randi_range(0, cursor - 1) if cursor > 0 else cards.size() - 1
+		resting.append({"visual": visual, "home": home, "travel": travel,
+			"z": visual.z_index, "corners": corners,
+			"outlined": corners != null and corners.visible})
 	var timing := playback_scale
-	var total := (RANDOM_HAND_STEPS + 6) * RANDOM_HAND_STEP + RANDOM_HAND_SETTLE
+	var scan_end := RANDOM_HAND_STEPS * RANDOM_HAND_STEP
+	var total := scan_end + RANDOM_HAND_RISE + RANDOM_HAND_SETTLE
 	await play_timeline(total * timing, func(seconds: float):
-		var step := floori(seconds / (timing * RANDOM_HAND_STEP))
-		var settled := step >= RANDOM_HAND_STEPS
-		var pulse := settled and step < RANDOM_HAND_STEPS + 6 and (step - RANDOM_HAND_STEPS) % 2 == 0
+		var age := seconds / timing
+		var scanning := age < scan_end
+		var step := floori(age / RANDOM_HAND_STEP)
+		var chosen := step % cards.size()
+		var rise := clampf((age - scan_end) / RANDOM_HAND_RISE, 0.0, 1.0)
 		for index in range(cards.size()):
-			var card := cards[index]
 			var entry := resting[index]
-			var highlighted := picked.has(card) and pulse if settled else index == route[step]
-			var shifted := Vector2(0.0, card.size.y * (0.095 if seat == 1 else -0.095)) if highlighted and not settled else Vector2.ZERO
-			card.position = entry.position + shifted
-			card.z_index = int(entry.z) + int(highlighted)
-			card.self_modulate = Color(1.32, 1.32, 1.32) if highlighted else entry.tint
+			var visual: Control = entry.visual
+			var highlighted := index == chosen if scanning else picked.has(cards[index])
+			var lift := 0.0
+			if highlighted:
+				lift = 0.25 if scanning else lerpf(0.25, 1.0, rise)
+			visual.position.y = float(entry.home) + float(entry.travel) * lift * (1.0 if seat == 1 else -1.0)
+			visual.z_index = 1 if highlighted else 0
 			if entry.corners != null:
 				entry.corners.visible = highlighted or bool(entry.outlined))
+	# Keep the selected card raised only when a separate discard is about
+	# to consume it; the discard handler reads its actual screen position.
+	for index in range(cards.size()):
+		var entry := resting[index]
+		if hold_for_discard and picked.has(cards[index]):
+			continue
+		var visual: Control = entry.visual
+		visual.position.y = float(entry.home)
+		visual.z_index = 0
+		if entry.corners != null:
+			entry.corners.visible = bool(entry.outlined)
 
 
 func show_equip(source: TextureRect, target: TextureRect, portrait_angle: float,
