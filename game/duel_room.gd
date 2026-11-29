@@ -669,6 +669,7 @@ func play_visual_events(events: Array, next_board: Array = []) -> void:
 	var started_timers := {}
 	var banish_targets := {}
 	var fusion_order := {}
+	var mutual_prepared := {}
 	var next_fusion_mark_at := -1
 	for event in events:
 		if event.type == "banish" and int(event.location) == 4:
@@ -1029,6 +1030,40 @@ func play_visual_events(events: Array, next_board: Array = []) -> void:
 				var after_flip := false
 				if bool(event.get("battle", false)):
 					await wait_for_battle_result()
+					var mutual: Array = event.get("mutual_battle", [])
+					if mutual.size() == 2:
+						var pair_key := str(mutual)
+						if not mutual_prepared.has(pair_key):
+							mutual_prepared[pair_key] = true
+							var shaken := [0]
+							var count := [0]
+							var captions: Array[Control] = []
+							var shake := func(art: Control):
+								await effects.shake_battle_card(art, DuelEffects.BATTLE_SHAKE_TIME)
+								shaken[0] += 1
+							for combatant in mutual:
+								var combat_tile: Control = ui_buttons.get("field:%d:%d" % [int(combatant[0]), int(combatant[1])])
+								if combat_tile == null:
+									continue
+								var combat_art := combat_tile.find_child("CardArt", true, false) as Control
+								var combat_caption := combat_tile.find_child("CardCaption", true, false) as Control
+								if combat_caption != null:
+									captions.append(combat_caption)
+								if combat_art != null:
+									count[0] += 1
+									shake.call(combat_art)
+							while shaken[0] < count[0]:
+								await get_tree().process_frame
+							await get_tree().create_timer(DuelEffects.BATTLE_STATS_HOLD * effects.playback_scale).timeout
+							for combat_caption in captions:
+								if is_instance_valid(combat_caption):
+									combat_caption.modulate.a = 0.0
+							await get_tree().create_timer(DuelEffects.BATTLE_FLASH_DELAY * effects.playback_scale).timeout
+						else:
+							# The original starts the next flash about three frames after the first cloud clears.
+							await get_tree().create_timer(3.0 * DuelEffects.FIELD_VIDEO_FRAME * effects.playback_scale).timeout
+						await animate_field_departure(event, tile, false, true)
+						continue
 					after_flip = battle_flip_resolved and key == last_battle_reveal
 					var ready := int(battle_destruction_ready.get(key, -1))
 					reacted = battle_preview_shakes.erase(key) or ready >= 0
