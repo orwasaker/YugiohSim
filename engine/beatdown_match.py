@@ -37,6 +37,7 @@ THE_FORCEFUL_SENTRY = 42829885
 BIG_EYE = 16768387
 KURIBOH = 40640057
 ROBBIN_GOBLIN = 88279736
+ROYAL_DECREE, SPELLBINDING_CIRCLE = 51452091, 18807108
 ANCIENT_FOREST, MAUSOLEUM_OF_THE_EMPEROR = 87624166, 80921533
 NOBLEMAN_OF_CROSSOUT, NOBLEMAN_OF_EXTERMINATION = 71044499, 17449108
 SHARE_THE_PAIN, ANCIENT_LAMP = 56830749, 54912977
@@ -274,8 +275,11 @@ def make_decks(names, resources, rng):
                 deck[deck.index(75953262)] = SHARE_THE_PAIN  # Warrior Dai Grepher
                 deck[deck.index(48305365)] = ANCIENT_LAMP  # Axe Raider
                 for original, replacement in zip((7359741, 23771716, 97590747, 13039848),
-                                                  (BAZOO_THE_SOUL_EATER, METALMORPH, RED_EYES_BLACK_DRAGON, RED_EYES_BLACK_METAL_DRAGON)):
-                    deck[deck.index(original)] = replacement
+                                                  (BAZOO_THE_SOUL_EATER, ROYAL_DECREE, SPELLBINDING_CIRCLE, None)):
+                    if replacement is None:
+                        deck.remove(original)
+                    else:
+                        deck[deck.index(original)] = replacement
                 deck[deck.index(7359741)] = MALEVOLENT_NUZZLER  # Mechanicalchaser
                 deck[deck.index(97590747)] = NEEDLE_WORM  # La Jinn
                 deck.extend((COCOON_OF_EVOLUTION, PETIT_MOTH, SORCIERE_DE_FLEUR))
@@ -283,7 +287,7 @@ def make_decks(names, resources, rng):
                 # Ritual regression fixtures: level and ATK requirements.
                 deck.extend((THE_MASKED_BEAST, CURSE_OF_THE_MASKED_BEAST, METEONIS_DRYTRON,
                              7359741, 7359741))  # two additional Mechanicalchasers
-        expected_size = 50 if name == "balanced" else 40
+        expected_size = 49 if name == "balanced" else 40
         if len(deck) != expected_size or max(Counter(deck).values()) > 3:
             raise RuntimeError(f"Invalid {name} fixture deck size or copy count.")
         shuffle[name].shuffle(deck)
@@ -298,7 +302,7 @@ def make_decks(names, resources, rng):
                 valid_type = card.type == 0x40002
             if code in (RING_OF_DESTRUCTION, PRE_ERRATA_RING_OF_DESTRUCTION, METALMORPH):
                 valid_type = card.type == 0x4
-            if code == ROBBIN_GOBLIN:
+            if code in (ROBBIN_GOBLIN, ROYAL_DECREE, SPELLBINDING_CIRCLE):
                 valid_type = card.type == 0x20004
             if code in (SORCIERE_DE_FLEUR, RED_EYES_BLACK_METAL_DRAGON):
                 valid_type = bool(card.type & 0x1) and card.level == 8
