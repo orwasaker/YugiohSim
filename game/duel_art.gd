@@ -51,14 +51,24 @@ func crop(file: String, area: Rect2, key := Color.GREEN) -> Texture2D:
 	return regions[identifier]
 
 
+const MODERN_RACE_PNGS := ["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"]
+
 func race_icon(cell: int) -> Texture2D:
-	if cell < 0 or cell >= 20:
+	if cell < 0 or cell >= 26:
 		return null
+	if cell >= 20:
+		var key := "modern_race_" + str(cell)
+		if not regions.has(key):
+			var image := Image.new()
+			if image.load_png_from_buffer(Marshalls.base64_to_raw(MODERN_RACE_PNGS[cell - 20])) != OK:
+				return null
+			regions[key] = ImageTexture.create_from_image(image)
+		return regions[key]
 	const file := "card/icon_syuzoku"
 	var identifier := "race_icon_" + str(cell)
 	if regions.has(identifier):
 		return regions[identifier]
-	var atlas := bitmap(file)
+	var atlas := bitmap(file, Color("#00ff00"))
 	if atlas == null:
 		return null
 	var pixels := atlas.get_image().get_region(Rect2i(cell * 16, 0, 16, 16))
@@ -80,6 +90,12 @@ func race_icon(cell: int) -> Texture2D:
 		pixels.set_pixelv(p, Color(0,0,0,0))
 		for d in [Vector2i.LEFT,Vector2i.RIGHT,Vector2i.UP,Vector2i.DOWN]:
 			pending.append(p+d)
+	# Remove any remaining exact chroma-key pixels, including enclosed corners.
+	for y in range(16):
+		for x in range(16):
+			var color := pixels.get_pixel(x,y)
+			if color.g8 >= 240 and color.r8 <= 16 and color.b8 <= 16:
+				pixels.set_pixel(x,y,Color(0,0,0,0))
 	var texture := ImageTexture.create_from_image(pixels)
 	regions[identifier] = texture
 	return texture
