@@ -1,5 +1,6 @@
 local enabled = false
 local summon_limit
+local activation_permissions = {}
 local limits = setmetatable({}, {__mode = "k"})
 local set_count_limit = Effect.SetCountLimit
 
@@ -215,6 +216,14 @@ add_command(0x59530001, function() return not enabled end, function()
     summon_limit:SetValue(0x7fffff00)
     Duel.RegisterEffect(summon_limit, 0)
     enabled = true
+    for _,code in ipairs({EFFECT_TRAP_ACT_IN_SET_TURN, EFFECT_QP_ACT_IN_SET_TURN}) do
+        local permission = Effect.GlobalEffect()
+        permission:SetType(EFFECT_TYPE_FIELD)
+        permission:SetCode(code)
+        permission:SetTargetRange(LOCATION_SZONE,0)
+        Duel.RegisterEffect(permission,0)
+        activation_permissions[#activation_permissions+1] = permission
+    end
     refresh_limits()
     refresh_flip_locks()
 end)
@@ -223,6 +232,8 @@ add_command(0x59530002, function() return enabled end, function()
     summon_limit:Reset()
     summon_limit = nil
     enabled = false
+    for _,permission in ipairs(activation_permissions) do permission:Reset() end
+    activation_permissions = {}
     refresh_limits()
     refresh_flip_locks()
 end)
