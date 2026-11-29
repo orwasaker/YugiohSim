@@ -817,6 +817,10 @@ func play_visual_events(events: Array, next_board: Array = []) -> void:
 				await animate_spell(event, seat)
 			"backrow_transfer":
 				await animate_backrow_transfer(event)
+			"race_badge":
+				var race_art := effect_target_art([seat, 8, int(event.slot)])
+				if race_art != null:
+					show_race_badge(race_art, int(event.race_mask))
 			"field_scene":
 				await animate_field_scene(event, next_board)
 			"self_equip_preview":
@@ -3249,6 +3253,10 @@ func add_spell_tile(parent: Control, seat: int, slot: int) -> Button:
 	var card = spell.get("card")
 	var facedown := not spell.is_empty() and not bool(spell.face_up)
 	var tile := card_tile(parent, card, facedown, "", Vector2.ZERO, location, choose_location.bind(location, card))
+	if not facedown and int(spell.get("race_mask", 0)) != 0:
+		var race_art := tile.find_child("CardArt", true, false) as TextureRect
+		if race_art != null:
+			show_race_badge(race_art, int(spell.race_mask))
 	var elapsed := int(spell.get("elapsed_turns", 0))
 	if elapsed > 0 and not facedown and card != null and int(card.id) in [SWORDS_OF_REVEALING_LIGHT, 40240595]:
 		var art := tile.find_child("CardArt", true, false) as TextureRect
@@ -3256,6 +3264,33 @@ func add_spell_tile(parent: Control, seat: int, slot: int) -> Button:
 			swords_timer(art, seat, elapsed)
 	ui_buttons["spell:%d:%d" % [seat, slot]] = tile
 	return tile
+
+
+func show_race_badge(card: TextureRect, mask: int) -> void:
+	var previous := card.get_node_or_null("AnnouncedRace")
+	if previous != null:
+		card.remove_child(previous)
+		previous.queue_free()
+	var badge := TextureRect.new()
+	badge.name = "AnnouncedRace"
+	badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	badge.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	badge.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	badge.z_index = 2
+	for cell in range(20):
+		if mask == (1 << cell):
+			badge.texture = duel_art.race_icon(cell)
+			break
+	if badge.texture == null:
+		badge.free()
+		return
+	card.add_child(badge)
+	var fit := func():
+		var extent := card.size.x * 0.30
+		badge.size = Vector2.ONE * extent
+		badge.position = Vector2(-extent * 0.35, -extent * 0.45)
+	card.resized.connect(fit)
+	fit.call()
 
 
 func swords_timer(card: TextureRect, seat: int, elapsed: int) -> DuelTurnTimer:
