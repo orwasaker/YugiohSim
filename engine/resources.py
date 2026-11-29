@@ -113,6 +113,8 @@ class Resources:
         return None
 
     def script_bytes(self, name):
+        if Path(name).name == "c34124316.lua":
+            return Path(__file__).with_name("cyber_jar.lua").read_bytes()
         path = self.scripts.get(name)
         if path is None:
             return None
