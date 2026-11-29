@@ -18,6 +18,7 @@ const YES_NO_OFFSETS := [Vector2(80, 15), Vector2(254, 15)]
 const OK_OFFSET := Vector2(165, 42)
 const POSITION_FLASH_STEP := 0.060
 const POSITION_FLASH_TIME := 7 * POSITION_FLASH_STEP
+const RACE_IDLE_ALPHA := 0.54
 
 var frame := Control.new()
 var field: Control
@@ -184,12 +185,13 @@ func setup(board: Control, art: DuelArt, question: String, time_scale: float, pr
 				label.add_theme_font_size_override("font_size", 9)
 				label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 				icon.add_child(label)
+			icon.modulate = Color(1, 1, 1, RACE_IDLE_ALPHA)
 			icon.mouse_entered.connect(func():
-				if not icon.disabled:
-					icon.modulate = Color(1.25, 1.25, 1.25))
+				if not icon.disabled and picked_at < 0:
+					icon.modulate = Color.WHITE)
 			icon.mouse_exited.connect(func():
 				if picked_at < 0:
-					icon.modulate = Color.WHITE)
+					icon.modulate = Color(1, 1, 1, RACE_IDLE_ALPHA))
 			icon.pressed.connect(pick_position.bind(index))
 			frame.add_child(icon)
 			options.append(icon)
@@ -472,7 +474,7 @@ func pick_position(index: int) -> void:
 	answer = true
 	picked_at = DuelAnimationClock.now_usec()
 	for option in options:
-		option.modulate = Color.WHITE
+		option.modulate = Color(1, 1, 1, RACE_IDLE_ALPHA) if mode == Mode.RACE else Color.WHITE
 		option.disabled = true
 		var corners := option.get_node_or_null("OwnerHoverCorners") as Control
 		if corners != null:
@@ -520,7 +522,10 @@ func _process(_delta: float) -> void:
 		if mode in [Mode.POSITION, Mode.RACE]:
 			if close_age < POSITION_FLASH_TIME:
 				var lit := int(close_age / POSITION_FLASH_STEP) % 2 == 1
-				options[picked_index].modulate = Color(1.42, 1.42, 1.42) if lit else Color.WHITE
+				if mode == Mode.RACE:
+					options[picked_index].modulate = Color(1, 1, 1, RACE_IDLE_ALPHA if lit else 1.0)
+				else:
+					options[picked_index].modulate = Color(1.42, 1.42, 1.42) if lit else Color.WHITE
 				return
 			message.visible_characters = 0
 			close_age -= POSITION_FLASH_TIME
