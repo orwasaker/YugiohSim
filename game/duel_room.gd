@@ -848,8 +848,11 @@ func play_visual_events(events: Array, next_board: Array = []) -> void:
 				await animate_life_change(event, seat, false, Callable(), DuelEffects.LP_COST_HOLD)
 				await get_tree().create_timer(DuelEffects.LP_COST_PROMPT_GAP * effects.playback_scale).timeout
 			"return_to_hand":
-				instructions.text = "Returning a monster to the hand…"
-				await animate_return_to_hand(event, tile)
+				instructions.text = "Returning a card to the hand…"
+				var from_tile: Control = ui_buttons.get("spell:%d:%d" % [seat, int(event.slot)]) if int(event.get("location", 4)) == 8 else tile
+				await animate_return_to_hand(event, from_tile)
+			"hand_shuffle":
+				await animate_hand_shuffle(seat)
 			"control_transfer":
 				if event_index + 1 < events.size():
 					var next: Dictionary = events[event_index + 1]
@@ -1331,8 +1334,44 @@ func animate_tributes(offerings: Array, ordered: bool, on_final_spin := Callable
 		await get_tree().process_frame
 
 
+func animate_hand_shuffle(seat: int) -> void:
+	var strip := hand_strip if seat == 0 else opposing_hand_strip
+	if not is_instance_valid(strip) or strip.get_child_count() < 2:
+		return
+	var cards: Array[Control] = []
+	var resting: Array[Vector2] = []
+	for child in strip.get_children():
+		var card := child as Control
+		if card != null and card.visible:
+			cards.append(card)
+			resting.append(card.position)
+	if cards.size() < 2:
+		return
+	# PoC slides the entire hand past the screen edge and brings it back.
+	# Half of the approximately 1.2 second reference window.
+	var offset := Vector2(0, (HAND_CARD_SIZE.y + HAND_HOVER_GUTTER) * (1 if seat == 0 else -1))
+	instructions.text = "Shuffling hand…"
+	effects.sfx.play(&"card_move")
+	await effects.play_timeline(0.150 * effects.playback_scale, func(seconds: float):
+		var progress := smoothstep(0.0, 0.150 * effects.playback_scale, seconds)
+		for index in range(cards.size()):
+			cards[index].position = resting[index] + offset * progress)
+	for card in cards:
+		card.hide()
+	await get_tree().create_timer(0.300 * effects.playback_scale).timeout
+	for card in cards:
+		card.show()
+	effects.sfx.play(&"card_move")
+	await effects.play_timeline(0.150 * effects.playback_scale, func(seconds: float):
+		var progress := smoothstep(0.0, 0.150 * effects.playback_scale, seconds)
+		for index in range(cards.size()):
+			cards[index].position = resting[index] + offset * (1.0 - progress))
+	layout_hand(strip, seat)
+
+
 func animate_return_to_hand(event: Dictionary, tile: Control) -> void:
-	cancel_stat_change(int(event.player), int(event.slot))
+	if int(event.get("location", 4)) == 4:
+		cancel_stat_change(int(event.player), int(event.slot))
 	if tile == null:
 		return
 	var art := tile.find_child("CardArt", true, false) as TextureRect
@@ -1349,10 +1388,12 @@ func animate_return_to_hand(event: Dictionary, tile: Control) -> void:
 	var hand_texture := card_texture(event.card) if event.card != null and (owner_seat == 0 or bool(snapshot.debug_mode)) else card_back
 	var flip_to := hand_texture if hand_texture != texture else null
 	var starting_height := art.size.y if art != null else 88.0
-	var starting_angle := monster_card_angle(int(event.player), bool(event.attack))
+	var starting_angle := art.rotation if art != null else monster_card_angle(int(event.player), bool(event.attack))
+	var hand_size := portrait_card_size(Vector2(HAND_CARD_SIZE.x, hand_art_height()))
 	var landed := await effects.move_card(texture, flip_to, origin, destination,
-		Vector2(starting_height, hand_art_height()), 0.35,
-		monster_card_angle(owner_seat, true), starting_angle, false, hand_arrival(owner_seat, int(event.hand_index)))
+		Vector2(starting_height, hand_art_height()), 0.267,
+		monster_card_angle(owner_seat, true), starting_angle, false, hand_arrival(owner_seat, int(event.hand_index), 0.0),
+		Vector2(art.size.x if art != null else hand_size.x, hand_size.x))
 	finish_hand_arrival(owner_seat, int(event.hand_index), event.card, landed)
 
 
