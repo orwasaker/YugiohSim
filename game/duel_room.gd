@@ -2649,8 +2649,11 @@ func try_preferred_summon_position() -> bool:
 	preferred_summon_position = ""
 	if preferred.is_empty():
 		return false
+	# A passive notice from the preceding selection may still be folding
+	# away. It must not block an automatic response to the new prompt.
+	close_prompt_window()
 	act(preferred)
-	return true
+	return pending
 
 
 func try_automatic_placement() -> bool:
@@ -4426,6 +4429,8 @@ func open_prompt_window(question: String, mode: DuelPrompt.Mode, on_yes := Calla
 		sync_pile_list_input()
 	dialog.setup(board_surface, duel_art, question, effects.playback_scale, mode, entries, discard_count, card_back, portraits, create_owner_corners, requirement)
 	var finish := func(accepted: bool):
+		if prompt_window != dialog:
+			return
 		prompt_window = null
 		refresh_duel_prompt_controls()
 		var callback := on_yes if accepted else on_no
@@ -4806,8 +4811,11 @@ func act(choice: Dictionary, tribute_confirmed := false, deck_order := []) -> vo
 	elif action in ["sort_deck", "select_group", "select_sum"]:
 		request["slots"] = deck_order
 	if action == "effect_summon_target":
-		preferred_summon_position = str(choice.get("preferred_position", ""))
+		preferred_summon_position = str(choice.get("preferred_position", "summon_attack"))
 		monster_placement_clicked_at = DuelAnimationClock.now_usec()
+		# This is an engine-selected effect summon, not an ordinary
+		# tribute-summon request. Do not retain the old notice as a gate.
+		close_prompt_window()
 	if action == "special_summon":
 		preferred_summon_position = str(choice.get("preferred_position", ""))
 		special_summon_clicked_at = DuelAnimationClock.now_usec()
