@@ -2276,7 +2276,7 @@ func send_tribute(key: String, art: TextureRect, caption: Control, show_in_grave
 
 
 func special_summon(face: Texture2D, field_art: TextureRect, landing_angle: float, sideways: bool, on_departure: Callable,
-		elapsed := 0.0, from_grave := false) -> void:
+		elapsed := 0.0, from_grave := false, on_deck_release := Callable(), opponent := false) -> void:
 	var destination := center_of(field_art)
 	var card_size := field_art.size
 	var strip := "d" if sideways else "a"
@@ -2292,12 +2292,13 @@ func special_summon(face: Texture2D, field_art: TextureRect, landing_angle: floa
 	var energy_size := frames[0].get_size() * energy_scale
 	var light := card_sprite(frames[0], destination, field_size.y * 1.54, field_size.x * 1.53)
 	light.name = "SpecialSummonZoneLight"
+	light.rotation = PI if opponent else 0.0
 	var zone_light := ShaderMaterial.new()
 	zone_light.shader = SPECIAL_ZONE_LIGHT
 	light.material = zone_light
 	var energy := card_sprite(frames[0], destination, energy_size.y, energy_size.x)
 	energy.name = "SpecialSummonEnergy"
-	energy.rotation = landing_angle - (PI * 0.5 if sideways else 0.0)
+	energy.rotation = PI if opponent else 0.0
 	energy.modulate.a = 0.0
 	var card := card_sprite(face, destination, card_size.y, card_size.x * (1.0 + 2.0 * SPECIAL_STATIC_MARGIN))
 	card.name = "SpecialSummonPreview"
@@ -2307,11 +2308,15 @@ func special_summon(face: Texture2D, field_art: TextureRect, landing_angle: floa
 	interference.set_shader_parameter("margin", SPECIAL_STATIC_MARGIN)
 	card.material = interference
 	var last_time := [0.0]
+	var deck_released := [false]
 	await play_timeline(SPECIAL_END * playback_scale, func(seconds: float):
 		var time := seconds / playback_scale
 		var previous: float = last_time[0]
 		last_time[0] = time
 		var light_time := maxf(time - SPECIAL_LIGHT_ON, 0.0)
+		if on_deck_release.is_valid() and not deck_released[0] and light_time >= 11.0 * FIELD_VIDEO_FRAME:
+			deck_released[0] = true
+			on_deck_release.call()
 		if previous < SPECIAL_LIGHT_ON and time >= SPECIAL_LIGHT_ON:
 			sfx.play(&"reborn")
 		var frame := floori(light_time / SPECIAL_FRAME_TIME) % frames.size()
