@@ -41,6 +41,9 @@ var effect_labels: Array[RichTextLabel] = []
 var effect_right_planets: Array[TextureRect] = []
 var dismissible_options := false
 var ritual_progress: Control
+var drag_offset := Vector2.ZERO
+var dragging := false
+var drag_anchor := Vector2.ZERO
 
 
 func setup(board: Control, art: DuelArt, question: String, time_scale: float, prompt_mode: Mode,
@@ -330,6 +333,51 @@ func compose_border(top: Texture2D, middle: Texture2D, bottom: Texture2D, bottom
 	return ImageTexture.create_from_image(border)
 
 
+func drag_surface_hit(point: Vector2) -> bool:
+	var local := frame.get_global_transform_with_canvas().affine_inverse() * point
+	if not Rect2(Vector2.ZERO, frame.size).has_point(local):
+		return false
+	# Buttons and selection lists retain normal click/scroll behavior.
+	for control in options + effect_rows:
+		if control.is_visible_in_tree() and Rect2(Vector2.ZERO, control.size).has_point(
+				control.get_global_transform_with_canvas().affine_inverse() * point):
+			return false
+	for control in [choices, effect_scroll]:
+		if is_instance_valid(control) and control.is_visible_in_tree() and control.get_global_rect().has_point(point):
+			return false
+	var backing := frame.get_node_or_null("DialogBacking") as Control
+	if backing != null and Rect2(backing.position, backing.size).has_point(local):
+		return true
+	var border := frame.get_node_or_null("DialogBorder") as TextureRect
+	if border != null and border.texture != null:
+		var pixels := border.texture.get_image()
+		var pixel := Vector2i(local)
+		if pixels != null and Rect2i(Vector2i.ZERO, pixels.get_size()).has_point(pixel):
+			return pixels.get_pixelv(pixel).a > 0.1
+	return false
+
+
+func handle_drag_input(event: InputEvent) -> bool:
+	if not is_visible_in_tree() or picked_at >= 0:
+		dragging = false
+		return false
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		if event.pressed and drag_surface_hit(event.position):
+			dragging = true
+			drag_anchor = get_global_transform_with_canvas().affine_inverse() * event.position - drag_offset
+			return true
+		if not event.pressed and dragging:
+			dragging = false
+			return true
+	if event is InputEventMouseMotion and dragging:
+		if not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+			dragging = false
+			return false
+		drag_offset = get_global_transform_with_canvas().affine_inverse() * event.position - drag_anchor
+		return true
+	return false
+
+
 func _input(event: InputEvent) -> void:
 	if mode == Mode.SELECT_OPTION and dismissible_options:
 		if (event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_RIGHT) or (event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE):
@@ -414,7 +462,7 @@ func _process(_delta: float) -> void:
 	var board := field.get_global_rect()
 	var center := get_global_transform().affine_inverse() * board.get_center()
 	var zoom := clampf(board.size.x / 640.0, 0.65, 1.48)
-	frame.position = center - frame.pivot_offset
+	frame.position = center + drag_offset - frame.pivot_offset
 	var open_fraction := smoothstep(0.09, OPEN_TIME, age)
 	frame.scale = Vector2(lerpf(0.012, 1.0, open_fraction), lerpf(1.56, 1.0, open_fraction)) * zoom
 	if mode == Mode.SELECT_OPTION:
