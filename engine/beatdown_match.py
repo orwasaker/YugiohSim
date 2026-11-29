@@ -163,6 +163,8 @@ def scoped_choices(view, player, actions, pending_tribute=False, selection_hint=
         if (label in ("normal_summon", "set_monster", "special_summon", "activate", "set_spell_trap")
                 and action.origin[:2] == (player, LOCATION_HAND)):
             card = hand.get(action.code)
+        elif label == "special_summon" and action.origin[:2] == (player, LOCATION_DECK):
+            card = cards.get(action.code) if cards is not None else None
         elif label == "activate" and action.code == POT_OF_GREED and action.origin[0] == player:
             card = Card(POT_OF_GREED, 0, 0, 0)
         elif label == "activate" and action.origin[:2] == (player, LOCATION_MZONE):
