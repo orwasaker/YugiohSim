@@ -323,6 +323,9 @@ func _ready() -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if is_instance_valid(prompt_window) and not is_instance_valid(pile_list) and prompt_window.handle_drag_input(event):
+		get_viewport().set_input_as_handled()
+		return
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT and not pending and not playing_animation and not is_instance_valid(deck_list) and not is_instance_valid(pile_list):
 		var sum_choice := find_action("select_sum")
 		if not sum_choice.is_empty() and is_instance_valid(prompt_window) and prompt_window.mode == DuelPrompt.Mode.NOTICE:
@@ -3710,6 +3713,15 @@ func sync_hand_highlight() -> void:
 func card_offers(location: Array) -> Array[Dictionary]:
 	var offers: Array[Dictionary] = []
 	var legal := offered_at(location)
+	for choice in legal:
+		if choice.action == "effect_summon_target":
+			for mode in choice.summon_modes:
+				var offer: Dictionary = choice.duplicate()
+				offer["badge"] = mode
+				offer["preferred_position"] = "summon_attack" if mode == "summon" else "summon_set_defense"
+				offers.append(offer)
+	if not offers.is_empty():
+		return offers
 	if int(location[1]) == 4:
 		for choice in legal:
 			if choice.action == "activate":
@@ -3952,7 +3964,7 @@ func update_actions() -> void:
 		if not find_action("pass_chain").is_empty() and action in ["pass_chain", "activate"]:
 			continue
 		if action in SLOT_ACTIONS or action in PHASE_ACTIONS or action in GROUP_ACTIONS or action in DEBUG_ACTIONS \
-				or action in ["attack", "search_card", "ritual_target", "select_sum", "cancel_selection", "coin_heads", "coin_tails",
+				or action in ["attack", "search_card", "effect_summon_target", "ritual_target", "select_sum", "cancel_selection", "coin_heads", "coin_tails",
 					"select_group"] or (action == "finish_selection" and bool(choice.get("variable_selection", false))):
 			continue
 		if choice.location == null:
@@ -4240,6 +4252,9 @@ func show_effect_prompt() -> void:
 		var cancel := find_action("cancel_selection")
 		open_prompt_window(question, DuelPrompt.Mode.OK, Callable(),
 			act.bind(cancel) if not cancel.is_empty() else Callable())
+		return
+	if not find_action("effect_summon_target").is_empty():
+		open_prompt_window("Choose monster to summon.", DuelPrompt.Mode.NOTICE)
 		return
 	var discard_group := find_action("discard_group")
 	if not find_action("discard").is_empty() or not discard_group.is_empty():
@@ -4726,7 +4741,7 @@ func act(choice: Dictionary, tribute_confirmed := false, deck_order := []) -> vo
 		return
 	var action := str(choice.action)
 	if is_instance_valid(prompt_window) and (prompt_window.mode != DuelPrompt.Mode.NOTICE
-			or (action not in ["discard", "discard_group", "cancel_selection"] and not choice.get("tribute_notice", false))):
+			or (action not in ["discard", "discard_group", "cancel_selection", "effect_summon_target"] and not choice.get("tribute_notice", false))):
 		return
 	chain_selecting = false
 	chain_query = false
@@ -4790,6 +4805,9 @@ func act(choice: Dictionary, tribute_confirmed := false, deck_order := []) -> vo
 		request["slots"] = selected_group.map(func(location): return int(location[2]))
 	elif action in ["sort_deck", "select_group", "select_sum"]:
 		request["slots"] = deck_order
+	if action == "effect_summon_target":
+		preferred_summon_position = str(choice.get("preferred_position", ""))
+		monster_placement_clicked_at = DuelAnimationClock.now_usec()
 	if action == "special_summon":
 		preferred_summon_position = str(choice.get("preferred_position", ""))
 		special_summon_clicked_at = DuelAnimationClock.now_usec()
