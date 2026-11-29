@@ -269,7 +269,8 @@ def decode_prompt(kind, body, *, include_cancel=False):
                        for index, option in enumerate(options[:-1])]
             choices.append(Action("debug_close_pile", pack("<I", count - 1)))
         else:
-            raise RuntimeError(f"Unsupported option prompt: {options}.")
+            choices = [Action("select_option", pack("<I", index), option)
+                       for index, option in enumerate(options)]
     else:
         raise RuntimeError(f"Unsupported prompt {kind}: {body.hex()}")
     cursor.finish()
@@ -285,7 +286,7 @@ def decode_prompt(kind, body, *, include_cancel=False):
 
 def choose(choices, cards):
     for label in ("normal_summon", "attack", "battle_phase", "end_phase",
-                  "main_phase_2", "pass_chain", "chain", "place", "select_card", "yes"):
+                  "main_phase_2", "pass_chain", "chain", "place", "select_card", "yes", "select_option"):
         options = [choice for choice in choices if choice.label == label]
         if options:
             if label == "normal_summon":
