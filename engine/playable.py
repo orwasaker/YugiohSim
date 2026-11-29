@@ -7,6 +7,9 @@ from struct import iter_unpack, unpack, unpack_from
 
 from ai.decks.beatdown import BARREL_DRAGON, FLIP_MONSTERS, score_choices
 from ai.observation import Card
+from dataclasses import replace
+from ai.decks.yugi_set1 import score_choices as score_yugi
+from ai.early_effects import hand_value
 
 from .beatdown_match import (
     BIG_EYE, DECK_LISTS, DRAW, FACE_UP, FLIP_SUMMONING, HINT, IN_ATTACK, MOVE, POS_CHANGE, SHUFFLE_HAND, NormalMonsterState,
@@ -121,6 +124,8 @@ class PlayableDuel:
         self.core = core
         self.resources = resources
         self.deck_labels = [DECK_INFO[key][0] for key in decks]
+        self.opponent_deck = opposing_deck
+        self.ai_stolen_slots = set()
         orders, extra_decks, cards = make_decks(decks, resources, Random(seed))
         self.state = NormalMonsterState(cards)
         self.human_hand_order = HumanHandOrder()
@@ -695,6 +700,8 @@ class PlayableDuel:
                     self.backrow_set_turn.pop((old_player, slot), None)
             if old_location == LOCATION_MZONE:
                 if (old_player, old_location, slot) != (player, location, new_slot):
+                    if old_player == 1:
+                        self.ai_stolen_slots.discard(slot)
                     self.revived_slots.discard((old_player, slot))
                     attacked = (old_player, slot) in self.attacked_slots
                     locked = (old_player, slot) in self.position_locks
@@ -771,6 +778,10 @@ class PlayableDuel:
                                            "grave_player": player, "grave_count": len(state.graves[player]),
                                            "card": self.describe(state.cards[code])})
             elif old_location == location == LOCATION_MZONE and old_player != player:
+                if old_player == 1:
+                    self.ai_stolen_slots.discard(slot)
+                if player == 1 and self.resolving_code == 4031928:
+                    self.ai_stolen_slots.add(new_slot)
                 face_up = bool(pos & FACE_UP)
                 monster = state.monsters[player][new_slot]
                 card = self.describe_field_monster(player, monster) if face_up or player == 0 else None
@@ -1107,7 +1118,21 @@ class PlayableDuel:
                     self.identifier += 1
                     self.waiting = (kind, actions, choices, available)
                     return self.snapshot()
-            ranked = score_choices(view, choices)
+            if player == 1 and self.opponent_deck == YUGI_DECK_ID:
+                view = replace(view, own_grave=tuple(self.state.graves[player]),
+                               opposing_grave=tuple(self.state.graves[1-player]),
+                               own_backrow=tuple(code for code, _ in self.spells[player].values()),
+                               opposing_backrow=tuple(code if face else None for code, face in self.spells[1-player].values()),
+                               effect_code=self.resolving_code or self.activating_code or 0,
+                               normal_available=player not in self.normal_placements and self.turn_player == player,
+                               battle_available=self.turn_player == player and self.phase[0] == "main" and self.state.turn > 1,
+                               deck_count=self.deck_sizes[player],
+                               races=tuple((code, self.resources.cards[code].race) for code in self.state.cards),
+                               stolen_slots=tuple(self.ai_stolen_slots))
+                choices = tuple(self.yugi_choice(choice, actions[choice.index], player, view) for choice in choices)
+                ranked = score_yugi(view, choices)
+            else:
+                ranked = score_choices(view, choices)
             if not ranked:
                 raise RuntimeError(f"Beatdown cannot answer engine prompt {kind}.")
             best = max(ranked, key=lambda option: (option.score, -(option.choice.slot or 0))).choice
@@ -1121,6 +1146,22 @@ class PlayableDuel:
             if best.action in ("normal_summon", "special_summon", "set_monster", "reposition", "attack", "end_phase"):
                 return self.snapshot()
         raise RuntimeError("The duel reached the processing limit.")
+
+    def yugi_choice(self, choice, raw, player, view):
+        card = choice.card
+        if raw.origin and raw.origin[0] == player and raw.label in ("activate", "chain", "set_spell_trap"):
+            if raw.origin[1] in (LOCATION_HAND, LOCATION_SZONE, LOCATION_MZONE):
+                card = self.state.cards.get(raw.code, card)
+        if raw.label.startswith("summon_"):
+            card = self.state.cards.get(raw.code, card)
+        slots = choice.slots
+        if raw.label == "effect_group":
+            slots = tuple(target[2] for target in raw.targets)
+        if raw.label == "discard_group":
+            slots = tuple(sorted((target[2] for target in raw.targets), key=lambda slot: hand_value(view.hand[slot], view))[:raw.selection_count])
+        return replace(choice, card=card, slots=slots, source_code=raw.code if raw.origin and raw.origin[0] == player else 0,
+                       target_zone=raw.target[1] if raw.target else 0,
+                       opposing_target=raw.target[0] != player if raw.target else choice.opposing_target)
 
     def present(self, choice, action, selection_hint=None):
         label = choice.action
