@@ -1347,13 +1347,11 @@ func confirm_effect_targets(art: Array[CanvasItem], elapsed := 0.0, hand_selecti
 
 
 func show_random_hand_selection(cards: Array[TextureRect], picked: Array[TextureRect], seat: int,
-		hold_for_discard := false) -> void:
+		_hold_for_discard := false) -> void:
 	if picked.is_empty() or cards.is_empty():
 		return
 	var resting: Array[Dictionary] = []
 	for card in cards:
-		# Animate the hand wrapper, not CardArt's fitted position. The wrapper
-		# has the reserved hover travel and keeps the outline with the card.
 		var visual := card.get_parent() as Control
 		while visual != null and visual.name != "HandVisual":
 			visual = visual.get_parent() as Control
@@ -1368,39 +1366,53 @@ func show_random_hand_selection(cards: Array[TextureRect], picked: Array[Texture
 		var home := travel if seat == 0 else 0.0
 		var corners := card.get_node_or_null("OwnerHoverCorners") as Control
 		resting.append({"visual": visual, "home": home, "travel": travel,
-			"z": visual.z_index, "corners": corners,
-			"outlined": corners != null and corners.visible})
+			"corners": corners, "outlined": corners != null and corners.visible,
+			"tint": visual.modulate, "art_tint": card.self_modulate})
 	var timing := playback_scale
 	var scan_end := RANDOM_HAND_STEPS * RANDOM_HAND_STEP
 	var total := scan_end + RANDOM_HAND_RISE + RANDOM_HAND_SETTLE
+	# Match the regular hand hover tween: quadratic ease-out over 160 ms.
+	# Compute each card's most recent hover interval so returning cards
+	# continue sliding down while the next card begins lifting.
+	const HOVER_DURATION := 0.16
+	const HOVER_TINT := Color(1.12, 1.14, 1.17)
 	await play_timeline(total * timing, func(seconds: float):
 		var age := seconds / timing
 		var scanning := age < scan_end
-		var step := floori(age / RANDOM_HAND_STEP)
+		var step := mini(floori(age / RANDOM_HAND_STEP), RANDOM_HAND_STEPS - 1)
 		var chosen := step % cards.size()
-		var rise := clampf((age - scan_end) / RANDOM_HAND_RISE, 0.0, 1.0)
+		var flash_age := age - scan_end
+		var flash := not scanning and floori(flash_age / (2 * FIELD_VIDEO_FRAME)) % 2 == 0
 		for index in range(cards.size()):
 			var entry := resting[index]
 			var visual: Control = entry.visual
-			var highlighted := index == chosen if scanning else picked.has(cards[index])
+			var last_step := step - posmod(step - index, cards.size())
 			var lift := 0.0
-			if highlighted:
-				lift = 0.25 if scanning else lerpf(0.25, 1.0, rise)
+			if last_step >= 0:
+				var since_start := age - last_step * RANDOM_HAND_STEP
+				var active_duration := minf(since_start, RANDOM_HAND_STEP)
+				var up := 1.0 - pow(1.0 - clampf(active_duration / HOVER_DURATION, 0.0, 1.0), 2.0)
+				var down := clampf((since_start - RANDOM_HAND_STEP) / HOVER_DURATION, 0.0, 1.0)
+				lift = up * pow(1.0 - down, 2.0)
+			# The final selection flashes at the resting hand position.
+			if not scanning and picked.has(cards[index]):
+				lift = 0.0
+			var highlighted := index == chosen if scanning else picked.has(cards[index]) and flash
 			visual.position.y = float(entry.home) + float(entry.travel) * lift * (1.0 if seat == 1 else -1.0)
-			visual.z_index = 1 if highlighted else 0
+			visual.z_index = 1 if highlighted and scanning else 0
+			visual.modulate = HOVER_TINT if highlighted else Color.WHITE
+			cards[index].self_modulate = Color(1.32, 1.32, 1.32) if highlighted and not scanning else Color.WHITE
 			if entry.corners != null:
-				entry.corners.visible = highlighted or bool(entry.outlined))
-	# Keep the selected card raised only when a separate discard is about
-	# to consume it; the discard handler reads its actual screen position.
+				entry.corners.visible = highlighted)
 	for index in range(cards.size()):
 		var entry := resting[index]
-		if hold_for_discard and picked.has(cards[index]):
-			continue
 		var visual: Control = entry.visual
 		visual.position.y = float(entry.home)
 		visual.z_index = 0
+		visual.modulate = Color.WHITE
+		cards[index].self_modulate = Color.WHITE
 		if entry.corners != null:
-			entry.corners.visible = bool(entry.outlined)
+			entry.corners.visible = false
 
 
 func show_equip(source: TextureRect, target: TextureRect, portrait_angle: float,
