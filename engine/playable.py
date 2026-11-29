@@ -799,6 +799,7 @@ class PlayableDuel:
             elif location == LOCATION_GRAVE and old_location == LOCATION_DECK:
                 card = self.describe(state.graves[player][new_slot])
                 self.visual_events.append({"type": "deck_to_grave", "player": old_player,
+                                           "destroyed": bool(reason & REASON_DESTROY),
                                            "deck_count": self.deck_sizes[old_player], "grave_player": player,
                                            "grave_count": len(state.graves[player]), "card": card,
                                            "source_card": card if visible_deck_source else None})
