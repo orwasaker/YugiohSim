@@ -364,6 +364,9 @@ class PlayableDuel:
                                        "count": self.deck_sizes[player]})
         elif kind == SHUFFLE_HAND:
             self.conceal_hand(body[0])
+            if self.debug_mode and body[0] == 1:
+                self.visual_events.append({"type": "debug_hand_refresh", "player": 1,
+                    "cards": [self.describe(card) for card in state.hands[1]]})
         elif kind == DECK_TOP:
             player, depth, code, position = unpack("<BIII", body)
             cards = self.visible_deck_cards[player]
@@ -378,7 +381,7 @@ class PlayableDuel:
             if count:
                 self.deck_sizes[player] -= count
                 hand = state.hands[player]
-                cards = [self.describe(card) for card in hand[-count:]] if player == 0 else [None] * count
+                cards = [self.describe(card) for card in hand[-count:]] if player == 0 or self.debug_mode else [None] * count
                 visible = self.visible_deck_cards[player]
                 flight_faces = [
                     self.describe(card) if self.decks_reversed or visible.get(index) == card.code else None
@@ -858,11 +861,11 @@ class PlayableDuel:
                                            "hand_player": player, "hand_index": new_slot,
                                            "attack": bool(previous & IN_ATTACK),
                                            "face_up": bool(previous & FACE_UP),
-                                           "card": self.describe(returned) if public or player == 0 else None})
+                                           "card": self.describe(returned) if public or player == 0 or self.debug_mode else None})
             elif location == LOCATION_HAND and old_location in (LOCATION_DECK, LOCATION_GRAVE, LOCATION_EXTRA):
                 event = {"type": "add_to_hand", "player": player, "old_player": old_player,
                          "old_location": old_location, "start_index": new_slot,
-                         "card": self.describe(state.hands[player][new_slot]) if player == 0 else None,
+                         "card": self.describe(state.hands[player][new_slot]) if player == 0 or self.debug_mode else None,
                          "source_card": self.describe(state.hands[player][new_slot])
                          if old_location == LOCATION_GRAVE else None}
                 if old_location == LOCATION_GRAVE:
@@ -1541,7 +1544,9 @@ class PlayableDuel:
                 "hand": [self.describe_owned_card(view.hand[slot], 0, LOCATION_HAND, slot)
                          for slot in self.human_hand_order.native_slots_in_display_order()],
                 "opposing_hand": view.opposing_hand_count, "board": board,
-                "revealed_opposing_hand": self.revealed_hands[1].copy(),
+                "revealed_opposing_hand": ({slot: self.describe_owned_card(card, 1, LOCATION_HAND, slot)
+                                           for slot, card in enumerate(self.state.hands[1])}
+                                          if self.debug_mode else self.revealed_hands[1].copy()),
                 "card_links": public_links,
                 "spells": [[{"slot": slot, "face_up": face_up,
                              "elapsed_turns": self.swords_counters.get((seat, slot), 0),
