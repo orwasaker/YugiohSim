@@ -959,6 +959,15 @@ func play_visual_events(events: Array) -> void:
 							await effects.flip_set_backrow(art, face, -1)
 						else:
 							await effects.turn_card(art, face, art.rotation, 0.290, Callable(), 0.290, false)
+			"battle_stats":
+				var key := stat_zone_key(seat, int(event.slot))
+				var caption := stat_caption(key)
+				if is_instance_valid(caption) and caption.visible and caption.card_id == int(event.card_id):
+					var old_attack := caption.attack.to_int()
+					var old_defense := caption.defense.to_int()
+					if old_attack != int(event.attack) or old_defense != int(event.defense):
+						var card := {"id": int(event.card_id), "attack": int(event.attack), "defense": int(event.defense)}
+						await start_stat_change(key, seat, card, old_attack, old_defense)
 			"life_change":
 				var battle_damage: bool = bool(event.battle) and int(event.lp) < displayed_lp[seat]
 				var location = event.get("damage_location")
