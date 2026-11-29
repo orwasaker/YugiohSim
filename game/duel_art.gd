@@ -65,7 +65,27 @@ func race_icon(cell: int) -> Texture2D:
 				var index := int(bytes[72 + i])
 				if index < 24:
 					image.set_pixel(i % 16, i / 16, Color8(bytes[index * 3], bytes[index * 3 + 1], bytes[index * 3 + 2]))
-			regions[key] = ImageTexture.create_from_image(image)
+			# Retain the supplied 16px silhouettes; soften only interior colours
+			# so the modern icons do not look harsher than the original atlas.
+			var softened := image.duplicate() as Image
+			for y in range(16):
+				for x in range(16):
+					var center := image.get_pixel(x, y)
+					if center.a == 0.0:
+						continue
+					var total := Color(center.r * 4.0, center.g * 4.0, center.b * 4.0, 0)
+					var weight := 4.0
+					for d in [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]:
+						var p := Vector2i(x, y) + d
+						if not Rect2i(0, 0, 16, 16).has_point(p):
+							continue
+						var neighbor := image.get_pixelv(p)
+						if neighbor.a > 0.0:
+							total += Color(neighbor.r, neighbor.g, neighbor.b, 0)
+							weight += 1.0
+					var mixed := Color(total.r / weight, total.g / weight, total.b / weight, center.a)
+					softened.set_pixel(x, y, center.lerp(mixed, 0.65))
+			regions[key] = ImageTexture.create_from_image(softened)
 		return regions[key]
 	const file := "card/icon_syuzoku"
 	var identifier := "race_icon_" + str(cell)
