@@ -1615,6 +1615,14 @@ func animate_deck_sends(events: Array) -> void:
 		next_launch += launch_interval
 		var seat := int(event.player)
 		var deck: TextureRect = pile_art["deck:%d" % seat]
+		if bool(event.get("destroyed", false)):
+			await effects.shatter_cards([{"art": deck, "caption": null, "keep_art": true,
+				"on_grave": func():
+					displayed_decks[seat] = int(event.deck_count)
+					show_deck_count(seat, displayed_decks[seat])
+					set_deck_top(seat, null)
+					advance_grave_pile(event)}], Callable())
+			continue
 		var source := deck_card_texture(event.get("source_card"))
 		var face := card_texture(event.card) if event.card != null else card_back
 		var banish: bool = event.type == "banish"
