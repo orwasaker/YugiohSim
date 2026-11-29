@@ -1444,19 +1444,35 @@ func show_equip(source: TextureRect, target: TextureRect, portrait_angle: float,
 
 
 func show_equip_halos(cards: Array[TextureRect]) -> void:
+	var entries: Array = []
+	for card in cards:
+		entries.append({"art": card, "kind": "equip"})
+	show_relationship_halos(entries)
+
+
+func show_relationship_halos(entries: Array) -> void:
 	hide_equip_halos()
-	var mask := art_source.bitmap("effect/ico_equip", Color.TRANSPARENT)
 	var bands := art_source.bitmap("effect/loop_blue", Color.TRANSPARENT)
-	if cards.is_empty() or mask == null or bands == null:
+	if entries.is_empty() or bands == null:
 		return
 	var material := ShaderMaterial.new()
 	material.shader = EQUIP_HALO
 	material.set_shader_parameter("bands", bands)
 	material.set_shader_parameter("age", 0.0)
 	material.set_shader_parameter("opacity", 0.0)
-	for card in cards:
+	var seen := {}
+	for entry in entries:
+		var card: TextureRect = entry.art
+		var kind := str(entry.kind)
+		var key := "%s:%s" % [card.get_instance_id(), kind]
+		if seen.has(key):
+			continue
+		seen[key] = true
+		var mask := art_source.bitmap("effect/ico_" + kind, Color.TRANSPARENT)
+		if mask == null:
+			continue
 		var halo := TextureRect.new()
-		halo.name = "EquipHoverHalo"
+		halo.name = "RelationshipHoverHalo"
 		halo.texture = mask
 		halo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		halo.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1471,6 +1487,8 @@ func show_equip_halos(cards: Array[TextureRect]) -> void:
 		halo.offset_right = 0.0
 		halo.offset_bottom = 0.0
 		equip_halos.append(halo)
+	if equip_halos.is_empty():
+		return
 	equip_halo_tween = create_tween().set_loops()
 	equip_halo_tween.tween_method(func(age: float):
 		var envelope := minf(age, EQUIP_HALO_PERIOD - age) / EQUIP_HALO_FADE
