@@ -156,6 +156,7 @@ class PlayableDuel:
         self.visual_events = []
         self.spells = ({}, {})
         self.swords_counters = {}
+        self.announced_races = {}
         self.backrow_set_turn = {}
         self.normal_placements = set()
         self.attacked_slots = set()
@@ -290,7 +291,12 @@ class PlayableDuel:
         state.record(kind, body)
         if kind == HINT:
             hint, player, value = unpack("<BBQ", body)
-            if hint == HINT_MESSAGE and value == 0x5953460000000000:
+            if hint == 6 and self.resolving_origin is not None:
+                seat, zone, slot = self.resolving_origin
+                if zone == LOCATION_SZONE:
+                    self.announced_races[seat, slot] = value
+                    self.visual_events.append({"type": "race_badge", "player": seat, "slot": slot, "race_mask": value})
+            elif hint == HINT_MESSAGE and value == 0x5953460000000000:
                 self.stat_relationships.clear()
             elif hint == HINT_MESSAGE and value >> 32 == 0x59534700:
                 edge = value & 0xFFFFFFFF
@@ -754,6 +760,7 @@ class PlayableDuel:
                 self.chain_equips[:] = [event for event in self.chain_equips
                                         if (event["player"], event["slot"]) != (old_player, slot)]
                 if (old_player, old_location, slot) != (player, location, new_slot):
+                    self.announced_races.pop((old_player, slot), None)
                     self.swords_counters.pop((old_player, slot), None)
                     self.spells[old_player].pop(slot, None)
                     self.backrow_set_turn.pop((old_player, slot), None)
@@ -1740,6 +1747,7 @@ class PlayableDuel:
                 "equip_preview": ({**self.equip_preview, "slot": HumanHandOrder.location((self.equip_preview["player"], self.equip_preview["location"], self.equip_preview["slot"]), hand_order, self.equip_preview.get("_human_hand_token"))[2]} if self.equip_preview is not None else None),
                 "spells": [[{"slot": slot, "face_up": face_up,
                              "elapsed_turns": self.swords_counters.get((seat, slot), 0),
+                             "race_mask": self.announced_races.get((seat, slot), 0) if face_up else 0,
                              "set_this_turn": self.backrow_set_turn.get((seat, slot)) == view.turn,
                              "card": self.describe(self.state.cards[code]) if face_up or seat == 0 else None}
                             for slot, (code, face_up) in row.items()] for seat, row in enumerate(self.spells)],
