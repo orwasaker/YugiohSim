@@ -901,6 +901,7 @@ class PlayableDuel:
                                            and self.has_field_tribute_picks(),
                                            "grave_source": from_grave if revival else None,
                                            "deck_source": old_player if old_location == LOCATION_DECK else None,
+                                           "cyber_jar": cyber_departure,
                                            "deck_count": self.deck_sizes[old_player] if old_location == LOCATION_DECK else None})
                 if old_location == LOCATION_HAND and player == self.turn_player:
                     self.pending_tribute = False
