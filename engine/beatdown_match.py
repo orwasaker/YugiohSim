@@ -17,6 +17,7 @@ from .core import (
     LOCATION_REMOVED, LOCATION_SZONE,
 )
 from .yugi_deck import YUGI_DECK, YUGI_DECK_ID
+from .kaiba_decks import KAIBA_DECKS
 from .resources import PRE_ERRATA_RING_OF_DESTRUCTION, RING_OF_DESTRUCTION, TYPE_FIELD
 from .smoke_duel import (
     BATTLE, CHAIN, DAMAGE, DECKS, IDLE, NEW_TURN, PAY_LPCOST, RECOVER, RETRY, SEED, WIN,
@@ -239,7 +240,9 @@ def make_decks(names, resources, rng):
     cards = {}
     shuffle = {name: Random(rng.getrandbits(64)) for name in sorted(set(names))}
     for name in names:
-        if name == YUGI_DECK_ID:
+        if name in KAIBA_DECKS:
+            deck = list(KAIBA_DECKS[name][2])
+        elif name == YUGI_DECK_ID:
             deck = list(YUGI_DECK)
         else:
             codes = DECK_LISTS[name]
@@ -294,6 +297,8 @@ def make_decks(names, resources, rng):
                 valid_type = bool(card.type & 0x1)
             if name == YUGI_DECK_ID:
                 valid_type = valid_type or bool(card.type & 0x6)
+            if name in KAIBA_DECKS:
+                valid_type = bool(card.type & 0x7) and not bool(card.type & TYPE_FUSION)
             if code in (ANCIENT_FOREST, MAUSOLEUM_OF_THE_EMPEROR):
                 valid_type = card.type == (TYPE_FIELD | 0x2)
             # These aliases deliberately share a name with their corresponding original card.
@@ -305,7 +310,7 @@ def make_decks(names, resources, rng):
                 raise RuntimeError(f"Missing effect script for {card.name}.")
             cards[code] = Card(code, card.attack, card.defense, card.level)
         decks.append(deck)
-        extra = EXTRA_DECK_LISTS.get(name, ())
+        extra = KAIBA_DECKS[name][3] if name in KAIBA_DECKS else EXTRA_DECK_LISTS.get(name, ())
         for code in extra:
             card = resources.cards[code]
             if not resources.script_bytes(card.script_name):
