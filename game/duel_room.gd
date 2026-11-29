@@ -795,7 +795,7 @@ func play_visual_events(events: Array, next_board: Array = []) -> void:
 			"deck_reveal":
 				var next: Dictionary = events[event_index + 1] if event_index + 1 < events.size() else {}
 				var followed_by_draw: bool = next.get("type") == "draw" and int(next.player) == seat
-				await reveal_deck_top(seat, event.card, followed_by_draw)
+				await reveal_deck_top(seat, event.card, followed_by_draw or bool(event.get("keep_visible", false)))
 			"summon":
 				await present_summon(event)
 			"discard":
