@@ -340,6 +340,11 @@ class PlayableDuel:
         elif kind == CARD_HINT:
             player, location, slot, _, hint, value = unpack("<BBIIBQ", body)
             spell = self.spells[player].get(slot) if player in (0, 1) and location == LOCATION_SZONE else None
+            if hint == 3 and location == LOCATION_SZONE:
+                # CHINT_RACE is emitted by DNA Surgery during its activation
+                # target procedure, before CHAIN_SOLVING.
+                self.announced_races[player, slot] = value
+                self.visual_events.append({"type": "race_badge", "player": player, "slot": slot, "race_mask": value})
             if hint == HINT_TURN_COUNTER and spell and spell[0] in (SWORDS_OF_REVEALING_LIGHT, COCOON_OF_EVOLUTION):
                 key = (player, slot)
                 previous = self.swords_counters.get(key, 0)
