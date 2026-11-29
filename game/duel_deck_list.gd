@@ -61,6 +61,7 @@ var art: DuelArt
 var entries: Array
 var pictures: Callable
 var inspect: Callable
+var inspector_scroll_hit: Callable
 var owner_corners: Callable
 var complete: Callable
 var cancel: Callable
@@ -120,6 +121,7 @@ func setup(field: Control, source: DuelArt, cards: Array, options: Dictionary) -
 	flash_grave_picks = options.get("flash_grave_picks", false)
 	pictures = options.pictures
 	inspect = options.get("inspect", Callable())
+	inspector_scroll_hit = options.get("inspector_scroll_hit", Callable())
 	owner_corners = options.get("owner_corners", Callable())
 	complete = options.get("complete", Callable())
 	cancel = options.get("cancel", Callable())
@@ -176,6 +178,16 @@ func replace_entries(cards: Array) -> void:
 	first_visible = mini(first_visible, scroll_limit())
 	draw_cards()
 	set_first_visible(first_visible)
+
+
+func _has_point(point: Vector2) -> bool:
+	if not Rect2(Vector2.ZERO, size).has_point(point):
+		return false
+	var viewport_point := get_global_transform_with_canvas() * point
+	if inspector_scroll_hit.is_valid() and not contains_point(viewport_point):
+		if inspector_scroll_hit.call(viewport_point):
+			return false
+	return true
 
 
 func contains_point(point: Vector2) -> bool:
