@@ -43,6 +43,7 @@ GAIA_THE_DRAGON_CHAMPION = 66889139
 GATE_GUARDIAN = 25833572
 MALEVOLENT_NUZZLER = 99597615
 GATE_GUARDIAN_TRIBUTES = (25955164, 62340868, 98434877)  # Sanga, Kazejin, Suijin
+METALMORPH, RED_EYES_BLACK_DRAGON, RED_EYES_BLACK_METAL_DRAGON = 68540058, 74677422, 64335804
 FUSION_TARGET_HINT, FUSION_MATERIAL_HINT = 509, 511
 TYPE_FUSION = 0x40
 COCOON_OF_EVOLUTION, PETIT_MOTH = 40240595, 58192742
@@ -263,7 +264,7 @@ def make_decks(names, resources, rng):
                 deck[deck.index(75953262)] = SHARE_THE_PAIN  # Warrior Dai Grepher
                 deck[deck.index(48305365)] = ANCIENT_LAMP  # Axe Raider
                 for original, replacement in zip((7359741, 23771716, 97590747, 13039848),
-                                                  (GATE_GUARDIAN, *GATE_GUARDIAN_TRIBUTES)):
+                                                  (GATE_GUARDIAN, METALMORPH, RED_EYES_BLACK_DRAGON, RED_EYES_BLACK_METAL_DRAGON)):
                     deck[deck.index(original)] = replacement
                 deck[deck.index(7359741)] = MALEVOLENT_NUZZLER  # Mechanicalchaser
                 deck[deck.index(97590747)] = NEEDLE_WORM  # La Jinn
@@ -283,9 +284,9 @@ def make_decks(names, resources, rng):
                 valid_type = card.type == 0x40002
             if code in (RING_OF_DESTRUCTION, PRE_ERRATA_RING_OF_DESTRUCTION):
                 valid_type = card.type == 0x4
-            if code == ROBBIN_GOBLIN:
+            if code in (ROBBIN_GOBLIN, METALMORPH):
                 valid_type = card.type == 0x20004
-            if code == SORCIERE_DE_FLEUR:
+            if code in (SORCIERE_DE_FLEUR, RED_EYES_BLACK_METAL_DRAGON):
                 valid_type = bool(card.type & 0x1) and card.level == 8
             if code == GATE_GUARDIAN:
                 valid_type = bool(card.type & 0x1)
