@@ -17,6 +17,7 @@ SELECT_OPTION = 14
 SELECT_CARD, CHAIN, PLACE = 15, 16, 18
 SELECT_POSITION = 19
 TRIBUTE = 20
+SELECT_SUM = 23
 SORT_CARD = 25
 SELECT_UNSELECT = 26
 ANNOUNCE_NUMBER = 143
@@ -52,9 +53,48 @@ class Action:
     candidate_codes: tuple[int, ...] = ()
     variable_selection: bool = False
     debug_reposition: bool = False
+    sum_requirement: int = 0
+    sum_mode: int = 0
+    sum_values: tuple[int, ...] = ()
+    sum_mandatory: tuple[int, ...] = ()
+
+
+def valid_sum(action, slots):
+    if any(type(i) is not int or not 0 <= i < len(action.targets) for i in slots) or len(set(slots)) != len(slots):
+        return False
+    values = action.sum_mandatory + tuple(action.sum_values[i] for i in slots)
+    if not values:
+        return False
+    pairs = [(v & 0xffff, v >> 16) for v in values]
+    if action.sum_mode:
+        lows = [min(a,b) if b else a for a,b in pairs]
+        highs = [max(a,b) for a,b in pairs]
+        return sum(highs) >= action.sum_requirement and sum(lows)-min(lows) < action.sum_requirement
+    minimum, maximum = action.selection_bounds
+    if not minimum <= len(slots) <= maximum:
+        return False
+    sums = {0}
+    for a,b in pairs:
+        sums = {x+y for x in sums for y in ((a,b) if b else (a,)) if x+y <= action.sum_requirement}
+    return action.sum_requirement in sums
+
+
+def sum_combinations(action):
+    # Enumerate native candidate indices; never substitute displayed hand slots.
+    minimum, maximum = action.selection_bounds
+    for count in range(0 if action.sum_mandatory else 1, len(action.targets)+1):
+        if not action.sum_mode and not minimum <= count <= maximum:
+            continue
+        for indices in combinations(range(len(action.targets)), count):
+            if valid_sum(action, indices):
+                yield indices
 
 
 def action_response(action, slots=None):
+    if action.label == "select_sum":
+        if not isinstance(slots, (list, tuple)) or not valid_sum(action, slots):
+            raise ValueError("Choose materials satisfying the required sum.")
+        return pack(f"<{len(slots)+2}I", 0, len(slots), *slots)
     if action.order_cards:
         count = len(action.order_cards)
         if (not isinstance(slots, (list, tuple)) or len(slots) != count
@@ -216,6 +256,14 @@ def decode_prompt(kind, body, *, include_cancel=False):
             raise RuntimeError(f"Unsupported card selection range {minimum}–{maximum}.")
         if include_cancel and cancelable:
             choices.append(Action("cancel_selection", pack("<i", -1)))
+    elif kind == SELECT_SUM:
+        mode, required, minimum, maximum = cursor.read("BIII")
+        mandatory = cursor.entries("IBBIII")
+        entries = cursor.entries("IBBIII")
+        choices.append(Action("select_sum", b"", targets=tuple(tuple(e[1:4]) for e in entries),
+                              selection_bounds=(minimum, maximum), candidate_codes=tuple(e[0] for e in entries),
+                              sum_requirement=required, sum_mode=mode, sum_values=tuple(e[-1] for e in entries),
+                              sum_mandatory=tuple(e[-1] for e in mandatory)))
     elif kind == SELECT_UNSELECT:
         finishable, cancelable, minimum, maximum = cursor.read("BBII")
         if not 0 <= minimum <= maximum:
