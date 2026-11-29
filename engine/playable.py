@@ -169,6 +169,7 @@ class PlayableDuel:
         self.defender_sweep = None
         self.defender_sweep_index = 0
         self.after_battle_damage = False
+        self.stat_relationships = set()
         self.damage_calculation = False
         self.pending_battle_damage = {}
         self.previewed_battle_damage = set()
@@ -284,7 +285,16 @@ class PlayableDuel:
         state.record(kind, body)
         if kind == HINT:
             hint, player, value = unpack("<BBQ", body)
-            if hint == HINT_MESSAGE and value >> 32 == DAMAGE_PREVIEW_TAG >> 32:
+            if hint == HINT_MESSAGE and value == 0x5953460000000000:
+                self.stat_relationships.clear()
+            elif hint == HINT_MESSAGE and value >> 32 == 0x59534700:
+                edge = value & 0xFFFFFFFF
+                def location(bits):
+                    return (bits >> 8, (bits >> 4) & 15, bits & 15)
+                source = location((edge >> 12) & 0xFFF)
+                target = location(edge & 0xFFF)
+                self.stat_relationships.add((source, target, "field" if edge >> 24 == 1 else "power"))
+            elif hint == HINT_MESSAGE and value >> 32 == DAMAGE_PREVIEW_TAG >> 32:
                 self.pending_battle_damage[player] = value & 0xFFFFFFFF
             elif hint == HINT_MESSAGE and value >> 32 == BATTLE_DAMAGE_TAG >> 32:
                 self.confirmed_battle_damage[player] = value & 0xFFFFFFFF
@@ -1597,10 +1607,27 @@ class PlayableDuel:
                 public_cards.add(source)
                 if (target := self.duel.equip_target(seat, slot)) is not None:
                     equips.setdefault(target, []).append((seat, slot))
-                    links.add((source, (target[0], LOCATION_MZONE, target[1])))
+                    links.add((source, (target[0], LOCATION_MZONE, target[1]), "equip"))
         for source in public_cards:
-            links.update((source, target) for target in self.duel.card_targets(*source) if target != source)
-        public_links = sorted({tuple(sorted((source, target))) for source, target in links
+            seat, zone, slot = source
+            if zone == LOCATION_SZONE:
+                code = self.spells[seat][slot][0]
+                record = self.resources.cards[code]
+                if record.type & 0x40000:
+                    continue
+                if not record.type & 0x20000:
+                    continue
+                kind = "conti"
+            elif zone == LOCATION_MZONE:
+                monster = self.state.monsters[seat][slot]
+                if monster.card.code != 52675689:
+                    continue
+                kind = "rusi"
+            else:
+                continue
+            links.update((source, target, kind) for target in self.duel.card_targets(*source) if target != source)
+        links.update(self.stat_relationships)
+        public_links = sorted({(*sorted((source, target)), kind) for source, target, kind in links
                                if source in public_cards and target in public_cards})
         board = [
             [{"slot": monster.slot, "attack": monster.in_attack, "face_up": monster.face_up,
