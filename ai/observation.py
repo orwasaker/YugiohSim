@@ -47,6 +47,7 @@ class Observation:
     battle_active: bool = False
     selected_materials: tuple[int, ...] = ()
     chain_code: int = 0
+    original_attacks: tuple[tuple[int, int], ...] = ()
 
 
 @dataclass(frozen=True)
