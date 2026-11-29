@@ -102,7 +102,7 @@ PRESENT_ACTIONS = {
     "debug_enable", "debug_disable", "debug_deck", "debug_grave", "debug_take_card",
     "debug_close_pile", "debug_coin_heads", "debug_coin_tails",
     "effect_group", "grave_target", "equip_target", "search_card", "hand_to_deck_target", "hand_to_deck_group",
-    "announce_number", "sort_deck", "select_option",
+    "announce_race", "announce_number", "sort_deck", "select_option",
 }
 DECK_INFO = {
     "attack": ("Heavy Assault", "High-ATK monsters keep the pressure on."),
@@ -1386,6 +1386,9 @@ class PlayableDuel:
             else:
                 presented["option_text"] = self.resources.option_text(action.code) or f"Option {choice.index + 1}"
                 presented["option_question"] = "Choose an option."
+        if choice.action == "announce_race":
+            presented["race_mask"] = action.code
+            presented["race_name"] = " / ".join(name for i, name in enumerate(MONSTER_RACES) if action.code & (1 << i))
         if choice.action == "announce_number":
             presented["number"] = action.code
         if choice.action == "sort_deck" and self.resolving_code == BIG_EYE:
