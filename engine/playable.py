@@ -465,6 +465,15 @@ class PlayableDuel:
         elif kind == BATTLE_RESULT:
             self.damage_calculation = False
             attacker, defender = iter_unpack("<BBIIIIB", body)
+            # MSG_BATTLE captures the actual calculation-time stats, even
+            # when a temporary modifier expires before the next snapshot.
+            for seat, location, slot, position, attack, defense, _ in (attacker, defender):
+                if location == LOCATION_MZONE and position & FACE_UP:
+                    monster = state.monsters[seat].get(slot)
+                    if monster is not None:
+                        self.visual_events.append({"type": "battle_stats", "player": seat,
+                            "slot": slot, "card_id": monster.card.code,
+                            "attack": attack, "defense": defense})
             if attacker[1] == defender[1] == LOCATION_MZONE:
                 self.battle_survivors = {(seat, slot) for seat, _, slot, _, _, _, destroyed in (attacker, defender)
                                          if not destroyed}
