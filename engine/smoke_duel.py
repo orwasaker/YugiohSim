@@ -20,7 +20,7 @@ TRIBUTE = 20
 SELECT_SUM = 23
 SORT_CARD = 25
 SELECT_UNSELECT = 26
-ANNOUNCE_NUMBER = 143
+ANNOUNCE_RACE, ANNOUNCE_NUMBER = 140, 143
 SEED = (1, 2, 3, 4)
 DEBUG_DESCRIPTIONS = {
     0x59530001: "debug_enable", 0x59530002: "debug_disable",
@@ -287,6 +287,13 @@ def decode_prompt(kind, body, *, include_cancel=False):
         if not entries or len(entries) > 127 or any(location != LOCATION_DECK for _, _, location, _ in entries):
             raise RuntimeError("Unsupported card-ordering prompt.")
         choices = [Action("sort_deck", b"", order_cards=tuple(entry[0] for entry in entries))]
+    elif kind == ANNOUNCE_RACE:
+        count, mask = cursor.read("BQ")
+        races = tuple(1 << i for i in range(64) if mask & (1 << i))
+        if count == 1:
+            choices = [Action("announce_race", pack("<Q", race), race) for race in races]
+        else:
+            choices = [Action("announce_race", pack("<Q", sum(group)), sum(group)) for group in combinations(races, count)]
     elif kind == ANNOUNCE_NUMBER:
         count, = cursor.read("B")
         choices = [Action("announce_number", pack("<I", index), value)
