@@ -26,8 +26,8 @@ func setup(texture: Texture2D, card_size: Vector2, shine: Texture2D) -> void:
 			var center := (cell + Vector2(0.5, 0.5)) / Vector2(GRID) - Vector2(0.5, 0.5)
 			var jitter := Vector2(rng.randf_range(-0.45, 0.45), rng.randf_range(-0.45, 0.45)) * fragment_size
 			origins.append(center * card_size + jitter)
-			var direction := center.normalized().rotated(rng.randf_range(-0.57, 0.57))
-			velocities.append(direction * card_span * rng.randf_range(0.14, 1.18))
+			var direction := center.normalized().rotated(rng.randf_range(-0.85, 0.85))
+			velocities.append(direction * card_span * rng.randf_range(0.22, 1.42))
 			lifetimes.append(rng.randf_range(0.58, 1.0))
 	if shine != null:
 		flash = Sprite2D.new()
@@ -53,7 +53,7 @@ func _draw() -> void:
 	if face == null:
 		return
 	var travel := 1.0 - pow(1.0 - progress, 1.3)
-	var size_now := fragment_size * lerpf(0.98, 0.72, progress)
+	var size_now := fragment_size * lerpf(0.98, 0.56, progress)
 	for index in range(origins.size()):
 		var end := lifetimes[index]
 		if progress >= end:
