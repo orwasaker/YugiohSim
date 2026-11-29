@@ -539,7 +539,7 @@ func receive(message: Dictionary) -> void:
 				show_tribute_placement()
 			return
 		if not visual_events.is_empty():
-			await play_visual_events(visual_events)
+			await play_visual_events(visual_events, message.board)
 			if visual_events.back().type == "discard" and message.prompt != null and message.prompt.actions.any(
 					func(choice): return choice.action in EFFECT_TARGET_ACTIONS):
 				await get_tree().create_timer(0.333 * effects.playback_scale).timeout
@@ -657,7 +657,7 @@ func show_tribute_placement() -> void:
 	update_actions()
 
 
-func play_visual_events(events: Array) -> void:
+func play_visual_events(events: Array, next_board: Array = []) -> void:
 	close_card_menu()
 	clear_children(decision_row)
 	disable_phase_choices()
@@ -817,7 +817,9 @@ func play_visual_events(events: Array) -> void:
 			"backrow_transfer":
 				await animate_backrow_transfer(event)
 			"field_scene":
-				await animate_field_scene(event)
+				await animate_field_scene(event, next_board)
+			"self_equip_preview":
+				await animate_self_equip_preview(event)
 			"effect_targets", "hand_selection":
 				await animate_effect_targets(event.locations, event.type == "hand_selection", banish_targets)
 			"equip":
@@ -1702,7 +1704,77 @@ func animate_equip(event: Dictionary, immediate := false) -> void:
 			bool(event.get("after_revival", false)), immediate)
 
 
+func animate_self_equip_preview(event: Dictionary) -> void:
+	var seat := int(event.player)
+	var source := effect_target_art([seat, int(event.location), int(event.slot)])
+	var destination := effect_target_art([seat, 8, int(event.preview_slot)])
+	if source == null or destination == null:
+		return
+	var face := card_texture(event.card)
+	if face == null:
+		return
+	var origin := effects.center_of(source)
+	var texture := source.texture if source.texture != null else card_back
+	var revealed := face if texture != face else null
+	source.hide()
+	var landed := await effects.move_card(texture, revealed, origin, effects.center_of(destination),
+		Vector2(source.size.y, destination.size.y), 0.300 * DuelEffects.DEFAULT_HAND_SPEED / effects.hand_speed,
+		monster_card_angle(seat,true), source.rotation, false, Callable(),
+		Vector2(source.size.x, destination.size.x), true)
+	destination.texture = face
+	destination.show()
+	remove_landed_card(landed)
+	await animate_landed_monster_activation(destination, event)
+
+
+func restore_self_equip_preview() -> void:
+	var preview = snapshot.get("equip_preview")
+	if preview == null:
+		return
+	var seat := int(preview.player)
+	var source := effect_target_art([seat, int(preview.location), int(preview.slot)])
+	var destination := effect_target_art([seat,8,int(preview.preview_slot)])
+	if source != null:
+		source.hide()
+	if destination != null:
+		destination.texture = card_texture(preview.card)
+		destination.show()
+
+
+func finish_self_equip_preview(event: Dictionary) -> bool:
+	if not bool(event.get("self_equip_previewed", false)):
+		return false
+	var seat := int(event.player)
+	var old_art := effect_target_art([seat,8,int(event.equip_preview_slot)])
+	var destination := effect_target_art([seat,8,int(event.slot)])
+	if destination == null:
+		return false
+	if old_art != null and old_art != destination:
+		old_art.texture = null
+	destination.texture = card_texture(event.card)
+	destination.show()
+	var source_location: Array = event.source
+	if int(source_location[1]) == 2:
+		var departure := hand_departure(int(source_location[0]), int(source_location[2]))
+		if departure.is_valid():
+			departure.call(1.0)
+	elif int(source_location[1]) == 4:
+		var source := effect_target_art(source_location)
+		if source != null:
+			source.texture = null
+		var tile: Control = ui_buttons.get("field:%d:%d" % [int(source_location[0]),int(source_location[2])])
+		if tile != null:
+			for label_name in ["CardCaption","AttackSword"]:
+				var decoration := tile.find_child(label_name,true,false) as Control
+				if decoration != null:
+					decoration.hide()
+		cancel_stat_change(int(source_location[0]),int(source_location[2]))
+	return true
+
+
 func animate_backrow_transfer(event: Dictionary) -> void:
+	if finish_self_equip_preview(event):
+		return
 	var destination := effect_target_art([event.player, 8, event.slot])
 	if destination == null:
 		return
@@ -1785,6 +1857,8 @@ func animate_spell(event: Dictionary, seat: int) -> void:
 	var field_spell := int(event.slot) == 5
 	match str(event.type):
 		"spell_arrive":
+			if finish_self_equip_preview(event):
+				return
 			var face_up := bool(event.face_up)
 			instructions.text = "Playing a Spell…" if face_up else "Setting a Spell…"
 			var index := int(event.hand_index)
@@ -1852,7 +1926,7 @@ func animate_spell(event: Dictionary, seat: int) -> void:
 			remove_landed_card(landed)
 
 
-func animate_field_scene(event: Dictionary) -> void:
+func animate_field_scene(event: Dictionary, next_board: Array = []) -> void:
 	var code := int(event.code)
 	var title: Texture2D
 	if bool(event.activated) and code != 0:
@@ -1861,6 +1935,8 @@ func animate_field_scene(event: Dictionary) -> void:
 		await get_tree().create_timer(DuelEffects.FIELD_SCENE_PAUSE * effects.playback_scale).timeout
 		title = field_texture(code, true, true)
 	var texture := field_texture(code, false, true)
+	if not next_board.is_empty():
+		animate_stat_changes(next_board)
 	await effects.change_field(board_surface, texture if texture != null else board_texture, title)
 	displayed_field_code = code
 	displayed_field = board_surface.texture
@@ -2849,6 +2925,7 @@ func render_duel() -> void:
 	hand_strip.resized.connect(layout_hand.bind(hand_strip, 0))
 	for index in range(snapshot.hand.size()):
 		add_hand_card(snapshot.hand[index], index)
+	restore_self_equip_preview()
 
 	var sidebar := Panel.new()
 	sidebar.add_theme_stylebox_override("panel", box(Color("#0b1116"), Color.TRANSPARENT, 0, 0))
@@ -3059,7 +3136,7 @@ func add_spell_tile(parent: Control, seat: int, slot: int) -> Button:
 	var facedown := not spell.is_empty() and not bool(spell.face_up)
 	var tile := card_tile(parent, card, facedown, "", Vector2.ZERO, location, choose_location.bind(location, card))
 	var elapsed := int(spell.get("elapsed_turns", 0))
-	if elapsed > 0 and not facedown and card != null and int(card.id) == SWORDS_OF_REVEALING_LIGHT:
+	if elapsed > 0 and not facedown and card != null and int(card.id) in [SWORDS_OF_REVEALING_LIGHT, 40240595]:
 		var art := tile.find_child("CardArt", true, false) as TextureRect
 		if art != null:
 			swords_timer(art, seat, elapsed)
@@ -3743,6 +3820,7 @@ func card_offers(location: Array) -> Array[Dictionary]:
 				if choice.action == "reposition":
 					offers.append(choice.merged({"badge": ""}))
 		return offers
+	# Activation and normal summon may both be legal (e.g. Cocoon).
 	for action in ["activate", "special_summon", "normal_summon", "tribute_summon"]:
 		for choice in legal:
 			if choice.action != action:
