@@ -1716,10 +1716,13 @@ func animate_self_equip_preview(event: Dictionary) -> void:
 	var origin := effects.center_of(source)
 	var texture := source.texture if source.texture != null else card_back
 	var revealed := face if texture != face else null
+	var reflow := Callable()
+	if int(event.location) == 2:
+		reflow = hand_departure(seat, int(event.slot), 0.8, 0.48, true)
 	source.hide()
 	var landed := await effects.move_card(texture, revealed, origin, effects.center_of(destination),
 		Vector2(source.size.y, destination.size.y), 0.300 * DuelEffects.DEFAULT_HAND_SPEED / effects.hand_speed,
-		monster_card_angle(seat,true), source.rotation, false, Callable(),
+		monster_card_angle(seat,true), source.rotation, false, reflow,
 		Vector2(source.size.x, destination.size.x), true)
 	destination.texture = face
 	destination.show()
@@ -1736,6 +1739,10 @@ func restore_self_equip_preview() -> void:
 	var destination := effect_target_art([seat,8,int(preview.preview_slot)])
 	if source != null:
 		source.hide()
+	if int(preview.location) == 2:
+		var reflow := hand_departure(seat, int(preview.slot), 0.8, 0.48, true)
+		if reflow.is_valid():
+			reflow.call(1.0)
 	if destination != null:
 		destination.texture = card_texture(preview.card)
 		destination.show()
@@ -2581,13 +2588,33 @@ func remove_landed_card(landed: TextureRect) -> void:
 		landed.queue_free()
 
 
-func hand_departure(seat: int, outgoing_index: int, slide_end := 0.8, slide_curve := 0.48) -> Callable:
+func hand_departure(seat: int, outgoing_index: int, slide_end := 0.8, slide_curve := 0.48, preview_only := false) -> Callable:
 	var strip := hand_strip if seat == 0 else opposing_hand_strip
 	if outgoing_index < 0 or outgoing_index >= strip.get_child_count():
 		return Callable()
 	var departing: WeakRef = weakref(strip.get_child(outgoing_index))
 	var starts: Array[float] = []
 	var key := "hand:%d" if seat == 0 else "opponent-hand:%d"
+	if preview_only:
+		# Keep the native-index placeholder until the engine confirms the move.
+		# The visible cards use the exact same reflow curve as normal departures.
+		var staged := strip.get_child(outgoing_index) as Control
+		for tile in strip.get_children():
+			if tile != staged:
+				starts.append(tile.position.x)
+		staged.set_meta("StagedEquipDeparture", true)
+		staged.hide()
+		return func(progress: float):
+			var slide := ease(minf(progress / slide_end, 1.0), slide_curve)
+			var width: float = strip.get_parent().size.x
+			var visible_index := 0
+			for tile in strip.get_children():
+				if tile.has_meta("StagedEquipDeparture"):
+					continue
+				tile.position.x = lerpf(starts[visible_index], hand_card_x(seat, visible_index, starts.size(), width), slide)
+				visible_index += 1
+			if progress >= 1.0:
+				layout_hand(strip, seat)
 	return func(progress: float):
 		var outgoing := departing.get_ref() as Control
 		if outgoing != null and outgoing.get_parent() == strip:
@@ -2609,15 +2636,24 @@ func hand_departure(seat: int, outgoing_index: int, slide_end := 0.8, slide_curv
 
 func layout_hand(strip: Control, seat: int, only_index := -1) -> void:
 	var count := strip.get_child_count()
+	var visible_count := count
+	for tile in strip.get_children():
+		if tile.has_meta("StagedEquipDeparture"):
+			visible_count -= 1
 	var viewport_width: float = strip.get_parent().size.x
 	if only_index < 0:
-		strip.custom_minimum_size.x = HAND_CARD_SIZE.x + maxi(0, count - 1) * hand_stride(count, viewport_width)
+		strip.custom_minimum_size.x = HAND_CARD_SIZE.x + maxi(0, visible_count - 1) * hand_stride(visible_count, viewport_width)
 	var key := "hand:%d" if seat == 0 else "opponent-hand:%d"
-	for index in range(count) if only_index < 0 else [only_index]:
+	var visible_index := 0
+	for index in range(count):
 		var tile := strip.get_child(index) as Control
-		tile.size = HAND_CARD_SIZE
-		tile.position = Vector2(hand_card_x(seat, index, count, viewport_width), hand_tile_y(strip, seat))
 		ui_buttons[key % index] = tile
+		if tile.has_meta("StagedEquipDeparture"):
+			continue
+		if only_index < 0 or index == only_index:
+			tile.size = HAND_CARD_SIZE
+			tile.position = Vector2(hand_card_x(seat, visible_index, visible_count, viewport_width), hand_tile_y(strip, seat))
+		visible_index += 1
 
 
 func field_card_center(tile: Control) -> Vector2:
