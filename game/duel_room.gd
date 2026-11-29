@@ -3661,7 +3661,7 @@ func update_actions() -> void:
 	if snapshot.result != null:
 		instructions.text = "Duel complete"
 		return
-	if is_summon_position_prompt():
+	if is_summon_position_prompt() or not find_action("select_option").is_empty():
 		instructions.hide()
 		return
 	instructions.text = notice
@@ -3832,6 +3832,14 @@ func show_effect_prompt() -> void:
 	var tails := find_action("coin_tails")
 	if not heads.is_empty() and not tails.is_empty():
 		open_prompt_window("Coin-toss Selection", DuelPrompt.Mode.COIN, act.bind(heads), act.bind(tails))
+		return
+	var effect_options := legal_actions().filter(func(choice): return choice.action == "select_option")
+	if not effect_options.is_empty():
+		var labels: Array[String] = []
+		for choice in effect_options:
+			labels.append(str(choice.option_text))
+		open_prompt_window(str(effect_options[0].option_question), DuelPrompt.Mode.SELECT_OPTION,
+			func(index: int): act(effect_options[index]), Callable(), labels)
 		return
 	var numbers := legal_actions().filter(func(choice): return choice.action == "announce_number")
 	if not numbers.is_empty():
@@ -4040,7 +4048,7 @@ func open_prompt_window(question: String, mode: DuelPrompt.Mode, on_yes := Calla
 		prompt_window = null
 		refresh_duel_prompt_controls()
 		var callback := on_yes if accepted else on_no
-		if mode in [DuelPrompt.Mode.PICK_CARD, DuelPrompt.Mode.POSITION] and accepted:
+		if mode in [DuelPrompt.Mode.PICK_CARD, DuelPrompt.Mode.POSITION, DuelPrompt.Mode.SELECT_OPTION] and accepted:
 			callback.call(dialog.picked_index)
 		elif callback.is_valid():
 			callback.call()
