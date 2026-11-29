@@ -98,7 +98,7 @@ PRESENT_ACTIONS = {
     "debug_enable", "debug_disable", "debug_deck", "debug_grave", "debug_take_card",
     "debug_close_pile", "debug_coin_heads", "debug_coin_tails",
     "effect_group", "grave_target", "equip_target", "search_card", "hand_to_deck_target", "hand_to_deck_group",
-    "announce_number", "sort_deck",
+    "announce_number", "sort_deck", "select_option",
 }
 DECK_INFO = {
     "attack": ("Heavy Assault", "High-ATK monsters keep the pressure on."),
@@ -1156,6 +1156,14 @@ class PlayableDuel:
             presented["card"] = self.selection_card(action.code, action.target)
         if action.variable_selection:
             presented["variable_selection"] = True
+        if choice.action == "select_option":
+            code, index = divmod(action.code, 1 << 20)
+            if code == 80921533 and index in (1, 2):
+                presented["option_text"] = f"{index * 1000} Life Points"
+                presented["option_question"] = "Choose amount of Life Points to pay"
+            else:
+                presented["option_text"] = self.resources.option_text(action.code) or f"Option {choice.index + 1}"
+                presented["option_question"] = "Choose an option."
         if choice.action == "announce_number":
             presented["number"] = action.code
         if choice.action == "sort_deck" and self.resolving_code == BIG_EYE:
