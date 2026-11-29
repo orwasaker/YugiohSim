@@ -323,6 +323,14 @@ func _ready() -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT and not pending and not playing_animation and not is_instance_valid(deck_list) and not is_instance_valid(pile_list):
+		var sum_choice := find_action("select_sum")
+		if not sum_choice.is_empty() and is_instance_valid(prompt_window) and prompt_window.mode == DuelPrompt.Mode.NOTICE:
+			var index := sum_material_at_point(sum_choice, event.position)
+			if index >= 0:
+				get_viewport().set_input_as_handled()
+				pick_sum_material(sum_choice, index)
+				return
 	if event is InputEventMouseButton:
 		if event.button_index == MOUSE_BUTTON_RIGHT and not event.pressed:
 			chain_right_return = false
@@ -4394,12 +4402,64 @@ func refresh_duel_prompt_controls() -> void:
 		and (instructions.visible or decision_row.get_child_count() > 0))
 
 
+func sum_group_contains(group: Array, index: int) -> bool:
+	return group.any(func(value): return int(value) == index)
+
+
+func sum_material_available(choice: Dictionary, index: int) -> bool:
+	return ritual_selected.has(index) or choice.valid_groups.any(
+		func(group): return sum_group_contains(group, index) and ritual_selected.all(
+			func(i): return sum_group_contains(group, int(i))))
+
+
+func refresh_sum_material_highlights(choice: Dictionary) -> void:
+	for index in range(choice.targets.size()):
+		var location: Array = choice.targets[index]
+		if int(location[1]) not in [2, 4, 8]:
+			continue
+		var art := effect_target_art(location)
+		if art == null:
+			continue
+		var available := sum_material_available(choice, index)
+		art.self_modulate = CARD_HOVER_GLOW if available else Color.WHITE
+		var corners := art.get_node_or_null("OwnerHoverCorners") as Control
+		if corners != null:
+			corners.visible = available
+
+
+func sum_material_at_point(choice: Dictionary, point: Vector2) -> int:
+	# Use the actual displayed artwork bounds, even under the notice frame.
+	var best := -1
+	var best_z := -2147483648
+	for index in range(choice.targets.size()):
+		var location: Array = choice.targets[index]
+		if int(location[1]) not in [2, 4, 8]:
+			continue
+		var art := effect_target_art(location)
+		if not is_instance_valid(art) or not art.is_visible_in_tree() or art.texture == null:
+			continue
+		var local: Vector2 = art.get_global_transform_with_canvas().affine_inverse() * point
+		if not Rect2(Vector2.ZERO, art.size).has_point(local):
+			continue
+		var z := art.z_index
+		var parent := art.get_parent()
+		while parent != null and parent != board_surface:
+			if parent is CanvasItem:
+				z += parent.z_index
+			parent = parent.get_parent()
+		if z >= best_z:
+			best_z = z
+			best = index
+	return best
+
+
 func show_ritual_requirement(choice: Dictionary) -> void:
 	var requirement := str(choice.get("unit", "Level"))
 	var question := "Select monsters to offer as [color=#75c9ef]Ritual material[/color]."
 	if not choice.has("ritual"):
 		question = "Select materials to satisfy the required " + requirement + "."
 	open_prompt_window(question, DuelPrompt.Mode.NOTICE, Callable(), Callable(), [], 0, [], choice)
+	refresh_sum_material_highlights(choice)
 	if choice.targets.any(func(location): return int(location[1]) not in [2,4,8]):
 		var labels: Array = choice.cards
 		open_deck_card_list(labels, {"locations": choice.targets,
@@ -4413,7 +4473,7 @@ func pick_sum_material(choice: Dictionary, index: int) -> void:
 		ritual_selected.erase(index)
 	else:
 		var proposed := ritual_selected + [index]
-		if not choice.valid_groups.any(func(group): return proposed.all(func(i): return group.has(i))):
+		if not choice.valid_groups.any(func(group): return proposed.all(func(i): return sum_group_contains(group, int(i)))):
 			return
 		ritual_selected.append(index)
 	var total := int(choice.get("mandatory_total", 0))
@@ -4425,10 +4485,11 @@ func pick_sum_material(choice: Dictionary, index: int) -> void:
 	var source := effect_target_art(location)
 	if source != null:
 		if ritual_selected.has(index):
-			effects.mark_tribute(tribute_key(location), source)
+			effects.mark_tribute("ritual:%d" % index, source)
 		else:
-			effects.clear_tribute_marker(tribute_key(location))
-	if choice.valid_groups.any(func(group): return group.size() == ritual_selected.size() and ritual_selected.all(func(i): return group.has(i))):
+			effects.clear_tribute_marker("ritual:%d" % index)
+	refresh_sum_material_highlights(choice)
+	if choice.valid_groups.any(func(group): return group.size() == ritual_selected.size() and ritual_selected.all(func(i): return sum_group_contains(group, int(i)))):
 		playing_animation = true
 		await get_tree().create_timer(0.35 * effects.playback_scale).timeout
 		playing_animation = false
@@ -4566,8 +4627,7 @@ func group_slot_available(location: Array) -> bool:
 	if not sum_choice.is_empty():
 		for index in range(sum_choice.targets.size()):
 			if same_location(location, sum_choice.targets[index]):
-				return ritual_selected.has(index) or sum_choice.valid_groups.any(
-					func(group): return group.has(index) and ritual_selected.all(func(i): return group.has(i)))
+				return sum_material_available(sum_choice, index)
 		return false
 	if contains_location(selected_group, location):
 		return true
