@@ -70,15 +70,26 @@ func _draw() -> void:
 		draw_string(font, Vector2(left+target.length()*14+3,14), "ATK", HORIZONTAL_ALIGNMENT_LEFT,-1,13,Color.WHITE)
 	else:
 		draw_string(font, Vector2((size.x-font.get_string_size(text,HORIZONTAL_ALIGNMENT_LEFT,-1,14).x)*0.5,15),text)
-	var blocks := 24
-	var filled_blocks := floori(clampf(shown / required,0.0,1.0) * blocks + 0.0001)
-	var start := (size.x - blocks*10.0)*0.5
-	for index in range(blocks):
-		var rect := Rect2(start+index*10, 23, 10, 9)
-		draw_rect(rect.grow(-0.5),Color("#283747"))
-		if index < filled_blocks:
-			var texture := lower if index < 12 else upper
-			if texture != null:
-				draw_texture_rect_region(texture,rect,Rect2((index%12)*10,0,10,9))
-			else:
-				draw_rect(rect.grow(-0.5),Color("#47adff"))
+	# One centered horizontal strip, using a single consistent LP sprite.
+	# Keep the empty track continuous and clip the last segment to the
+	# precise contribution rather than rounding down to a whole block.
+	const BLOCKS := 24
+	const CELL := 10.0
+	var width := minf(240.0, size.x - 20.0)
+	var scale_factor := width / (BLOCKS * CELL)
+	var origin := Vector2((size.x - width) * 0.5, 23)
+	var height := 9.0 * scale_factor
+	draw_rect(Rect2(origin, Vector2(width, height)), Color("#111c26"))
+	var progress := clampf(shown / required, 0.0, 1.0) * BLOCKS
+	for index in range(BLOCKS):
+		var fraction := clampf(progress - index, 0.0, 1.0)
+		if fraction <= 0.0:
+			break
+		var cell_width := CELL * scale_factor
+		var rect := Rect2(origin + Vector2(index * cell_width, 0), Vector2(cell_width * fraction, height))
+		var texture := upper if upper != null else lower
+		if texture != null:
+			draw_texture_rect_region(texture, rect, Rect2((index % 12) * CELL, 0, CELL * fraction, 9))
+		else:
+			draw_rect(rect, Color("#47adff"))
+	draw_rect(Rect2(origin, Vector2(width, height)), Color("#657d91"), false, 1.0)
