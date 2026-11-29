@@ -303,9 +303,20 @@ def make_decks(names, resources, rng):
                 valid_type = card.type == (TYPE_FIELD | 0x2)
             # These aliases deliberately share a name with their corresponding original card.
             valid_region = card.ot & 3 or code == PRE_ERRATA_RING_OF_DESTRUCTION
-            if not valid_type or not valid_region or (
-                    card.alias and code != PRE_ERRATA_RING_OF_DESTRUCTION):
-                raise RuntimeError(f"Invalid card for {name}: {card.name}.")
+            # Imported PoC lists can use legitimate alternate-print passcodes.
+            # Keep their original IDs for artwork and deck composition, but
+            # validate the alias target rather than rejecting every alias.
+            valid_alias = not card.alias or code == PRE_ERRATA_RING_OF_DESTRUCTION
+            if name in KAIBA_DECKS or name == YUGI_DECK_ID:
+                original = resources.cards.get(card.alias)
+                if original is not None and original.code != code:
+                    valid_alias = bool(original.ot & 3) and original.type == card.type
+            if not valid_type or not valid_region or not valid_alias:
+                raise RuntimeError(
+                    f"Invalid card for {name}: {card.name} (code={code}, "
+                    f"type={card.type:#x}, ot={card.ot:#x}, alias={card.alias}, "
+                    f"valid_type={valid_type}, valid_region={bool(valid_region)}, "
+                    f"valid_alias={valid_alias}).")
             if card.type != 0x11 and resources.script_bytes(card.script_name) is None:
                 raise RuntimeError(f"Missing effect script for {card.name}.")
             cards[code] = Card(code, card.attack, card.defense, card.level)
