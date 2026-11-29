@@ -718,6 +718,10 @@ func play_visual_events(events: Array, next_board: Array = []) -> void:
 				fusion_position_ready_at = DuelAnimationClock.now_usec() + roundi(3 * DuelEffects.FIELD_VIDEO_FRAME
 					* effects.playback_scale * 1000000.0)
 			"turn":
+				# End-of-turn modifiers have expired in the authoritative board.
+				# Refresh before the next turn banner, not after its draw/main animations.
+				if not next_board.is_empty():
+					animate_stat_changes(next_board)
 				clear_attack_markers()
 				phase_rail.set_phase("", phase_rail.seat)
 				await effects.show_turn(seat, effects.center_of(board_surface), phase_rail.swap_turn.bind(seat, effects))
