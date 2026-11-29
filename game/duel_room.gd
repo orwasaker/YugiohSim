@@ -3878,6 +3878,13 @@ func open_deck_card_list(cards: Array, options: Dictionary) -> DuelDeckList:
 	return deck_list
 
 
+func inspector_scroll_hit(point: Vector2) -> bool:
+	if not inspector.is_visible_in_tree():
+		return false
+	var local := inspector.surface.get_global_transform_with_canvas().affine_inverse() * point
+	return Rect2(8, 365, 197, 162).has_point(local)
+
+
 func create_card_list(cards: Array, options: Dictionary) -> DuelDeckList:
 	var panel := DuelDeckList.new()
 	panel.name = "DuelDeckList"
@@ -3886,7 +3893,8 @@ func create_card_list(cards: Array, options: Dictionary) -> DuelDeckList:
 		move_child(pile_list, -1)
 	options.merge({"bounds": card_list_bounds.bind(int(options.get("seat", 0))),
 		"timing": effects.playback_scale, "pictures": card_texture,
-		"inspect": inspect_card_on_hover, "back": card_back, "owner_corners": create_owner_corners})
+		"inspect": inspect_card_on_hover, "inspector_scroll_hit": inspector_scroll_hit,
+		"back": card_back, "owner_corners": create_owner_corners})
 	panel.setup(board_surface, duel_art, cards, options)
 	return panel
 
