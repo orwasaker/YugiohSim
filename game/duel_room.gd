@@ -140,6 +140,7 @@ var active_badge := ""
 var field_cursor := ""
 var hovered_action_art: TextureRect
 var passive_list_corners: Control
+var passive_list_hand_tile: Button
 var surrender_armed := false
 var surrender_requested := false
 var stat_glyphs := {}
@@ -3210,6 +3211,7 @@ func card_tile(parent: Control, card, facedown: bool, stance: String, dimensions
 	if not fusion_selected and card_choices.any(func(choice): return choice.action == "unselect_toggle"):
 		tile.modulate = Color(0.82, 1.14, 1.22)
 	if in_hand:
+		tile.set_meta("PassiveHandSeat", int(location[0]))
 		if contains_location(selected_group, location):
 			tile.modulate = Color(0.68, 1.12, 1.22)
 		var on_top := int(location[0]) == 1
@@ -3381,6 +3383,7 @@ func add_hover_corners(tile: Button, artwork: TextureRect, owner: int, interacti
 func update_list_background_hover() -> void:
 	var active_list: DuelDeckList = pile_list if is_instance_valid(pile_list) else deck_list
 	var next_corners: Control
+	var next_hand_tile: Button
 	var preview = null
 	if (is_instance_valid(active_list) and active_list.is_visible_in_tree() and not pending
 			and not playing_animation and not snapshot.is_empty() and snapshot.result == null):
@@ -3395,8 +3398,14 @@ func update_list_background_hover() -> void:
 				if not is_instance_valid(art) or not art.is_visible_in_tree() or art.texture == null:
 					continue
 				var local: Vector2 = art.get_global_transform_with_canvas().affine_inverse() * point
-				if not Rect2(Vector2.ZERO, art.size).has_point(local):
+				var hit := Rect2(Vector2.ZERO, art.size).has_point(local)
+				if tile.has_meta("PassiveHandSeat"):
+					var scroller := tile.get_parent().get_parent() as Control
+					hit = scroller != null and scroller.get_global_rect().has_point(point) and tile.get_global_rect().has_point(point)
+				if not hit:
 					continue
+				if int(tile.get_meta("PassiveHandSeat", -1)) == 0:
+					next_hand_tile = tile as Button
 				next_corners = art.get_node_or_null("OwnerHoverCorners") as Control
 				preview = tile.get_meta("PassiveInspectCard", null)
 				var key := str(tile.get_meta("PassivePileKey", ""))
@@ -3407,6 +3416,12 @@ func update_list_background_hover() -> void:
 						var cards := pile_cards(parts[0], seat)
 						preview = cards[0] if not cards.is_empty() else null
 				break
+	if passive_list_hand_tile != next_hand_tile:
+		if is_instance_valid(passive_list_hand_tile) and not passive_list_hand_tile.is_queued_for_deletion():
+			set_hand_hover(passive_list_hand_tile, HAND_LIFT, false)
+		passive_list_hand_tile = next_hand_tile
+		if is_instance_valid(passive_list_hand_tile):
+			set_hand_hover(passive_list_hand_tile, 0.0, true)
 	if is_instance_valid(passive_list_corners) and passive_list_corners != next_corners:
 		passive_list_corners.hide()
 	passive_list_corners = next_corners
