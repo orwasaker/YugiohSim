@@ -282,9 +282,9 @@ def make_decks(names, resources, rng):
                           (card.type == 0x11 or code in SCRIPTED_MONSTERS) and 1 <= card.level <= 7)
             if code in (SWORD_OF_DEEP_SEATED, PREMATURE_BURIAL, MALEVOLENT_NUZZLER):
                 valid_type = card.type == 0x40002
-            if code in (RING_OF_DESTRUCTION, PRE_ERRATA_RING_OF_DESTRUCTION):
+            if code in (RING_OF_DESTRUCTION, PRE_ERRATA_RING_OF_DESTRUCTION, METALMORPH):
                 valid_type = card.type == 0x4
-            if code in (ROBBIN_GOBLIN, METALMORPH):
+            if code == ROBBIN_GOBLIN:
                 valid_type = card.type == 0x20004
             if code in (SORCIERE_DE_FLEUR, RED_EYES_BLACK_METAL_DRAGON):
                 valid_type = bool(card.type & 0x1) and card.level == 8
