@@ -1080,9 +1080,20 @@ class PlayableDuel:
             choices = scoped_choices(view, player, actions, self.pending_tribute, hint, self.state.cards,
                                      self.resources.cards, summon_tribute=summon_tribute)
             if hint == 509:
-                choices = tuple(replace(c, action="ritual_target", card=self.state.cards.get(actions[c.index].code))
-                    if actions[c.index].label == "select_card" and actions[c.index].code in self.resources.cards
-                    and self.resources.cards[actions[c.index].code].type & 0x80 else c for c in choices)
+                converted = []
+                for c in choices:
+                    raw = actions[c.index]
+                    target = raw.target
+                    candidate = (view.hand[target[2]] if target and target[:2] == (player, LOCATION_HAND)
+                                 else self.state.cards.get(raw.code))
+                    if raw.label == "select_card" and candidate and self.resources.cards[candidate.code].type & 0x80:
+                        c = replace(c, action="ritual_target", card=candidate)
+                    converted.append(c)
+                choices = tuple(converted)
+            if player == 1 and any(c.action == "ritual_target" for c in choices):
+                choice = max((c for c in choices if c.action == "ritual_target"), key=lambda c: c.card.attack)
+                self.respond(player, choice, actions[choice.index])
+                continue
             if kind == SELECT_SUM:
                 raw = actions[0]
                 groups = list(sum_combinations(raw))
@@ -1347,7 +1358,7 @@ class PlayableDuel:
             elif choice.action == "cancel_selection":
                 self.summon_tribute_picks.clear()
         if choice.action == "ritual_target":
-            self.ritual = self.decks_visible_card(raw.code)
+            self.ritual = self.describe(choice.card)
         if choice.action == "fusion_target":
             self.start_fusion(player, raw.code)
         elif self.fusion_material_prompt and choice.action in ("select_toggle", "unselect_toggle"):
