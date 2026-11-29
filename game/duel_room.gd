@@ -161,6 +161,8 @@ var attack_clicked_at := -1
 var direct_attack_art: TextureRect
 var direct_unhighlight_at := -1
 var preferred_summon_position := ""
+var deck_summon_mode := 0
+var deck_summon_hovered := false
 var duel_art := DuelArt.new()
 var effects := DuelEffects.new()
 var board_surface: TextureRect
@@ -347,6 +349,8 @@ func _input(event: InputEvent) -> void:
 			if not finish.is_empty():
 				act(finish)
 				get_viewport().set_input_as_handled()
+			elif not is_instance_valid(prompt_window) and cycle_deck_summon(event.position):
+				get_viewport().set_input_as_handled()
 			elif not is_instance_valid(prompt_window) and not right_click_card_offer_at(event.position):
 				if show_phase_menu():
 					get_viewport().set_input_as_handled()
@@ -421,6 +425,8 @@ func sync_duel_cursor() -> void:
 	var shape := field_cursor
 	if not active_badge.is_empty():
 		shape = active_badge
+	if deck_summon_hovered and deck_summon_mode < 2 and not deck_summon_choices().is_empty():
+		shape = "special-attack" if deck_summon_mode == 0 else "special-defense"
 	if surrender_armed:
 		shape = "surrender"
 	duel_cursor.set_context(shape)
@@ -428,6 +434,7 @@ func sync_duel_cursor() -> void:
 
 func _process(_delta: float) -> void:
 	update_list_background_hover()
+	update_deck_summon_hover()
 	for code in field_asset_tasks.keys():
 		var task := int(field_asset_tasks[code])
 		if WorkerThreadPool.is_task_completed(task):
@@ -2228,6 +2235,12 @@ func animate_summon(event: Dictionary, seat: int, tile: Control, launch_at_usec:
 			# The tribute sequence has already supplied the lead-in to the zone glow.
 			elapsed = DuelEffects.SPECIAL_LIGHT_ON * effects.playback_scale
 		var depart := hand_departure(seat, index, 1.0)
+		var deck_source = event.get("deck_source")
+		if deck_source != null:
+			var deck_seat := int(deck_source)
+			displayed_decks[deck_seat] = int(event.deck_count)
+			show_deck_count(deck_seat, displayed_decks[deck_seat])
+			set_deck_top(deck_seat, null)
 		var grave_source = event.get("grave_source")
 		if grave_source != null:
 			await get_tree().create_timer(DuelEffects.REVIVAL_ZONE_DELAY * effects.playback_scale).timeout
@@ -3043,7 +3056,7 @@ func pile_side(parent: Control, seat: int, kind: String, area: Rect2) -> void:
 	elif is_extra:
 		pile.pressed.connect(show_extra_deck.bind(seat))
 	if is_deck:
-		pile.disabled = seat == 1 or snapshot.result != null or (bool(snapshot.debug_mode) and not debug_deck)
+		pile.disabled = seat == 1 or snapshot.result != null or (bool(snapshot.debug_mode) and not debug_deck and deck_summon_choices().is_empty())
 	else:
 		pile.disabled = extra.is_empty() if is_extra else count == 0
 	var art := TextureRect.new()
@@ -3115,8 +3128,70 @@ func disarm_surrender() -> void:
 	sync_duel_cursor()
 
 
+func deck_summon_choices() -> Array:
+	return legal_actions().filter(func(choice):
+		var location = choice.get("location")
+		return choice.action == "special_summon" and location != null and int(location[0]) == 0 and int(location[1]) == 1 and choice.get("card") != null)
+
+
+func deck_summon_hover_allowed(point: Vector2) -> bool:
+	if pending or playing_animation or is_instance_valid(deck_list) or is_instance_valid(pile_list) or is_instance_valid(prompt_window):
+		return false
+	var pile := ui_buttons.get("deck:0") as Control
+	return is_instance_valid(pile) and pile.is_visible_in_tree() and pile.get_global_rect().has_point(point) and not deck_summon_choices().is_empty()
+
+
+func update_deck_summon_hover() -> void:
+	var hovering := deck_summon_hover_allowed(get_viewport().get_mouse_position())
+	if hovering == deck_summon_hovered:
+		return
+	deck_summon_hovered = hovering
+	if not hovering:
+		deck_summon_mode = 0
+	refresh_deck_summon_badge()
+
+
+func refresh_deck_summon_badge() -> void:
+	var badge := "special-attack" if deck_summon_mode == 0 else "special-defense"
+	if deck_summon_hovered and deck_summon_mode < 2 and not surrender_armed:
+		action_badge.texture = badge_textures.get(badge)
+		action_badge.visible = not duel_cursor.textures.has(badge) and action_badge.texture != null
+		if action_badge.visible:
+			action_badge.size = (action_badge.texture.get_size() * ACTION_BADGE_SCALE).round()
+			position_card_badge(get_local_mouse_position())
+	elif hovered_tile == null or deck_summon_hovered:
+		action_badge.hide()
+	sync_duel_cursor()
+
+
+func cycle_deck_summon(point: Vector2) -> bool:
+	if not deck_summon_hover_allowed(point):
+		return false
+	deck_summon_hovered = true
+	disarm_surrender()
+	deck_summon_mode = (deck_summon_mode + 1) % 3
+	refresh_deck_summon_badge()
+	return true
+
+
 func click_player_deck() -> void:
 	if snapshot.is_empty() or snapshot.result != null:
+		return
+	if pending or playing_animation or is_instance_valid(deck_list) or is_instance_valid(pile_list) or is_instance_valid(prompt_window):
+		return
+	var summons := deck_summon_choices()
+	if not summons.is_empty() and deck_summon_mode < 2 and not surrender_armed:
+		var position := "summon_attack" if deck_summon_mode == 0 else "summon_defense"
+		var offers: Array = []
+		var seen := {}
+		for choice in summons:
+			if seen.has(choice.card.id):
+				continue
+			seen[choice.card.id] = true
+			offers.append(choice)
+		open_deck_card_list(offers.map(func(choice): return choice.card), {
+			"flash_pick": true, "dismissible": true,
+			"complete": func(index: int): act(offers[index].merged({"preferred_position": position}, true))})
 		return
 	if bool(snapshot.debug_mode):
 		act(find_action("debug_deck"))
