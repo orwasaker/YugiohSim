@@ -3600,7 +3600,7 @@ func update_actions() -> void:
 	if snapshot.result != null:
 		instructions.text = "Duel complete"
 		return
-	if fusion_prompt().get("stage") == "position":
+	if is_summon_position_prompt():
 		instructions.hide()
 		return
 	instructions.text = notice
@@ -3737,8 +3737,9 @@ func show_effect_prompt() -> void:
 		open_prompt_window("Select %s that you wish to use as [color=#75c9ef]Fusion material[/color]." % wording,
 			DuelPrompt.Mode.OK, show_effect_prompt)
 		return
-	if fusion.get("stage") == "position":
-		show_fusion_position(fusion.card)
+	if is_summon_position_prompt():
+		show_summon_position(snapshot.prompt.get("position_card", fusion.get("card")),
+			fusion.get("stage") == "position")
 		return
 	var group := find_action("select_group")
 	if not group.is_empty():
@@ -3930,7 +3931,11 @@ func show_fusion_material_mark(art: TextureRect, location: Array) -> void:
 	effects.add_fusion_mark(art, int(fusion_mark_started[key]))
 
 
-func show_fusion_position(card) -> void:
+func is_summon_position_prompt() -> bool:
+	return not snapshot.is_empty() and snapshot.prompt != null and int(snapshot.prompt.kind) == 19
+
+
+func show_summon_position(card, fusion := false) -> void:
 	var offers := legal_actions().filter(func(choice): return str(choice.action).begins_with("summon_"))
 	if offers.size() == 1:
 		act(offers[0])
@@ -3942,11 +3947,15 @@ func show_fusion_position(card) -> void:
 		portraits.append({"label": ACTIONS.get(action, action),
 			"texture": card_back if action.begins_with("summon_set") else face,
 			"angle": PI * 0.5 if action.ends_with("defense") else 0.0})
+	var prompt_id := int(snapshot.prompt.id)
 	await get_tree().create_timer(DuelEffects.FIELD_VIDEO_FRAME * effects.playback_scale).timeout
+	if not is_summon_position_prompt() or int(snapshot.prompt.id) != prompt_id or pending:
+		return
 	open_prompt_window("Select display position of card.", DuelPrompt.Mode.POSITION,
 		func(index: int):
-			fusion_position_ready_at = DuelAnimationClock.now_usec() + roundi(3 * DuelEffects.FIELD_VIDEO_FRAME
-				* effects.playback_scale * 1000000.0)
+			if fusion:
+				fusion_position_ready_at = DuelAnimationClock.now_usec() + roundi(3 * DuelEffects.FIELD_VIDEO_FRAME
+					* effects.playback_scale * 1000000.0)
 			act(offers[index]), Callable(), [], 0, portraits)
 
 
