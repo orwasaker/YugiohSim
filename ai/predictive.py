@@ -3,7 +3,6 @@ from dataclasses import dataclass, replace
 from itertools import combinations
 from collections import Counter
 from ai.observation import Card, Monster
-from ai.early_effects import hand_value
 
 EQUIPS={40619825:1000,65169794:500,98495314:500,64047146:700,99597615:700,83225447:700,22046459:0}
 REBORN={83764718,83764719,70828912}
@@ -40,9 +39,10 @@ class State:
     risk: float=0
     battle: bool=False
     types: tuple=()
+    original_attacks: tuple=()
 
 def initial(v):
-    return State(v.hand,v.own,v.opposing,v.own_grave,v.opposing_grave,v.own_backrow,v.opposing_backrow,v.normal_available,v.life,v.opposing_life,v.deck_count,v.opposing_deck_count,v.opposing_hand_count,v.extra_cards,v.stolen_slots,battle=v.battle_available,types=v.card_types)
+    return State(v.hand,v.own,v.opposing,v.own_grave,v.opposing_grave,v.own_backrow,v.opposing_backrow,v.normal_available,v.life,v.opposing_life,v.deck_count,v.opposing_deck_count,v.opposing_hand_count,v.extra_cards,v.stolen_slots,battle=v.battle_available,types=v.card_types,original_attacks=v.original_attacks)
 
 def remove(seq,item):
     a=list(seq); a.remove(item); return tuple(a)
@@ -133,7 +133,15 @@ def opponent_reply(s, defenders):
     for m in enemy:
         if not m.in_attack:
             variants.append(tuple(replace(x,in_attack=True) if x==m else x for x in enemy))
-    return max((battle_gain(row,s.own,s.enemy_life,s.life)[0] for row in variants),default=0)
+    # A threatened monster can also retreat to defense before our next turn.
+    # This is a soft horizon estimate, not a claim that every reposition is legal.
+    def reply_cost(row):
+        pressure, survivors=battle_gain(row,s.own,s.enemy_life,s.life)
+        future, _=battle_gain(survivors,row,s.life,s.enemy_life)
+        return pressure-.25*future
+    variants.extend(tuple(replace(x,in_attack=False) if x==m else x for x in enemy)
+                    for m in enemy if m.in_attack)
+    return max((reply_cost(row) for row in variants),default=0)
 
 def evaluate(s,profile):
     types=dict(s.types)
@@ -159,7 +167,10 @@ def evaluate(s,profile):
 
 def equip_transition(s,code,m,opposing=False):
     row=s.opp if opposing else s.own
-    boost=EQUIPS[code] if code!=22046459 else (m.card.attack if s.life<s.enemy_life else -m.card.attack//2 if s.life>s.enemy_life else 0)
+    boost=EQUIPS[code]
+    if code==22046459:
+        original=dict(s.original_attacks).get(m.card.code,m.card.attack)
+        boost=original if s.life<s.enemy_life else -(original//2) if s.life>s.enemy_life else 0
     if m.card.code==93013676:boost+=500
     changed=tuple(replace(x,card=replace(x.card,attack=max(0,x.card.attack+boost))) if x==m else x for x in row)
     # Opponent can switch position or tribute the target; committed equips
@@ -212,8 +223,6 @@ def transitions(s,types):
         elif code==RITUAL:
             for r in s.hand:
                 if r.code!=RELINQUISHED:continue
-                for group in material_sets(s,()): # handled below with individual level >=1
-                    pass
                 for where,i,m in [("h",i,m) for i,m in enumerate(s.hand) if m!=r and types.get(m.code,0)&1]+[("f",m.slot,m.card) for m in s.own if m.card]:
                     t=material_spend(s,((where,i,m),))
                     t=replace(spend(t,c),hand=remove(t.hand,r))
