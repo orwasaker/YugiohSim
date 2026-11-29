@@ -76,7 +76,7 @@ func race_icon(cell: int) -> Texture2D:
 					var total := Color(center.r * 4.0, center.g * 4.0, center.b * 4.0, 0)
 					var weight := 4.0
 					for d in [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]:
-						var p := Vector2i(x, y) + d
+						var p: Vector2i = Vector2i(x, y) + d
 						if not Rect2i(0, 0, 16, 16).has_point(p):
 							continue
 						var neighbor := image.get_pixelv(p)
