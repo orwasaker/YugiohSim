@@ -532,7 +532,7 @@ func receive(message: Dictionary) -> void:
 		previewed_discards.clear()
 		animate_stat_changes(message.board)
 		if message.prompt != null and int(message.prompt.kind) == 16 and message.prompt.actions.any(
-				func(choice): return choice.action == "pass_chain"):
+				func(choice): return choice.action == "pass_chain" and chain_should_prompt(choice)):
 			await get_tree().create_timer(DuelEffects.CHAIN_OFFER_DELAY * effects.playback_scale).timeout
 		playing_animation = false
 		if not connection.running:
@@ -3904,7 +3904,7 @@ func refresh_chain_button() -> void:
 func cycle_chain_priority() -> void:
 	chain_priority = (chain_priority + 1) % 3
 	refresh_chain_button()
-	if chain_priority == 2 and chain_query and not pending and not playing_animation:
+	if chain_priority == 2 and (chain_query or chain_selecting) and not pending and not playing_animation and int(find_action("pass_chain").get("chain_special_count", 1)) != 127:
 		close_prompt_window()
 		chain_query = false
 		act(find_action("pass_chain"))
@@ -4013,7 +4013,7 @@ func show_effect_prompt() -> void:
 			if pass_choice.is_empty():
 				choose.call()
 			else:
-				show_yes_no("Do you want to activate an effect during damage calculation?", choose, act.bind(pass_choice))
+				show_chain_query()
 		return
 	if not pass_choice.is_empty():
 		show_chain_query()
