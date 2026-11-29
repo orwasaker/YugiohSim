@@ -34,7 +34,7 @@ var discard_markers: Array[TextureRect] = []
 
 
 func setup(board: Control, art: DuelArt, question: String, time_scale: float, prompt_mode: Mode,
-		entries: Array[String] = [], discard_count := 0, card_back: Texture2D = null, portraits: Array = []) -> void:
+		entries: Array[String] = [], discard_count := 0, card_back: Texture2D = null, portraits: Array = [], owner_corners := Callable()) -> void:
 	field = board
 	timing = time_scale
 	mode = prompt_mode
@@ -176,6 +176,13 @@ func setup(board: Control, art: DuelArt, question: String, time_scale: float, pr
 			option.mouse_exited.connect(func(): option.modulate = Color.WHITE)
 			option.pressed.connect(pick_position.bind(index))
 			frame.add_child(option)
+			if owner_corners.is_valid() and option.texture_normal != null:
+				var corners: Control = owner_corners.call(option, int(entry.get("owner", 0)))
+				corners.hide()
+				option.mouse_entered.connect(func():
+					if picked_at < 0:
+						corners.show())
+				option.mouse_exited.connect(corners.hide)
 			options.append(option)
 	frame.size = Vector2(FRAME_WIDTH, bottom_y + bottom_height)
 	frame.pivot_offset = frame.size * 0.5
@@ -257,6 +264,9 @@ func pick_position(index: int) -> void:
 	for option in options:
 		option.modulate = Color.WHITE
 		option.disabled = true
+		var corners := option.get_node_or_null("OwnerHoverCorners") as Control
+		if corners != null:
+			corners.hide()
 
 
 func dismiss_notice() -> void:
