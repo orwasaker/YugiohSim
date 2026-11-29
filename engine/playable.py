@@ -26,6 +26,7 @@ from .smoke_duel import (
 from .resources import TYPE_FIELD
 from .hand_presentation import HumanHandOrder
 from .yugi_deck import YUGI_DECK_ID
+from .kaiba_decks import KAIBA_DECKS
 
 
 CONFIRM_DECK_TOP, CONFIRM_CARDS, SHUFFLE_DECK, REVERSE_DECK, DECK_TOP = 30, 31, 32, 37, 38
@@ -109,6 +110,9 @@ DECK_INFO = {
     "defense": ("Iron Guard", "Durable defenders buy time for a stronger attacker."),
     YUGI_DECK_ID: ("Yugi • Set #1", "Yugi’s original 40-card CPU deck from Power of Chaos."),
 }
+
+
+DECK_INFO.update({key: (entry[0], entry[1]) for key, entry in KAIBA_DECKS.items()})
 
 
 def deck_menu():
