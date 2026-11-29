@@ -1,0 +1,114 @@
+"""Shared early-era tactical rules with bounded forward planning."""
+from dataclasses import replace
+from ai.decks.beatdown import score_choices as combat, ScoredChoice
+from ai.decks.yugi_set1 import score_choices as yugi
+from ai.early_effects import effect_score, monster_value, hand_value
+from ai.evaluation import strongest_attack, attack_power
+from ai.predictive import plan, EQUIPS, REBORN, CONTROL, POLY, RITUAL, BOARD, MESSAGES, TRAPS, FLIPS, FUSIONS
+
+SEARCHERS={26202165,78010363,83011277,83011278,95178994,23401839,57617178}
+RECOVERY={31560081,28933734}
+REMOVAL={71044499,17449108,79759861,5318639,18144506,18144507,19613556}
+NEGATION={77414722,3819470}
+HAND_CONTROL={44763025,17375316,42829885}
+FUSION_MATERIALS=set(x for r in FUSIONS.values() for x in r)|{50259460}
+DEFENSE={14315573,18807108,18807109,68540058,68540059}
+
+def utility(card,view,profile):
+    if not card:return 10
+    score=hand_value(card,view)
+    typ=dict(view.card_types).get(card.code,0)
+    if typ&6:score=max(score,35)
+    if card.code in REBORN|CONTROL|REMOVAL|HAND_CONTROL:score=max(score,65)
+    if profile in ("kaiba_fusion","kaiba_blueeyes","kaiba_gensaku") and card.code in FUSION_MATERIALS|{POLY}:score+=25
+    if profile=="kaiba_jj" and card.code in {64631466,RITUAL,23401839,57617178}:score+=45
+    if profile=="kaiba_j" and card.code in MESSAGES|{BOARD}:score+=60
+    if profile=="kaiba_equip" and card.code in set(EQUIPS)|{93013676}:score+=25
+    return score
+
+def tactical(c,v,profile,mandatory):
+    a=c.action; card=c.card; code=card.code if card else c.source_code
+    threat=strongest_attack(v.opposing); strength=strongest_attack(v.own)
+    if a=="set_spell_trap":
+        if code in MESSAGES:return -100
+        if profile=="kaiba_j" and len(v.own_backrow)>=1 and code!=BOARD:return -40
+        if code==BOARD:return 80 if not any(x==BOARD for x in v.own_backrow) else -80
+        if code in TRAPS:return 28 if code not in v.own_backrow else 4
+        return -25
+    if a in ("activate","chain"):
+        if code in SEARCHERS|RECOVERY:return 80
+        if code in FLIPS:return 90 if mandatory or v.opposing or code in RECOVERY else 10
+        if code==31786629:return 75
+        if code in {81480460,81480461,64631466,54912977}:return 65 if v.opposing or code==54912977 else -10
+        if code in NEGATION:
+            relevant=(code==77414722 and dict(v.card_types).get(v.chain_code,0)&2) or (code==3819470 and dict(v.card_types).get(v.chain_code,0)&4)
+            return 65 if relevant and v.chain_code in REMOVAL|CONTROL|REBORN|{12580477,83555666,94212438} else -20
+        if code in DEFENSE:return 65 if v.opponent_turn and v.battle_active and threat>0 else -25
+        if code==BOARD:return 90 if len(v.own_backrow)<=1 else -30
+        if code in MESSAGES:return 90 if BOARD in v.own_face_up_backrow else -100
+        if code==3027001:return 60 if BOARD in v.own_face_up_backrow or v.chain_code in REMOVAL else -20
+        if code in {51452091,61740673}:return 25 if len(v.opposing_backrow)>len(v.own_backrow) else -25
+        if code==88279736:return 45 if strength>=1500 and v.opposing_hand_count else -10
+        if code==16762927:return 35 if profile=="kaiba_deck" else 10
+        if code==57728570:return 50 if threat>=1500 else -20
+        if code==83555666:return 120 if threat>=v.opposing_life and v.life>threat else 35 if threat>strength and v.life>threat+800 else -30
+        if code in HAND_CONTROL:return 65 if v.opposing_hand_count and v.life>2000 else -40
+        if code in REMOVAL:
+            if code==71044499:return 55 if any(not m.face_up for m in v.opposing) else -30
+            if code in {17449108,5318639,18144506,18144507,19613556}:return 45 if v.opposing_backrow else -40
+            return 55 if threat>strength else -15
+        if code in EQUIPS:return 35 if any(m.face_up and m.card for m in v.own) else -35
+        if code in REBORN|CONTROL:return 60 if len(v.own)<5 else -50
+        if code in {POLY,RITUAL}:return 20
+        if code in {48642904,25880422}:return 20 if threat>strength else -10
+        if code==68005187:return 60 if v.normal_available and any(x.level>4 for x in v.hand) else -40
+        if code==70368879:return 25 if v.deck_count>1 else -100
+    if a in ("normal_summon","set_monster","reposition") and card:
+        if code in FLIPS:
+            if a=="normal_summon":return -100
+            if a=="set_monster":return 40 if code in RECOVERY and v.own_grave or code==81843628 and profile=="kaiba_deck" or v.opposing else 25
+            if a=="reposition" and any(m.slot==c.slot and not m.face_up for m in v.own):return 55
+        if a=="normal_summon" and code==93013676 and any(x.code in EQUIPS for x in v.hand):return 65
+    if a=="equip_target" and card:
+        if v.effect_code==22046459:
+            benefit=card.attack if v.life<v.opposing_life else -card.attack/2 if v.life>v.opposing_life else 0
+            return (-benefit if c.opposing_target else benefit)/100
+        return (-80 if c.opposing_target else 40)+card.attack/100+(25 if code==93013676 else 0)
+    if a in ("search_card","grave_target") and card:
+        return utility(card,v,profile)+(card.attack/120 if a=="grave_target" else 0)
+    if a in ("effect_target","select_toggle") and c.target_zone in (4,8):
+        if v.effect_code in RECOVERY|SEARCHERS:return utility(card,v,profile)
+        if c.opposing_target:return 50+monster_value(card)
+        return -utility(card,v,profile)
+    if a in ("select_toggle","tribute","discard") and not c.opposing_target:
+        return -utility(card,v,profile)+(100 if c.slot in v.stolen_slots and a=="tribute" else 0)
+    if a=="finish_selection":return 100
+    if a=="unselect_toggle":return -100
+    if a=="yes":return 30 if c.source_code in SEARCHERS|RECOVERY|FLIPS else (10 if mandatory else -5)
+    if a=="no":return 0
+    return None
+
+def score_choices(view,choices,profile,planning=False):
+    base={s.choice.index:s for s in (yugi(view,choices) if profile=="yugi_cpu01" else combat(view,choices))}
+    voluntary={"end_phase","battle_phase","main_phase_2","pass_chain","no","cancel_selection"}
+    mandatory=not any(c.action in voluntary for c in choices)
+    predictions=plan(view,choices,profile) if planning else {}
+    result=[]
+    for c in choices:
+        parts=dict(base[c.index].contributions) if c.index in base else {}
+        effect=effect_score(c,view)
+        special=tactical(c,view,profile,mandatory)
+        if effect is not None:parts={"shared_effect":effect}
+        if special is not None:parts={"tactical":special}
+        if c.action in ("attack","attack_target"):
+            # Existing combat's large priorities preserve battle ordering.
+            pass
+        key=(c.action,c.card.code if c.card else c.source_code)
+        if key in predictions:
+            parts["predicted_sequence"]=max(-30,min(80,predictions[key]*7))
+        if c.action=="discard_group":parts={"discard":-sum(utility(view.hand[i],view,profile) for i in c.slots)}
+        if c.action=="tribute_group":parts={"tribute":sum(100 if m.slot in view.stolen_slots else -utility(m.card,view,profile) for m in view.own if m.slot in c.slots)}
+        if c.action=="effect_group":parts={"cost":-sum(utility(m.card,view,profile) for m in view.own if m.slot in c.slots)}
+        if parts:result.append(ScoredChoice(c,parts))
+    if not result:result=[ScoredChoice(c,{"legal_fallback":-100}) for c in choices if c.action not in ("unselect_toggle","untribute")] or [ScoredChoice(c,{"legal_fallback":-100}) for c in choices]
+    return result
