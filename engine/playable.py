@@ -1396,6 +1396,14 @@ class PlayableDuel:
             kind, _, _, available = self.waiting
             prompt = {"id": self.identifier, "kind": kind,
                       "actions": [HumanHandOrder.action(action, hand_order) for action in available]}
+            if kind == SELECT_POSITION:
+                code = self.waiting[1][0].code
+                card = self.state.cards.get(code)
+                if card is None:
+                    record = self.resources.cards.get(code)
+                    if record is not None:
+                        card = Card(code, record.attack, record.defense, record.level & 0xFF)
+                prompt["position_card"] = self.describe(card) if card is not None else None
             if self.special_summon_pending and any(choice["action"] == "tribute" for choice in available):
                 prompt["tribute_materials"] = self.summon_tribute_picks.copy()
             if self.fusion is not None and self.fusion["player"] == 0:
