@@ -202,6 +202,7 @@ class PlayableDuel:
         self.visible_deck_cards = ({}, {})
         self.cyber_revealed = [None, None]
         self.returned_hand_seats = set()
+        self.returning_spell_sources = set()
         self.revealed_hands = ({}, {})
         self.deck_sizes = [len(deck) for deck in orders]
         self.banished = ([], [])
@@ -383,7 +384,8 @@ class PlayableDuel:
                                        "count": self.deck_sizes[player]})
         elif kind == SHUFFLE_HAND:
             self.conceal_hand(body[0])
-            self.visual_events.append({"type": "hand_shuffle", "player": body[0]})
+            if body[0] in self.returned_hand_seats or self.resolving_code == 34124316:
+                self.visual_events.append({"type": "hand_shuffle", "player": body[0]})
             self.returned_hand_seats.discard(body[0])
             if self.debug_mode and body[0] == 1:
                 self.visual_events.append({"type": "debug_hand_refresh", "player": 1,
@@ -839,7 +841,8 @@ class PlayableDuel:
             elif location == LOCATION_GRAVE and old_location == LOCATION_SZONE:
                 self.visual_events.append({"type": "spell_to_grave", "player": old_player, "slot": slot,
                                            "grave_player": player, "grave_count": len(state.graves[player]),
-                                           "card": self.describe(state.cards[code])})
+                                           "card": self.describe(state.cards[code]),
+                                           "after_return_shuffle": (old_player, slot, code) in self.returning_spell_sources})
             elif old_location == location == LOCATION_MZONE and old_player != player:
                 if old_player == 1:
                     self.ai_stolen_slots.discard(slot)
@@ -910,6 +913,8 @@ class PlayableDuel:
                     self.visual_events.append(event)
             elif location == LOCATION_HAND and old_location in (LOCATION_MZONE, LOCATION_SZONE) and reason & REASON_EFFECT:
                 self.returned_hand_seats.add(player)
+                if self.resolving_spell is not None:
+                    self.returning_spell_sources.add(tuple(self.resolving_spell))
                 returned = state.hands[player][new_slot]
                 public = old_player == 0 or bool(previous & FACE_UP)
                 name = self.resources.cards[code].name if public or player == 0 else "A face-down monster"
@@ -1627,6 +1632,21 @@ class PlayableDuel:
         if self.after_battle_damage:
             self.finish_surviving_defender()
         self.publish_field_scene()
+        # Presentation only: a returning Field Spell's painting clears before
+        # hand shuffle, and the resolving Spell leaves after the shuffle.
+        events = self.visual_events
+        shuffles = [i for i, event in enumerate(events) if event["type"] == "hand_shuffle"]
+        if shuffles:
+            field = [event for event in events if event["type"] == "field_scene" and not event["activated"]]
+            delayed = [event for event in events if event.get("after_return_shuffle")]
+            if field or delayed:
+                events[:] = [event for event in events if event not in field and event not in delayed]
+                first = next(i for i, event in enumerate(events) if event["type"] == "hand_shuffle")
+                events[first:first] = field
+                last = max(i for i, event in enumerate(events) if event["type"] == "hand_shuffle")
+                events[last+1:last+1] = delayed
+        if not self.resolving_chain:
+            self.returning_spell_sources.clear()
         view = self.state.observe(0)
         hand_order = self.human_hand_order.snapshot()
         prompt = None
