@@ -96,7 +96,7 @@ PHASES = {
 PRESENT_ACTIONS = {
     "normal_summon", "set_monster", "activate", "set_spell_trap", "reposition", "attack", "battle_phase", "main_phase_2",
     "end_phase", "place", "attack_target", "effect_target", "discard", "discard_group", "tribute", "tribute_group", "untribute",
-    "finish_selection", "select_sum", "ritual_target", "select_group", "select_toggle", "unselect_toggle", "fusion_target",
+    "finish_selection", "effect_summon_target", "select_sum", "ritual_target", "select_group", "select_toggle", "unselect_toggle", "fusion_target",
     "cancel_selection", "yes", "no", "coin_heads", "coin_tails",
     "special_summon", "summon_attack", "summon_defense", "summon_set_attack", "summon_set_defense",
     "debug_enable", "debug_disable", "debug_deck", "debug_grave", "debug_take_card",
@@ -1081,6 +1081,17 @@ class PlayableDuel:
                               and hint == RELEASE_SELECTION_HINT)
             choices = scoped_choices(view, player, actions, self.pending_tribute, hint, self.state.cards,
                                      self.resources.cards, summon_tribute=summon_tribute)
+            # The native summon/set hint distinguishes a monster to summon
+            # from an ordinary hand selection (which may be a discard).
+            if hint in (508, 510):
+                choices = tuple(replace(c, action="effect_summon_target", card=view.hand[actions[c.index].target[2]])
+                    if actions[c.index].label == "select_card" and actions[c.index].target
+                    and actions[c.index].target[:2] == (player, LOCATION_HAND) else c for c in choices)
+            if player == 1 and any(c.action == "effect_summon_target" for c in choices):
+                choice = max((c for c in choices if c.action == "effect_summon_target"),
+                             key=lambda c: max(c.card.attack, c.card.defense))
+                self.respond(player, choice, actions[choice.index])
+                continue
             if hint == 509:
                 converted = []
                 for c in choices:
@@ -1250,6 +1261,11 @@ class PlayableDuel:
         if choice.action == "place":
             location = tuple(action.response)
         presented = {"id": choice.index, "action": label, "location": location}
+        if label == "effect_summon_target":
+            presented["summon_modes"] = (["set"] if selection_hint == 510 else
+                ["summon", "set"] if 80921533 in (self.activating_code, self.resolving_code)
+                else ["summon"])
+            presented["summon_notice"] = True
         if (label == "tribute" and selection_hint == RELEASE_SELECTION_HINT
                 and SHARE_THE_PAIN in (self.activating_code, self.resolving_code)):
             presented["tribute_notice"] = True
