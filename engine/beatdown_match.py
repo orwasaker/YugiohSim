@@ -41,7 +41,7 @@ ROYAL_DECREE, SPELLBINDING_CIRCLE = 51452091, 18807108
 GIANT_TRUNADE = 42703248
 YELLOW_LUSTER_SHIELD, INVITATION_TO_A_DARK_SLEEP, YAMI = 4542651, 52675689, 59197169
 CYBER_JAR = 34124316
-CARD_DESTRUCTION = 72892473
+CHAIN_DESTRUCTION, GRACEFUL_DICE = 1248895, 74137509
 DNA_SURGERY = 74701381
 X_HEAD_CANNON, Y_DRAGON_HEAD = 62651957, 65622692
 ANCIENT_FOREST, MAUSOLEUM_OF_THE_EMPEROR = 87624166, 80921533
@@ -290,23 +290,25 @@ def make_decks(names, resources, rng):
                 deck[deck.index(97590747)] = NEEDLE_WORM  # La Jinn
                 deck.extend((COCOON_OF_EVOLUTION, PETIT_MOTH, SORCIERE_DE_FLEUR))
                 deck.append(INJECTION_FAIRY_LILY)
-                deck.extend((CYBER_JAR, YAMI, DNA_SURGERY, CARD_DESTRUCTION))
+                deck.extend((CYBER_JAR, YAMI, DNA_SURGERY, CHAIN_DESTRUCTION, GRACEFUL_DICE))
                 deck.extend((X_HEAD_CANNON, Y_DRAGON_HEAD))
                 deck.extend((7359741, 7359741))
-        expected_size = 51 if name == "balanced" else 40
+        expected_size = 52 if name == "balanced" else 40
         if len(deck) != expected_size or max(Counter(deck).values()) > 3:
             raise RuntimeError(f"Invalid {name} fixture deck size or copy count.")
         shuffle[name].shuffle(deck)
         for code in deck:
             card = resources.cards[code]
             valid_type = (card.type == 0x2 if code in (
-                              POT_OF_GREED, RAIGEKI, GIANT_TRUNADE, CARD_DESTRUCTION, THE_FORCEFUL_SENTRY, NOBLEMAN_OF_CROSSOUT,
+                              POT_OF_GREED, RAIGEKI, GIANT_TRUNADE, THE_FORCEFUL_SENTRY, NOBLEMAN_OF_CROSSOUT,
                               NOBLEMAN_OF_EXTERMINATION, SHARE_THE_PAIN)
                           else
                           (card.type == 0x11 or code in SCRIPTED_MONSTERS) and 1 <= card.level <= 7)
             if code in (SWORD_OF_DEEP_SEATED, PREMATURE_BURIAL, MALEVOLENT_NUZZLER):
                 valid_type = card.type == 0x40002
-            if code in (RING_OF_DESTRUCTION, PRE_ERRATA_RING_OF_DESTRUCTION, METALMORPH):
+            if code == GRACEFUL_DICE:
+                valid_type = card.type == 0x10002
+            if code in (RING_OF_DESTRUCTION, PRE_ERRATA_RING_OF_DESTRUCTION, METALMORPH, CHAIN_DESTRUCTION):
                 valid_type = card.type == 0x4
             if code in (ROBBIN_GOBLIN, ROYAL_DECREE, SPELLBINDING_CIRCLE, DNA_SURGERY):
                 valid_type = card.type == 0x20004
