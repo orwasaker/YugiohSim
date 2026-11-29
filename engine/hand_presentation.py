@@ -135,7 +135,7 @@ class HumanHandOrder:
                     visible['slot'] = cls.token_slot(before, token) if token is not None else slot(link['slot'])
                 links.append(visible)
             event['links'] = links
-        elif kind == 'coin_toss':
+        elif kind in ('coin_toss', 'dice_toss'):
             event['origin'] = own_location(event.get('origin'), raw.get('_human_hand_token'))
         return event
 
