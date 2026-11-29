@@ -3130,7 +3130,7 @@ func connect_card_links() -> void:
 			if tile != null:
 				if not links.has(tile):
 					links[tile] = []
-				links[tile].append(link[1 - index])
+				links[tile].append({"location": link[1 - index], "kind": str(link[2]) if link.size() > 2 else "equip"})
 	for tile in links:
 		tile.mouse_entered.connect(hover_linked_cards.bind(links[tile]))
 		tile.mouse_exited.connect(effects.hide_equip_halos)
@@ -3838,12 +3838,12 @@ func leave_card(tile: Button) -> void:
 func hover_linked_cards(locations: Array) -> void:
 	if pending or playing_animation or snapshot.result != null:
 		return
-	var cards: Array[TextureRect] = []
-	for location in locations:
-		var art := effect_target_art(location)
+	var entries: Array = []
+	for link in locations:
+		var art := effect_target_art(link.location)
 		if art != null and art.texture != null:
-			cards.append(art)
-	effects.show_equip_halos(cards)
+			entries.append({"art": art, "kind": link.kind})
+	effects.show_relationship_halos(entries)
 
 
 func clear_card_badge() -> void:
