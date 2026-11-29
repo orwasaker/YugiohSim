@@ -38,9 +38,12 @@ class State:
     temporary: tuple=()
     unknown_draws: int=0
     risk: float=0
+    battle: bool=False
+    types: tuple=()
+    equipped: tuple=()
 
 def initial(v):
-    return State(v.hand,v.own,v.opposing,v.own_grave,v.opposing_grave,v.own_backrow,v.opposing_backrow,v.normal_available,v.life,v.opposing_life,v.deck_count,v.opposing_deck_count,v.opposing_hand_count,v.extra_cards,v.stolen_slots)
+    return State(v.hand,v.own,v.opposing,v.own_grave,v.opposing_grave,v.own_backrow,v.opposing_backrow,v.normal_available,v.life,v.opposing_life,v.deck_count,v.opposing_deck_count,v.opposing_hand_count,v.extra_cards,v.stolen_slots,battle=v.battle_available,types=v.card_types)
 
 def remove(seq,item):
     a=list(seq); a.remove(item); return tuple(a)
@@ -70,24 +73,100 @@ def material_spend(s,group):
         else:own=tuple(m for m in own if m.slot!=i)
     return replace(s,hand=tuple(h),own=own,grave=s.grave+tuple(x[2] for x in group))
 
+def reserve_value(c, types, profile):
+    """Value retained options, not just the number of cards in hand."""
+    typ=types.get(c.code,0)
+    if typ&1:
+        return 1.0+min(3000,max(c.attack,c.defense))/2500
+    if c.code in REBORN|CONTROL|SWEEP:
+        return 2.5
+    if c.code in EQUIPS:
+        return 2.1
+    if c.code in (POLY,RITUAL):
+        return 2.1
+    if c.code in MESSAGES or c.code==BOARD:
+        return 2.5 if profile=="kaiba_j" else 1.4
+    return 1.8 if typ&6 else 1.3
+
+def combat_value(m):
+    # A card's existence matters much more than an unused numerical boost.
+    return 2.8+(.3 if m.card and m.card.code in FLIPS else 0)
+
+def stat(m, attack):
+    if m.card is None:
+        return 1500 if attack else 1800
+    return max(0,m.card.attack if attack else m.card.defense)
+
+def battle_gain(attackers, defenders, life, enemy_life):
+    """Conservative one-battle-phase rollout using only public monsters."""
+    remaining=list(defenders)
+    gain=0.0
+    damage=0
+    for attacker in sorted((m for m in attackers if m.face_up and m.in_attack),
+                           key=lambda m:stat(m,True), reverse=True):
+        atk=stat(attacker,True)
+        if not remaining:
+            damage+=atk
+            continue
+        targets=[]
+        for target in remaining:
+            defense=stat(target,target.in_attack)
+            if atk>defense:
+                hit=atk-defense if target.in_attack else 0
+                # Unknown sets are estimates, not known kills.
+                reward=combat_value(target)*(1.0 if target.card else .45)+hit/1800
+                targets.append((reward,hit,target))
+        if targets:
+            reward,hit,target=max(targets,key=lambda x:x[0])
+            gain+=reward-hit/1800
+            damage+=hit
+            remaining.remove(target)
+    gain+=damage/1800
+    if damage>=enemy_life:
+        gain+=16
+    return gain,tuple(remaining)
+
+def opponent_reply(s, defenders):
+    """Estimate the next opponent battle; allow public position changes.
+    No private cards or future draws are inspected."""
+    enemy=tuple(m for m in defenders if m.face_up)
+    variants=[enemy]
+    for m in enemy:
+        if not m.in_attack:
+            variants.append(tuple(replace(x,in_attack=True) if x==m else x for x in enemy))
+    return max((battle_gain(row,s.own,s.enemy_life,s.life)[0] for row in variants),default=0)
+
 def evaluate(s,profile):
-    def value(m):
-        if m.card is None:return 2.1
-        return 2+ (m.card.attack if m.in_attack else m.card.defense)*.0011 + (.8 if not m.face_up and m.card.code in FLIPS else 0)
-    own=sum(value(m) for m in s.own)
-    opp=sum(value(m) for m in s.opp)
-    power=sum(m.card.attack for m in s.own if m.card and m.in_attack)
-    danger=sum(m.card.attack for m in s.opp if m.card and m.in_attack)
-    score=own-opp+len(s.hand)*1.25+s.unknown_draws*1.25-s.enemy_hand*.9+len(s.back)*.7-len(s.other_back)*.6+(s.life-s.enemy_life)/1800-s.risk
-    score+=power/3500 if not s.opp else 0
-    if not s.own:score-=danger/2000
+    types=dict(s.types)
+    own=sum(combat_value(m) for m in s.own)
+    opp=sum(combat_value(m) for m in s.opp)
+    score=own-opp+sum(reserve_value(c,types,profile) for c in s.hand)
+    score+=s.unknown_draws*1.65-s.enemy_hand*.9
+    # Active equipment is a commitment, not an additional flexible resource.
+    score+=sum(.95 if c in TRAPS else .25 if c in EQUIPS else .6 for c in s.back)
+    score-=len(s.other_back)*.6
+    score+=(s.life-s.enemy_life)/1800-s.risk
     if s.life<=0:return -1000
     if s.enemy_life<=0:return 1000
-    if not s.opp and power>=s.enemy_life:score+=12
+    immediate,survivors=battle_gain(s.own,s.opp,s.life,s.enemy_life) if s.battle else (0,s.opp)
+    score+=immediate*.85
+    score-=opponent_reply(s,survivors)*.9
+    # Small positioning term retains sensible development even on empty boards.
+    score+=sum(stat(m,m.in_attack)/9000 for m in s.own)
     if profile=="kaiba_deck":score+=(40-s.enemy_deck)*.25
     if profile=="kaiba_j":score+=sum(c==BOARD or c in MESSAGES for c in s.back)*2.5
-    score-=sum(value(m)*.65 for m in s.own if m.slot in s.temporary)
+    score-=sum(combat_value(m)*.65 for m in s.own if m.slot in s.temporary)
     return score
+
+def equip_transition(s,code,m,opposing=False):
+    row=s.opp if opposing else s.own
+    boost=EQUIPS[code] if code!=22046459 else (m.card.attack if s.life<s.enemy_life else -m.card.attack//2 if s.life>s.enemy_life else 0)
+    if m.card.code==93013676:boost+=500
+    changed=tuple(replace(x,card=replace(x.card,attack=max(0,x.card.attack+boost))) if x==m else x for x in row)
+    # Opponent can switch position or tribute the target; committed equips
+    # have a modest exposure cost even when their immediate effect is useful.
+    return replace(s,**{"opp" if opposing else "own":changed},
+                   risk=s.risk+(.25 if opposing else .1))
 
 def transitions(s,types):
     # Every transition is a prediction, never a native response.
@@ -118,12 +197,11 @@ def transitions(s,types):
                 t=replace(t,opp=remove(t.opp,m),own=t.own+(Monster(i,m.card,True,True),),temporary=t.temporary+((i,) if code==4031928 else ()))
                 yield ("activate",code),t
         elif code in EQUIPS and len(s.back)<5:
-            for m in s.own:
-                if not m.face_up or not m.card:continue
-                boost=EQUIPS[code] if code!=22046459 else (m.card.attack if s.life<s.enemy_life else -m.card.attack//2 if s.life>s.enemy_life else 0)
-                boost+=500 if m.card.code==93013676 else 0
-                t=replace(s,hand=remove(s.hand,c),back=s.back+(code,),own=tuple(replace(x,card=replace(x.card,attack=max(0,x.card.attack+boost))) if x==m else x for x in s.own))
-                yield ("activate",code),t
+            committed=replace(s,hand=remove(s.hand,c),back=s.back+(code,))
+            for opposing,row in ((False,s.own),(True,s.opp)):
+                for m in row:
+                    if not m.face_up or not m.card:continue
+                    yield ("activate",code),equip_transition(committed,code,m,opposing)
         elif code==POLY:
             for f in s.extra:
                 if f.code not in FUSIONS:continue
@@ -159,6 +237,10 @@ def plan(view,choices,profile,width=10,depth=3):
     root=initial(view); types=dict(view.card_types)
     allowed={(c.action,c.card.code if c.card else c.source_code) for c in choices}
     base=evaluate(root,profile); best={}
+    # Passing is a real baseline. Every modeled root action is evaluated
+    # against retaining its resources, including actions with no useful target.
+    modeled={c.code for c in root.hand if c.code in set(EQUIPS)|REBORN|CONTROL|SWEEP|{POLY,RITUAL,55144522,79571449,70368879,44763025,17375316,42829885}}
+    best.update({key:-5.0 for key in allowed if key[0]=='activate' and key[1] in modeled})
     frontier=[(root,None)]
     for level in range(depth):
         next_nodes=[]
