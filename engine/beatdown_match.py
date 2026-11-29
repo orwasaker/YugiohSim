@@ -38,6 +38,7 @@ BIG_EYE = 16768387
 KURIBOH = 40640057
 ROBBIN_GOBLIN = 88279736
 ROYAL_DECREE, SPELLBINDING_CIRCLE = 51452091, 18807108
+YELLOW_LUSTER_SHIELD, INVITATION_TO_A_DARK_SLEEP, YAMI = 4542651, 52675689, 59197169
 ANCIENT_FOREST, MAUSOLEUM_OF_THE_EMPEROR = 87624166, 80921533
 NOBLEMAN_OF_CROSSOUT, NOBLEMAN_OF_EXTERMINATION = 71044499, 17449108
 SHARE_THE_PAIN, ANCIENT_LAMP = 56830749, 54912977
@@ -58,7 +59,7 @@ SCRIPTED_MONSTERS = FLIP_MONSTERS | {
     COCOON_OF_EVOLUTION, SORCIERE_DE_FLEUR,
     FIEND_MEGACYBER, SANGAN, WITCH_OF_THE_BLACK_FOREST, BARREL_DRAGON, BIG_EYE, KURIBOH, ANCIENT_LAMP,
     GATE_GUARDIAN, *GATE_GUARDIAN_TRIBUTES, BAZOO_THE_SOUL_EATER,
-    BLAST_SPHERE, INJECTION_FAIRY_LILY,
+    BLAST_SPHERE, INJECTION_FAIRY_LILY, INVITATION_TO_A_DARK_SLEEP,
 }
 HINT, HINT_SELECTMSG = 2, 3
 RELEASE_SELECTION_HINT = 500
@@ -284,10 +285,11 @@ def make_decks(names, resources, rng):
                 deck[deck.index(97590747)] = NEEDLE_WORM  # La Jinn
                 deck.extend((COCOON_OF_EVOLUTION, PETIT_MOTH, SORCIERE_DE_FLEUR))
                 deck.extend((BLAST_SPHERE, INJECTION_FAIRY_LILY))
+                deck.extend((YELLOW_LUSTER_SHIELD, INVITATION_TO_A_DARK_SLEEP, YAMI))
                 # Ritual regression fixtures: level and ATK requirements.
                 deck.extend((THE_MASKED_BEAST, CURSE_OF_THE_MASKED_BEAST, METEONIS_DRYTRON,
                              7359741, 7359741))  # two additional Mechanicalchasers
-        expected_size = 49 if name == "balanced" else 40
+        expected_size = 52 if name == "balanced" else 40
         if len(deck) != expected_size or max(Counter(deck).values()) > 3:
             raise RuntimeError(f"Invalid {name} fixture deck size or copy count.")
         shuffle[name].shuffle(deck)
@@ -316,7 +318,9 @@ def make_decks(names, resources, rng):
                 valid_type = valid_type or bool(card.type & 0x6)
             if name in KAIBA_DECKS:
                 valid_type = bool(card.type & 0x7) and not bool(card.type & TYPE_FUSION)
-            if code in (ANCIENT_FOREST, MAUSOLEUM_OF_THE_EMPEROR):
+            if code == YELLOW_LUSTER_SHIELD:
+                valid_type = card.type == 0x20002
+            if code in (ANCIENT_FOREST, MAUSOLEUM_OF_THE_EMPEROR, YAMI):
                 valid_type = card.type == (TYPE_FIELD | 0x2)
             # These aliases deliberately share a name with their corresponding original card.
             valid_region = card.ot & 3 or code == PRE_ERRATA_RING_OF_DESTRUCTION
