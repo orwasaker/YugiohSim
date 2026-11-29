@@ -139,6 +139,7 @@ var duel_cursor := DuelCursor.new()
 var active_badge := ""
 var field_cursor := ""
 var hovered_action_art: TextureRect
+var passive_list_corners: Control
 var surrender_armed := false
 var surrender_requested := false
 var stat_glyphs := {}
@@ -374,6 +375,7 @@ func sync_duel_cursor() -> void:
 
 
 func _process(_delta: float) -> void:
+	update_list_background_hover()
 	for code in field_asset_tasks.keys():
 		var task := int(field_asset_tasks[code])
 		if WorkerThreadPool.is_task_completed(task):
@@ -3047,6 +3049,7 @@ func pile_side(parent: Control, seat: int, kind: String, area: Rect2) -> void:
 	var key := "%s:%d" % [kind, seat]
 	ui_buttons[key] = pile
 	pile_art[key] = art
+	pile.set_meta("PassivePileKey", key)
 	if is_deck:
 		deck_meters[seat] = meter
 	elif is_grave:
@@ -3166,6 +3169,8 @@ func sync_pile_list_input() -> void:
 
 
 func browse_pile_around_overlay(point: Vector2) -> bool:
+	if is_instance_valid(pile_list) or is_instance_valid(deck_list):
+		return false
 	if not (is_instance_valid(pile_list) or is_instance_valid(deck_list) or is_instance_valid(prompt_window)):
 		return false
 	if is_instance_valid(pile_list) and pile_list.contains_point(point):
@@ -3290,6 +3295,7 @@ func card_tile(parent: Control, card, facedown: bool, stance: String, dimensions
 			effects.mark_tribute(tribute_key(location), artwork)
 		var pick_from_hand := (card_choices.any(func(choice): return choice.action == "hand_to_deck_target")
 			or (in_hand and group_available and not find_action("hand_to_deck_group").is_empty()))
+		tile.set_meta("PassiveInspectCard", card)
 		add_hover_corners(tile, artwork, owner, not fusion_selected and not tribute_selected and
 			(pick_from_hand or (not in_hand and (not card_choices.is_empty() or group_available))))
 	if (not stance.is_empty() and int(location[0]) == int(snapshot.turn_player) and int(location[1]) == 4
@@ -3358,6 +3364,8 @@ func set_hover_glow(artwork: TextureRect, enabled: bool, browsing := false) -> v
 func add_hover_corners(tile: Button, artwork: TextureRect, owner: int, interactive: bool, browsing := false) -> void:
 	var corners := create_owner_corners(artwork, owner)
 	corners.hide()
+	tile.add_to_group("DuelPassiveHover")
+	tile.set_meta("PassiveHoverArt", artwork)
 	tile.mouse_entered.connect(func():
 		if artwork != direct_attack_art and artwork.texture != null:
 			corners.show()
@@ -3368,6 +3376,44 @@ func add_hover_corners(tile: Button, artwork: TextureRect, owner: int, interacti
 			corners.hide()
 			if interactive:
 				set_hover_glow(artwork, false))
+
+
+func update_list_background_hover() -> void:
+	var active_list: DuelDeckList = pile_list if is_instance_valid(pile_list) else deck_list
+	var next_corners: Control
+	var preview = null
+	if (is_instance_valid(active_list) and active_list.is_visible_in_tree() and not pending
+			and not playing_animation and not snapshot.is_empty() and snapshot.result == null):
+		var point := get_viewport().get_mouse_position()
+		if not active_list.contains_point(point) and not inspector_scroll_hit(point):
+			var tiles := get_tree().get_nodes_in_group("DuelPassiveHover")
+			tiles.reverse()
+			for tile in tiles:
+				if not is_instance_valid(tile) or tile.is_queued_for_deletion() or not tile.is_visible_in_tree():
+					continue
+				var art := tile.get_meta("PassiveHoverArt", null) as TextureRect
+				if not is_instance_valid(art) or not art.is_visible_in_tree() or art.texture == null:
+					continue
+				var local: Vector2 = art.get_global_transform_with_canvas().affine_inverse() * point
+				if not Rect2(Vector2.ZERO, art.size).has_point(local):
+					continue
+				next_corners = art.get_node_or_null("OwnerHoverCorners") as Control
+				preview = tile.get_meta("PassiveInspectCard", null)
+				var key := str(tile.get_meta("PassivePileKey", ""))
+				if not key.is_empty():
+					var parts := key.split(":")
+					var seat := int(parts[1])
+					if parts[0] in ["grave", "extra"]:
+						var cards := pile_cards(parts[0], seat)
+						preview = cards[0] if not cards.is_empty() else null
+				break
+	if is_instance_valid(passive_list_corners) and passive_list_corners != next_corners:
+		passive_list_corners.hide()
+	passive_list_corners = next_corners
+	if is_instance_valid(passive_list_corners):
+		passive_list_corners.show()
+		if preview != null:
+			inspect_card_on_hover(preview)
 
 
 func create_owner_corners(artwork: Control, owner: int) -> Control:
