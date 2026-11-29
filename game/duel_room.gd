@@ -820,7 +820,7 @@ func play_visual_events(events: Array, next_board: Array = []) -> void:
 			"race_badge":
 				var race_art := effect_target_art([seat, 8, int(event.slot)])
 				if race_art != null:
-					show_race_badge(race_art, int(event.race_mask))
+					show_race_badge(race_art, int(event.race_mask), seat)
 			"field_scene":
 				await animate_field_scene(event, next_board)
 			"self_equip_preview":
@@ -3283,7 +3283,7 @@ func add_spell_tile(parent: Control, seat: int, slot: int) -> Button:
 	if not facedown and int(spell.get("race_mask", 0)) != 0:
 		var race_art := tile.find_child("CardArt", true, false) as TextureRect
 		if race_art != null:
-			show_race_badge(race_art, int(spell.race_mask))
+			show_race_badge(race_art, int(spell.race_mask), seat)
 	var elapsed := int(spell.get("elapsed_turns", 0))
 	if elapsed > 0 and not facedown and card != null and int(card.id) in [SWORDS_OF_REVEALING_LIGHT, 40240595]:
 		var art := tile.find_child("CardArt", true, false) as TextureRect
@@ -3293,10 +3293,11 @@ func add_spell_tile(parent: Control, seat: int, slot: int) -> Button:
 	return tile
 
 
-func show_race_badge(card: TextureRect, mask: int) -> void:
-	var previous := card.get_node_or_null("AnnouncedRace")
+func show_race_badge(card: TextureRect, mask: int, seat: int = 0) -> void:
+	var frame := card.get_parent() as Control
+	var previous := frame.get_node_or_null("AnnouncedRace")
 	if previous != null:
-		card.remove_child(previous)
+		frame.remove_child(previous)
 		previous.queue_free()
 	var badge := TextureRect.new()
 	badge.name = "AnnouncedRace"
@@ -3311,12 +3312,24 @@ func show_race_badge(card: TextureRect, mask: int) -> void:
 	if badge.texture == null:
 		badge.free()
 		return
-	card.add_child(badge)
+	frame.add_child(badge)
+	# Keep the icon upright even when the underlying monster is in defense.
+	# Anchor to the displayed card bounds rather than its rotated local axes.
 	var fit := func():
+		if not is_instance_valid(badge) or not is_instance_valid(card):
+			return
 		var extent := card.size.x * 0.30
+		var bounds := Rect2()
+		var transform := card.get_transform()
+		for corner: Vector2 in [Vector2.ZERO, Vector2(card.size.x, 0), card.size, Vector2(0, card.size.y)]:
+			var point: Vector2 = transform * corner
+			if corner == Vector2.ZERO:
+				bounds = Rect2(point, Vector2.ZERO)
+			else:
+				bounds = bounds.expand(point)
 		badge.size = Vector2.ONE * extent
-		badge.position = Vector2(-extent * 0.35, -extent * 0.45)
-	card.resized.connect(fit)
+		badge.position = bounds.position - Vector2(extent * 0.35, extent * 0.45) if seat == 0 else bounds.end - Vector2(extent * 0.65, extent * 0.55)
+	card.item_rect_changed.connect(fit)
 	fit.call()
 
 
@@ -3761,6 +3774,8 @@ func card_tile(parent: Control, card, facedown: bool, stance: String, dimensions
 		mark.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var artwork := inner.find_child("CardArt", true, false) as TextureRect
+	if monster_zone and not facedown and card != null and artwork != null and int(card.get("changed_race", 0)) != 0:
+		show_race_badge(artwork, int(card.changed_race), int(location[0]))
 	var attack_slot := int(location[2])
 	if monster_zone and int(location[0]) == 0 and not stance.is_empty():
 		var cursor_shape := ""
