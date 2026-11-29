@@ -46,8 +46,9 @@ GATE_GUARDIAN_TRIBUTES = (25955164, 62340868, 98434877)  # Sanga, Kazejin, Suiji
 FUSION_TARGET_HINT, FUSION_MATERIAL_HINT = 509, 511
 TYPE_FUSION = 0x40
 COCOON_OF_EVOLUTION, PETIT_MOTH = 40240595, 58192742
+MAGICIANS_ROD = 7084129
 SCRIPTED_MONSTERS = FLIP_MONSTERS | {
-    COCOON_OF_EVOLUTION,
+    COCOON_OF_EVOLUTION, MAGICIANS_ROD,
     FIEND_MEGACYBER, SANGAN, WITCH_OF_THE_BLACK_FOREST, BARREL_DRAGON, BIG_EYE, KURIBOH, ANCIENT_LAMP,
     GATE_GUARDIAN, *GATE_GUARDIAN_TRIBUTES,
 }
@@ -266,8 +267,8 @@ def make_decks(names, resources, rng):
                     deck[deck.index(original)] = replacement
                 deck[deck.index(7359741)] = MALEVOLENT_NUZZLER  # Mechanicalchaser
                 deck[deck.index(97590747)] = NEEDLE_WORM  # La Jinn
-                deck.extend((COCOON_OF_EVOLUTION, PETIT_MOTH))
-        expected_size = 42 if name == "balanced" else 40
+                deck.extend((COCOON_OF_EVOLUTION, PETIT_MOTH, MAGICIANS_ROD))
+        expected_size = 43 if name == "balanced" else 40
         if len(deck) != expected_size or max(Counter(deck).values()) > 3:
             raise RuntimeError(f"Invalid {name} fixture deck size or copy count.")
         shuffle[name].shuffle(deck)
