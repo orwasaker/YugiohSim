@@ -51,6 +51,8 @@ class Resources:
         self.install = install.resolve(strict=True)
         self.update = self.install / UPDATE_PATH
         self.cards = {}
+        self.option_strings = {}
+        self.system_strings = {}
         self.databases = {}
         self.overwritten = 0
         self.scripts = {}
@@ -65,16 +67,25 @@ class Resources:
             with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
                 rows = db.execute(
                     """SELECT d.id, d.ot, d.alias, d.setcode, d.type, d.atk, d.def,
-                              d.level, d.race, d.attribute, t.name, t.desc
+                              d.level, d.race, d.attribute, t.name, t.desc,
+                              t.str1, t.str2, t.str3, t.str4, t.str5, t.str6, t.str7, t.str8,
+                              t.str9, t.str10, t.str11, t.str12, t.str13, t.str14, t.str15, t.str16
                        FROM datas AS d JOIN texts AS t ON d.id = t.id"""
                 )
                 count = 0
                 for row in rows:
-                    card = Card(*row)
+                    card = Card(*row[:12])
+                    self.option_strings[card.code] = tuple(row[12:])
                     self.overwritten += card.code in self.cards
                     self.cards[card.code] = card
                     count += 1
                 self.databases[database.relative_to(self.install).as_posix()] = count
+        for path in (self.install / "strings.conf", self.update / "strings.conf"):
+            if path.is_file():
+                for line in path.read_text(encoding="utf-8-sig", errors="replace").splitlines():
+                    fields = line.split(maxsplit=2)
+                    if len(fields) == 3 and fields[0] == "!system" and fields[1].isdigit():
+                        self.system_strings[int(fields[1])] = fields[2]
         if not self.cards:
             raise RuntimeError(f"No standard card metadata found under {self.install}")
         for code in RING_PRE_ERRATA_PRINTS:
@@ -91,6 +102,15 @@ class Resources:
                 name = path.relative_to(root).as_posix()
                 self.scripts.setdefault(name, path)
                 self.scripts.setdefault(path.name, path)
+
+    def option_text(self, value):
+        code, index = divmod(value, 1 << 20)
+        if code == 0:
+            return self.system_strings.get(value) or None
+        strings = self.option_strings.get(code, ())
+        if index < len(strings) and strings[index]:
+            return strings[index]
+        return None
 
     def script_bytes(self, name):
         path = self.scripts.get(name)
