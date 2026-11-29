@@ -273,6 +273,17 @@ class Duel:
                              for seat, zone, sequence, _ in iter_unpack("<BBII", result[10:2 + size]))
         raise RuntimeError(f"Unexpected card target query packet: {result.hex()}")
 
+    def monster_race(self, player, slot):
+        # QUERY_RACE is a uint64 on the current native core.
+        result = self.card_query(player, LOCATION_MZONE, slot, 0x80)
+        if len(result) >= 14:
+            size, flag = unpack_from("<HI", result)
+            if flag == 0x80 and size == 12:
+                return unpack_from("<Q", result, 6)[0]
+            if flag == 0x80 and size == 8:
+                return unpack_from("<I", result, 6)[0]
+        return None
+
     def monster_stats(self, player, slot):
         result = self.card_query(player, LOCATION_MZONE, slot, QUERY_ATTACK | QUERY_DEFENSE)
         if not result:
