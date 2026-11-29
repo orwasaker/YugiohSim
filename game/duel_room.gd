@@ -3277,7 +3277,7 @@ func show_race_badge(card: TextureRect, mask: int) -> void:
 	badge.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	badge.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	badge.z_index = 2
-	for cell in range(20):
+	for cell in range(26):
 		if mask == (1 << cell):
 			badge.texture = duel_art.race_icon(cell)
 			break
@@ -4464,7 +4464,7 @@ func show_effect_prompt() -> void:
 		for choice in races:
 			var mask := int(choice.race_mask)
 			var cell := -1
-			for i in range(20):
+			for i in range(26):
 				if mask == (1 << i):
 					cell = i
 					break
