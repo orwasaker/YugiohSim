@@ -71,8 +71,7 @@ func setup(board: Control, art: DuelArt, question: String, time_scale: float, pr
 	message.bbcode_enabled = true
 	message.scroll_active = false
 	message.text = question
-	if mode in [Mode.YES_NO, Mode.COIN, Mode.POSITION, Mode.SELECT_OPTION] or discard_count > 0:
-		message.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	message.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	message.visible_characters = 0
 	message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	message.mouse_filter = Control.MOUSE_FILTER_IGNORE
