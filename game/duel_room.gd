@@ -3991,6 +3991,7 @@ func show_summon_position(card, fusion := false) -> void:
 	for offer in offers:
 		var action := str(offer.action)
 		portraits.append({"label": ACTIONS.get(action, action),
+			"owner": int(card.get("owner", 0)) if card != null else 0,
 			"texture": card_back if action.begins_with("summon_set") else face,
 			"angle": PI * 0.5 if action.ends_with("defense") else 0.0})
 	var prompt_id := int(snapshot.prompt.id)
@@ -4019,7 +4020,7 @@ func open_prompt_window(question: String, mode: DuelPrompt.Mode, on_yes := Calla
 	if is_instance_valid(pile_list):
 		move_child(pile_list, -1)
 		sync_pile_list_input()
-	dialog.setup(board_surface, duel_art, question, effects.playback_scale, mode, entries, discard_count, card_back, portraits)
+	dialog.setup(board_surface, duel_art, question, effects.playback_scale, mode, entries, discard_count, card_back, portraits, create_owner_corners)
 	var finish := func(accepted: bool):
 		prompt_window = null
 		refresh_duel_prompt_controls()
