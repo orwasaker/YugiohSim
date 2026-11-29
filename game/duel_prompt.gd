@@ -2,7 +2,7 @@ extends Control
 
 signal answered(accepted: bool)
 
-enum Mode { YES_NO, OK, PICK_CARD, NOTICE, COIN, POSITION, SELECT_OPTION }
+enum Mode { YES_NO, OK, PICK_CARD, NOTICE, COIN, POSITION, SELECT_OPTION, RACE }
 
 const DuelArt = preload("res://duel_art.gd")
 const OPEN_TIME := 0.233
@@ -60,7 +60,7 @@ func setup(board: Control, art: DuelArt, question: String, time_scale: float, pr
 	var top := art.bitmap("dialog/win_top")
 	var middle := art.bitmap("dialog/win_mid")
 	var single_button := mode != Mode.YES_NO
-	var blank_bottom := mode in [Mode.NOTICE, Mode.COIN, Mode.POSITION, Mode.SELECT_OPTION]
+	var blank_bottom := mode in [Mode.NOTICE, Mode.COIN, Mode.POSITION, Mode.SELECT_OPTION, Mode.RACE]
 	var bottom_file := "win_bot_non" if blank_bottom else ("win_bot_ok_e" if single_button else "win_bot_yes_e")
 	var bottom := art.bitmap("dialog/" + bottom_file)
 	var top_height := float(top.get_height()) if top != null else 48.0
@@ -86,6 +86,8 @@ func setup(board: Control, art: DuelArt, question: String, time_scale: float, pr
 	var mid_height := maxf(MID_MIN, ceilf(text_height) + 15.0) + list_height
 	if mode == Mode.POSITION:
 		mid_height += 78.0
+	if mode == Mode.RACE:
+		mid_height += ceilf(portraits.size() / 10.0) * 29.0
 	if not requirement.is_empty():
 		mid_height += 45.0
 	var bottom_y := top_height + mid_height
@@ -96,7 +98,7 @@ func setup(board: Control, art: DuelArt, question: String, time_scale: float, pr
 	backing.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	backing.position = Vector2(15.0, top_height - 2.0)
 	backing.size = Vector2(FRAME_WIDTH - 30.0, ceilf(text_height) + 11.0 + (36.0 if discard_count > 0 else 0.0))
-	if mode in [Mode.POSITION, Mode.SELECT_OPTION] or not requirement.is_empty():
+	if mode in [Mode.POSITION, Mode.SELECT_OPTION, Mode.RACE] or not requirement.is_empty():
 		backing.size.y = bottom_y - backing.position.y
 	frame.add_child(backing)
 	var border := TextureRect.new()
@@ -156,6 +158,46 @@ func setup(board: Control, art: DuelArt, question: String, time_scale: float, pr
 		option.focus_mode = Control.FOCUS_NONE
 		frame.add_child(option)
 		options.append(option)
+	if mode == Mode.RACE:
+		var atlas := art.bitmap("card/icon_syuzoku")
+		for index in range(portraits.size()):
+			var entry: Dictionary = portraits[index]
+			var icon := TextureButton.new()
+			icon.name = "Race%d" % index
+			icon.tooltip_text = entry.label
+			icon.accessibility_name = entry.label
+			var cell := int(entry.cell)
+			if atlas != null and cell >= 0 and cell < 20:
+				var region := AtlasTexture.new()
+				region.atlas = atlas
+				region.region = Rect2(cell * 16, 0, 16, 16)
+				icon.texture_normal = region
+				icon.texture_disabled = region
+			icon.ignore_texture_size = true
+			icon.stretch_mode = TextureButton.STRETCH_SCALE
+			icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+			icon.size = Vector2(24, 24)
+			var row := index / 10
+			var columns := mini(10, portraits.size() - row * 10)
+			icon.position = Vector2((FRAME_WIDTH - columns * 29.0) * 0.5 + (index % 10) * 29.0,
+				top_height + maxf(MID_MIN, ceilf(text_height) + 15.0) + row * 29.0)
+			icon.disabled = true
+			icon.focus_mode = Control.FOCUS_NONE
+			if icon.texture_normal == null:
+				var label := Label.new()
+				label.text = str(entry.label).substr(0, 3)
+				label.add_theme_font_size_override("font_size", 9)
+				label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				icon.add_child(label)
+			icon.mouse_entered.connect(func():
+				if not icon.disabled:
+					icon.modulate = Color(1.25, 1.25, 1.25))
+			icon.mouse_exited.connect(func():
+				if picked_at < 0:
+					icon.modulate = Color.WHITE)
+			icon.pressed.connect(pick_position.bind(index))
+			frame.add_child(icon)
+			options.append(icon)
 	if mode == Mode.COIN:
 		for index in range(2):
 			var coin := TextureButton.new()
@@ -388,7 +430,7 @@ func _input(event: InputEvent) -> void:
 				effect_scroll.hide()
 			get_viewport().set_input_as_handled()
 		return
-	if mode in [Mode.NOTICE, Mode.POSITION, Mode.SELECT_OPTION]:
+	if mode in [Mode.NOTICE, Mode.POSITION, Mode.SELECT_OPTION, Mode.RACE]:
 		return
 	if mode == Mode.COIN:
 		if event is InputEventKey and event.pressed and not event.echo and event.keycode in [KEY_H, KEY_T]:
@@ -480,7 +522,7 @@ func _process(_delta: float) -> void:
 			message.visible_characters = 0
 			effect_scroll.hide()
 			close_age -= POSITION_FLASH_TIME
-		if mode == Mode.POSITION:
+		if mode in [Mode.POSITION, Mode.RACE]:
 			if close_age < POSITION_FLASH_TIME:
 				var lit := int(close_age / POSITION_FLASH_STEP) % 2 == 1
 				options[picked_index].modulate = Color(1.42, 1.42, 1.42) if lit else Color.WHITE
