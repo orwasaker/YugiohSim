@@ -49,6 +49,8 @@ FUSION_TARGET_HINT, FUSION_MATERIAL_HINT = 509, 511
 TYPE_FUSION = 0x40
 COCOON_OF_EVOLUTION, PETIT_MOTH = 40240595, 58192742
 SORCIERE_DE_FLEUR = 36405256
+THE_MASKED_BEAST = 49064413
+CURSE_OF_THE_MASKED_BEAST, METEONIS_DRYTRON = 94377247, 22398665
 SCRIPTED_MONSTERS = FLIP_MONSTERS | {
     COCOON_OF_EVOLUTION, SORCIERE_DE_FLEUR,
     FIEND_MEGACYBER, SANGAN, WITCH_OF_THE_BLACK_FOREST, BARREL_DRAGON, BIG_EYE, KURIBOH, ANCIENT_LAMP,
@@ -274,7 +276,10 @@ def make_decks(names, resources, rng):
                 deck[deck.index(7359741)] = MALEVOLENT_NUZZLER  # Mechanicalchaser
                 deck[deck.index(97590747)] = NEEDLE_WORM  # La Jinn
                 deck.extend((COCOON_OF_EVOLUTION, PETIT_MOTH, SORCIERE_DE_FLEUR))
-        expected_size = 43 if name == "balanced" else 40
+                # Ritual regression fixtures: level and ATK requirements.
+                deck.extend((THE_MASKED_BEAST, CURSE_OF_THE_MASKED_BEAST, METEONIS_DRYTRON,
+                             7359741, 7359741))  # two additional Mechanicalchasers
+        expected_size = 48 if name == "balanced" else 40
         if len(deck) != expected_size or max(Counter(deck).values()) > 3:
             raise RuntimeError(f"Invalid {name} fixture deck size or copy count.")
         shuffle[name].shuffle(deck)
@@ -293,6 +298,10 @@ def make_decks(names, resources, rng):
                 valid_type = card.type == 0x20004
             if code in (SORCIERE_DE_FLEUR, RED_EYES_BLACK_METAL_DRAGON):
                 valid_type = bool(card.type & 0x1) and card.level == 8
+            if code == THE_MASKED_BEAST:
+                valid_type = bool(card.type & 0x81 == 0x81) and card.level == 8
+            if code in (CURSE_OF_THE_MASKED_BEAST, METEONIS_DRYTRON):
+                valid_type = card.type == 0x82
             if code == GATE_GUARDIAN:
                 valid_type = bool(card.type & 0x1)
             if name == YUGI_DECK_ID:
