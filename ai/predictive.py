@@ -40,7 +40,6 @@ class State:
     risk: float=0
     battle: bool=False
     types: tuple=()
-    equipped: tuple=()
 
 def initial(v):
     return State(v.hand,v.own,v.opposing,v.own_grave,v.opposing_grave,v.own_backrow,v.opposing_backrow,v.normal_available,v.life,v.opposing_life,v.deck_count,v.opposing_deck_count,v.opposing_hand_count,v.extra_cards,v.stolen_slots,battle=v.battle_available,types=v.card_types)
@@ -130,7 +129,7 @@ def opponent_reply(s, defenders):
     """Estimate the next opponent battle; allow public position changes.
     No private cards or future draws are inspected."""
     enemy=tuple(m for m in defenders if m.face_up)
-    variants=[enemy]
+    variants=[enemy,tuple(replace(m,in_attack=True) for m in enemy)]
     for m in enemy:
         if not m.in_attack:
             variants.append(tuple(replace(x,in_attack=True) if x==m else x for x in enemy))
@@ -171,7 +170,7 @@ def equip_transition(s,code,m,opposing=False):
 def transitions(s,types):
     # Every transition is a prediction, never a native response.
     if s.normal:
-        for c in set(s.hand):
+        for c in sorted(set(s.hand),key=lambda c:c.code):
             if not types.get(c.code,0)&1 or types.get(c.code,0)&0xC0:continue
             n=0 if c.level<=4 else 1 if c.level<=6 else 2
             if len(s.own)<n:continue
@@ -180,7 +179,7 @@ def transitions(s,types):
                 for atk in (True,False):
                     q=summon(t,c,atk)
                     if q:yield ("normal_summon" if atk else "set_monster",c.code),q
-    for c in set(s.hand):
+    for c in sorted(set(s.hand),key=lambda c:c.code):
         code=c.code
         if types.get(code,0)&4 and len(s.back)<5:
             yield ("set_spell_trap",code),replace(s,hand=remove(s.hand,c),back=s.back+(code,))
@@ -240,7 +239,13 @@ def plan(view,choices,profile,width=10,depth=3):
     # Passing is a real baseline. Every modeled root action is evaluated
     # against retaining its resources, including actions with no useful target.
     modeled={c.code for c in root.hand if c.code in set(EQUIPS)|REBORN|CONTROL|SWEEP|{POLY,RITUAL,55144522,79571449,70368879,44763025,17375316,42829885}}
-    best.update({key:-5.0 for key in allowed if key[0]=='activate' and key[1] in modeled})
+    activation_keys={key for key in allowed if key[0]=='activate' and key[1] in modeled}
+    best.update({key:-5.0 for key in activation_keys})
+    # Track alternatives that keep each particular resource in hand, so a
+    # good follow-up summon cannot by itself justify an unnecessary spell.
+    retained={key:0.0 for key in activation_keys}
+    spent_best={key:float('-inf') for key in activation_keys}
+    root_counts=Counter(c.code for c in root.hand)
     frontier=[(root,None)]
     for level in range(depth):
         next_nodes=[]
@@ -250,6 +255,12 @@ def plan(view,choices,profile,width=10,depth=3):
                 origin=first or key
                 score=evaluate(child,profile)-base-.12*level
                 best[origin]=max(best.get(origin,-1000),score)
+                counts=Counter(c.code for c in child.hand)
+                for activation in activation_keys:
+                    if counts[activation[1]]>=root_counts[activation[1]]:
+                        retained[activation]=max(retained[activation],score)
+                    elif origin==activation:
+                        spent_best[activation]=max(spent_best[activation],score)
                 next_nodes.append((score,child,origin))
         next_nodes.sort(key=lambda x:x[0],reverse=True)
         seen=set();frontier=[]
@@ -258,4 +269,6 @@ def plan(view,choices,profile,width=10,depth=3):
             seen.add((child,origin));frontier.append((child,origin))
             if len(frontier)>=width:break
         if not frontier:break
+    for activation in activation_keys:
+        best[activation]=max(-10.0,spent_best[activation]-retained[activation])
     return best
