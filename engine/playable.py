@@ -201,6 +201,7 @@ class PlayableDuel:
         self.decks_reversed = False
         self.visible_deck_cards = ({}, {})
         self.cyber_revealed = [None, None]
+        self.returned_hand_seats = set()
         self.revealed_hands = ({}, {})
         self.deck_sizes = [len(deck) for deck in orders]
         self.banished = ([], [])
@@ -382,6 +383,8 @@ class PlayableDuel:
                                        "count": self.deck_sizes[player]})
         elif kind == SHUFFLE_HAND:
             self.conceal_hand(body[0])
+            self.visual_events.append({"type": "hand_shuffle", "player": body[0]})
+            self.returned_hand_seats.discard(body[0])
             if self.debug_mode and body[0] == 1:
                 self.visual_events.append({"type": "debug_hand_refresh", "player": 1,
                     "cards": [self.describe(card) for card in state.hands[1]]})
@@ -616,6 +619,11 @@ class PlayableDuel:
                         self.activated_fields[seat] = code
                         self.new_field = (seat, code)
         elif kind == CHAIN_END:
+            # Some scripts return cards without explicitly shuffling. Present
+            # the PoC hand conceal/reappear animation once per affected seat.
+            for seat in sorted(self.returned_hand_seats):
+                self.visual_events.append({"type": "hand_shuffle", "player": seat})
+            self.returned_hand_seats.clear()
             self.cyber_revealed = [None, None]
             self.equip_activation_offer = None
             self.equip_preview = None
@@ -900,14 +908,15 @@ class PlayableDuel:
                     if tribute and material in self.summon_tribute_picks:
                         event["tribute_order"] = self.summon_tribute_picks.index(material)
                     self.visual_events.append(event)
-            elif location == LOCATION_HAND and old_location == LOCATION_MZONE and reason & REASON_EFFECT:
+            elif location == LOCATION_HAND and old_location in (LOCATION_MZONE, LOCATION_SZONE) and reason & REASON_EFFECT:
+                self.returned_hand_seats.add(player)
                 returned = state.hands[player][new_slot]
                 public = old_player == 0 or bool(previous & FACE_UP)
                 name = self.resources.cards[code].name if public or player == 0 else "A face-down monster"
                 self.events.append(f"{name} returned to the hand.")
                 self.visual_events.append({"type": "return_to_hand", "player": old_player, "slot": slot,
                                            "hand_player": player, "hand_index": new_slot,
-                                           "attack": bool(previous & IN_ATTACK),
+                                           "location": old_location, "attack": bool(previous & IN_ATTACK) if old_location == LOCATION_MZONE else True,
                                            "face_up": bool(previous & FACE_UP),
                                            "card": self.describe(returned) if public or player == 0 or self.debug_mode else None})
             elif location == LOCATION_HAND and old_location in (LOCATION_DECK, LOCATION_GRAVE, LOCATION_EXTRA):
