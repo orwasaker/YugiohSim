@@ -21,7 +21,7 @@ from .core import (
 )
 from .smoke_duel import (
     ANNOUNCE_NUMBER, BATTLE, CHAIN, DAMAGE, IDLE, NEW_TURN, PAY_LPCOST, RECOVER, RETRY, WIN,
-    PLACE, SELECT_POSITION, SELECT_UNSELECT, action_response, decode_prompt, messages,
+    PLACE, SELECT_POSITION, SELECT_UNSELECT, SELECT_SUM, action_response, decode_prompt, messages, sum_combinations,
 )
 from .resources import TYPE_FIELD
 from .hand_presentation import HumanHandOrder
@@ -96,7 +96,7 @@ PHASES = {
 PRESENT_ACTIONS = {
     "normal_summon", "set_monster", "activate", "set_spell_trap", "reposition", "attack", "battle_phase", "main_phase_2",
     "end_phase", "place", "attack_target", "effect_target", "discard", "discard_group", "tribute", "tribute_group", "untribute",
-    "finish_selection", "select_group", "select_toggle", "unselect_toggle", "fusion_target",
+    "finish_selection", "select_sum", "ritual_target", "select_group", "select_toggle", "unselect_toggle", "fusion_target",
     "cancel_selection", "yes", "no", "coin_heads", "coin_tails",
     "special_summon", "summon_attack", "summon_defense", "summon_set_attack", "summon_set_defense",
     "debug_enable", "debug_disable", "debug_deck", "debug_grave", "debug_take_card",
@@ -202,6 +202,7 @@ class PlayableDuel:
         self.banished = ([], [])
         self.descriptions = {}
         self.fusion = None
+        self.ritual = None
         self.fusion_material_prompt = False
         self.fusion_graves = ([], [])
         self.duel.__enter__()
@@ -1072,10 +1073,28 @@ class PlayableDuel:
             if kind != CHAIN and len(view.hand) != self.count(player, LOCATION_HAND):
                 raise RuntimeError("Tracked hand size differs from the engine.")
             hint = self.state.selection_hints.pop(player, None)
+            if kind in (IDLE, BATTLE):
+                self.ritual = None
             summon_tribute = (self.special_summon_pending and kind == SELECT_UNSELECT
                               and hint == RELEASE_SELECTION_HINT)
             choices = scoped_choices(view, player, actions, self.pending_tribute, hint, self.state.cards,
                                      self.resources.cards, summon_tribute=summon_tribute)
+            if hint == 509:
+                choices = tuple(replace(c, action="ritual_target", card=self.state.cards.get(actions[c.index].code))
+                    if actions[c.index].label == "select_card" and actions[c.index].code in self.resources.cards
+                    and self.resources.cards[actions[c.index].code].type & 0x80 else c for c in choices)
+            if kind == SELECT_SUM:
+                raw = actions[0]
+                groups = list(sum_combinations(raw))
+                if not groups:
+                    raise RuntimeError("No valid material sum in native prompt.")
+                if player == 1:
+                    def cost(group):
+                        return sum(hand_value(self.state.cards[raw.candidate_codes[i]], view)
+                                   if raw.candidate_codes[i] in self.state.cards else 20 for i in group)
+                    chosen = min(groups, key=cost)
+                    self.core.respond(self.duel.handle, action_response(raw, chosen), len(action_response(raw, chosen)))
+                    continue
             self.fusion_material_prompt = hint == FUSION_MATERIAL_HINT
             if self.fusion_material_prompt:
                 if self.fusion is None or self.fusion["player"] != player:
@@ -1223,7 +1242,7 @@ class PlayableDuel:
             presented["tribute_notice"] = True
         if choice.action == "special_summon" and location is not None and location[:2] == (0, LOCATION_DECK):
             presented["card"] = self.decks_visible_card(action.code)
-        if choice.action == "fusion_target" and choice.card is not None:
+        if choice.action in ("fusion_target", "ritual_target") and choice.card is not None:
             presented["card"] = self.describe(choice.card)
         if choice.action in ("tribute_group", "discard_group", "effect_group", "hand_to_deck_group"):
             presented["targets"] = action.targets
@@ -1235,11 +1254,20 @@ class PlayableDuel:
             presented["card"] = self.selection_card(action.code, action.target)
         if choice.action == "sort_deck":
             presented["cards"] = [self.decks_visible_card(code) for code in action.order_cards]
-        if choice.action == "select_group":
+        if choice.action in ("select_group", "select_sum"):
             presented["minimum"], presented["maximum"] = action.selection_bounds
             presented["targets"] = action.targets
             presented["cards"] = [self.selection_card(code, target)
                                   for code, target in zip(action.candidate_codes, action.targets)]
+        if choice.action == "select_sum":
+            groups = list(sum_combinations(action))
+            presented["valid_groups"] = groups
+            presented["required"] = action.sum_requirement
+            presented["values"] = [max(v & 0xffff, v >> 16) for v in action.sum_values]
+            presented["mandatory_total"] = sum(max(v & 0xffff, v >> 16) for v in action.sum_mandatory)
+            presented["unit"] = "ATK" if action.sum_requirement > 12 else "Level"
+            if self.ritual is not None:
+                presented["ritual"] = self.ritual
         if choice.action in ("select_toggle", "unselect_toggle"):
             presented["card"] = self.selection_card(action.code, action.target)
         if action.variable_selection:
@@ -1318,6 +1346,8 @@ class PlayableDuel:
                 self.summon_tribute_picks.remove(raw.target)
             elif choice.action == "cancel_selection":
                 self.summon_tribute_picks.clear()
+        if choice.action == "ritual_target":
+            self.ritual = self.decks_visible_card(raw.code)
         if choice.action == "fusion_target":
             self.start_fusion(player, raw.code)
         elif self.fusion_material_prompt and choice.action in ("select_toggle", "unselect_toggle"):
