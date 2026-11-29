@@ -1573,6 +1573,10 @@ class PlayableDuel:
         details = self.describe_owned_card(monster.card, seat, LOCATION_MZONE, monster.slot)
         if not monster.face_up:
             return details
+        race = self.duel.monster_race(seat, monster.slot)
+        original_race = self.resources.cards[monster.card.code].race
+        if race is not None and race != original_race:
+            details = {**details, "changed_race": race}
         stats = self.duel.monster_stats(seat, monster.slot)
         if stats is None:
             return details
