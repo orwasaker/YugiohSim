@@ -45,6 +45,7 @@ var ritual_progress: Control
 var drag_offset := Vector2.ZERO
 var dragging := false
 var drag_anchor := Vector2.ZERO
+var race_name_label: Label
 
 
 func setup(board: Control, art: DuelArt, question: String, time_scale: float, prompt_mode: Mode,
@@ -75,7 +76,7 @@ func setup(board: Control, art: DuelArt, question: String, time_scale: float, pr
 	message.add_theme_constant_override("shadow_offset_y", 1)
 	message.bbcode_enabled = true
 	message.scroll_active = false
-	message.text = question
+	message.text = "Select [color=#e78acb]Type[/color]." if mode == Mode.RACE else question
 	message.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	message.visible_characters = 0
 	message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -88,7 +89,7 @@ func setup(board: Control, art: DuelArt, question: String, time_scale: float, pr
 	if mode == Mode.POSITION:
 		mid_height += 78.0
 	if mode == Mode.RACE:
-		mid_height += ceilf(portraits.size() / 10.0) * 29.0
+		mid_height += ceilf(portraits.size() / 10.0) * 29.0 + 29.0
 	if not requirement.is_empty():
 		mid_height += 45.0
 	var bottom_y := top_height + mid_height
@@ -160,11 +161,20 @@ func setup(board: Control, art: DuelArt, question: String, time_scale: float, pr
 		frame.add_child(option)
 		options.append(option)
 	if mode == Mode.RACE:
+		race_name_label = Label.new()
+		race_name_label.position = Vector2(23.0, bottom_y - 27.0)
+		race_name_label.size = Vector2(text_width, 25.0)
+		race_name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		race_name_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		race_name_label.add_theme_font_override("font", prompt_font)
+		race_name_label.add_theme_font_size_override("font_size", 17)
+		race_name_label.add_theme_color_override("font_color", Color("#9aff70"))
+		race_name_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		frame.add_child(race_name_label)
 		for index in range(portraits.size()):
 			var entry: Dictionary = portraits[index]
 			var icon := TextureButton.new()
 			icon.name = "Race%d" % index
-			icon.tooltip_text = entry.label
 			icon.accessibility_name = entry.label
 			var cell := int(entry.cell)
 			icon.texture_normal = art.race_icon(cell)
@@ -188,10 +198,13 @@ func setup(board: Control, art: DuelArt, question: String, time_scale: float, pr
 			icon.modulate = Color(1, 1, 1, RACE_IDLE_ALPHA)
 			icon.mouse_entered.connect(func():
 				if not icon.disabled and picked_at < 0:
-					icon.modulate = Color.WHITE)
+					icon.modulate = Color.WHITE
+					race_name_label.text = str(entry.label))
 			icon.mouse_exited.connect(func():
 				if picked_at < 0:
-					icon.modulate = Color(1, 1, 1, RACE_IDLE_ALPHA))
+					icon.modulate = Color(1, 1, 1, RACE_IDLE_ALPHA)
+					if race_name_label.text == str(entry.label):
+						race_name_label.text = "")
 			icon.pressed.connect(pick_position.bind(index))
 			frame.add_child(icon)
 			options.append(icon)
@@ -473,6 +486,8 @@ func pick_position(index: int) -> void:
 	picked_index = index
 	answer = true
 	picked_at = DuelAnimationClock.now_usec()
+	if mode == Mode.RACE:
+		race_name_label.text = options[index].accessibility_name
 	for option in options:
 		option.modulate = Color(1, 1, 1, RACE_IDLE_ALPHA) if mode == Mode.RACE else Color.WHITE
 		option.disabled = true
@@ -511,6 +526,12 @@ func _process(_delta: float) -> void:
 		if age >= OPEN_TIME and not options.is_empty() and options[0].disabled and (choices == null or choices.is_anything_selected()):
 			for option in options:
 				option.disabled = false
+		if mode == Mode.RACE:
+			for option in options:
+				var hovered := option.is_hovered() and not option.disabled
+				option.modulate = Color.WHITE if hovered else Color(1, 1, 1, RACE_IDLE_ALPHA)
+				if hovered:
+					race_name_label.text = option.accessibility_name
 	else:
 		var close_age := (now - picked_at) / (1000000.0 * timing)
 		if mode == Mode.SELECT_OPTION and answer:
