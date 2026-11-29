@@ -38,6 +38,7 @@ BIG_EYE = 16768387
 KURIBOH = 40640057
 ROBBIN_GOBLIN = 88279736
 ROYAL_DECREE, SPELLBINDING_CIRCLE = 51452091, 18807108
+GIANT_TRUNADE = 42703248
 YELLOW_LUSTER_SHIELD, INVITATION_TO_A_DARK_SLEEP, YAMI = 4542651, 52675689, 59197169
 CYBER_JAR = 34124316
 X_HEAD_CANNON, Y_DRAGON_HEAD = 62651957, 65622692
@@ -278,7 +279,7 @@ def make_decks(names, resources, rng):
                 deck[deck.index(75953262)] = SHARE_THE_PAIN  # Warrior Dai Grepher
                 deck[deck.index(48305365)] = ANCIENT_LAMP  # Axe Raider
                 for original, replacement in zip((7359741, 23771716, 97590747, 13039848),
-                                                  (BAZOO_THE_SOUL_EATER, ROYAL_DECREE, SPELLBINDING_CIRCLE, None)):
+                                                  (BAZOO_THE_SOUL_EATER, ROYAL_DECREE, GIANT_TRUNADE, None)):
                     if replacement is None:
                         deck.remove(original)
                     else:
@@ -287,17 +288,17 @@ def make_decks(names, resources, rng):
                 deck[deck.index(97590747)] = NEEDLE_WORM  # La Jinn
                 deck.extend((COCOON_OF_EVOLUTION, PETIT_MOTH, SORCIERE_DE_FLEUR))
                 deck.append(INJECTION_FAIRY_LILY)
-                deck.extend((YELLOW_LUSTER_SHIELD, CYBER_JAR, YAMI))
+                deck.extend((CYBER_JAR, YAMI))
                 deck.extend((X_HEAD_CANNON, Y_DRAGON_HEAD))
                 deck.extend((7359741, 7359741))
-        expected_size = 50 if name == "balanced" else 40
+        expected_size = 49 if name == "balanced" else 40
         if len(deck) != expected_size or max(Counter(deck).values()) > 3:
             raise RuntimeError(f"Invalid {name} fixture deck size or copy count.")
         shuffle[name].shuffle(deck)
         for code in deck:
             card = resources.cards[code]
             valid_type = (card.type == 0x2 if code in (
-                              POT_OF_GREED, RAIGEKI, THE_FORCEFUL_SENTRY, NOBLEMAN_OF_CROSSOUT,
+                              POT_OF_GREED, RAIGEKI, GIANT_TRUNADE, THE_FORCEFUL_SENTRY, NOBLEMAN_OF_CROSSOUT,
                               NOBLEMAN_OF_EXTERMINATION, SHARE_THE_PAIN)
                           else
                           (card.type == 0x11 or code in SCRIPTED_MONSTERS) and 1 <= card.level <= 7)
