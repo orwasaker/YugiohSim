@@ -2005,11 +2005,12 @@ func shatter_cards(targets: Array[Dictionary], send_spell: Callable, on_burn := 
 					shatter.setup(art.texture, art.size, shine)
 					add_child(shatter)
 					shards[index] = shatter
-					art.hide()
+					if not bool(target.get("keep_art", false)):
+						art.hide()
 				sfx.play(&"card_normal_brake")
 			if target.caption != null and age >= EFFECT_SHATTER_STATS_DELAY:
 				target.caption.hide()
-			if age >= EFFECT_SHATTER_GRAVE and previous_age < EFFECT_SHATTER_GRAVE and target.on_grave.is_valid():
+			if previous_age < 0.0 and target.on_grave.is_valid():
 				target.on_grave.call()
 			if shards[index] != null:
 				shards[index].set_progress(clampf(age / burst_time, 0.0, 1.0))
