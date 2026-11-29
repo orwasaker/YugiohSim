@@ -122,6 +122,7 @@ var pile_list_kind := ""
 var pile_list_seat := 0
 var special_summon_clicked_at := -1
 var fusion_material_notice := false
+var ritual_selected: Array = []
 var fusion_mark_started := {}
 var fusion_position_ready_at := -1
 var instructions: Label
@@ -501,6 +502,7 @@ func send(request: Dictionary) -> void:
 
 func receive(message: Dictionary) -> void:
 	pending = false
+	ritual_selected.clear()
 	chain_selecting = false
 	chain_query = false
 	for card in message.get("field_assets", []):
@@ -3911,7 +3913,7 @@ func update_actions() -> void:
 		if not find_action("pass_chain").is_empty() and action in ["pass_chain", "activate"]:
 			continue
 		if action in SLOT_ACTIONS or action in PHASE_ACTIONS or action in GROUP_ACTIONS or action in DEBUG_ACTIONS \
-				or action in ["attack", "search_card", "cancel_selection", "coin_heads", "coin_tails",
+				or action in ["attack", "search_card", "ritual_target", "select_sum", "cancel_selection", "coin_heads", "coin_tails",
 					"select_group"] or (action == "finish_selection" and bool(choice.get("variable_selection", false))):
 			continue
 		if choice.location == null:
@@ -4114,6 +4116,18 @@ func show_effect_prompt() -> void:
 	if is_summon_position_prompt():
 		show_summon_position(snapshot.prompt.get("position_card", fusion.get("card")),
 			fusion.get("stage") == "position")
+		return
+	var ritual_targets := legal_actions().filter(func(choice): return choice.action == "ritual_target")
+	if not ritual_targets.is_empty():
+		open_prompt_window("Select the monster you wish to [color=#ef8ab5]Ritual Summon[/color].",
+			DuelPrompt.Mode.OK, func():
+				open_deck_card_list(ritual_targets.map(func(choice): return choice.card), {
+					"locations": ritual_targets.map(func(choice): return choice.location),
+					"flash_pick": true, "complete": func(index: int): act(ritual_targets[index])}))
+		return
+	var sum_choice := find_action("select_sum")
+	if not sum_choice.is_empty():
+		show_ritual_requirement(sum_choice)
 		return
 	var group := find_action("select_group")
 	if not group.is_empty():
@@ -4343,7 +4357,7 @@ func show_summon_position(card, fusion := false) -> void:
 
 
 func open_prompt_window(question: String, mode: DuelPrompt.Mode, on_yes := Callable(), on_no := Callable(),
-		entries: Array[String] = [], discard_count := 0, portraits: Array = []) -> void:
+		entries: Array[String] = [], discard_count := 0, portraits: Array = [], requirement: Dictionary = {}) -> void:
 	close_prompt_window()
 	clear_card_badge()
 	clear_field_cursor()
@@ -4356,7 +4370,7 @@ func open_prompt_window(question: String, mode: DuelPrompt.Mode, on_yes := Calla
 	if is_instance_valid(pile_list):
 		move_child(pile_list, -1)
 		sync_pile_list_input()
-	dialog.setup(board_surface, duel_art, question, effects.playback_scale, mode, entries, discard_count, card_back, portraits, create_owner_corners)
+	dialog.setup(board_surface, duel_art, question, effects.playback_scale, mode, entries, discard_count, card_back, portraits, create_owner_corners, requirement)
 	var finish := func(accepted: bool):
 		prompt_window = null
 		refresh_duel_prompt_controls()
@@ -4378,6 +4392,48 @@ func close_prompt_window() -> void:
 func refresh_duel_prompt_controls() -> void:
 	duel_details.visible = (not is_instance_valid(prompt_window)
 		and (instructions.visible or decision_row.get_child_count() > 0))
+
+
+func show_ritual_requirement(choice: Dictionary) -> void:
+	var requirement := str(choice.get("unit", "Level"))
+	var question := "Select monsters to offer as [color=#75c9ef]Ritual material[/color]."
+	if not choice.has("ritual"):
+		question = "Select materials to satisfy the required " + requirement + "."
+	open_prompt_window(question, DuelPrompt.Mode.NOTICE, Callable(), Callable(), [], 0, [], choice)
+	if choice.targets.any(func(location): return int(location[1]) not in [2,4,8]):
+		var labels: Array = choice.cards
+		open_deck_card_list(labels, {"locations": choice.targets,
+			"partial": false, "complete": func(index: int): pick_sum_material(choice, index)})
+		
+
+func pick_sum_material(choice: Dictionary, index: int) -> void:
+	if pending or playing_animation or index < 0 or index >= choice.targets.size():
+		return
+	if ritual_selected.has(index):
+		ritual_selected.erase(index)
+	else:
+		var proposed := ritual_selected + [index]
+		if not choice.valid_groups.any(func(group): return proposed.all(func(i): return group.has(i))):
+			return
+		ritual_selected.append(index)
+	var total := int(choice.get("mandatory_total", 0))
+	for i in ritual_selected:
+		total += int(choice.values[i])
+	if is_instance_valid(prompt_window) and is_instance_valid(prompt_window.ritual_progress):
+		prompt_window.ritual_progress.set_amount(total)
+	var location: Array = choice.targets[index]
+	var source := effect_target_art(location)
+	if source != null:
+		if ritual_selected.has(index):
+			effects.mark_tribute(tribute_key(location), source)
+		else:
+			effects.clear_tribute_marker(tribute_key(location))
+	if choice.valid_groups.any(func(group): return group.size() == ritual_selected.size() and ritual_selected.all(func(i): return group.has(i))):
+		playing_animation = true
+		await get_tree().create_timer(0.35 * effects.playback_scale).timeout
+		playing_animation = false
+		close_prompt_window()
+		act(choice, false, ritual_selected.duplicate())
 
 
 func target_prompt_text() -> String:
@@ -4506,6 +4562,13 @@ func contains_location(locations: Array, location: Array) -> bool:
 
 
 func group_slot_available(location: Array) -> bool:
+	var sum_choice := find_action("select_sum")
+	if not sum_choice.is_empty():
+		for index in range(sum_choice.targets.size()):
+			if same_location(location, sum_choice.targets[index]):
+				return ritual_selected.has(index) or sum_choice.valid_groups.any(
+					func(group): return group.has(index) and ritual_selected.all(func(i): return group.has(i)))
+		return false
 	if contains_location(selected_group, location):
 		return true
 	for choice in legal_actions():
@@ -4520,6 +4583,13 @@ func is_tribute_selection() -> bool:
 
 
 func pick_group_slot(location: Array) -> void:
+	var sum_choice := find_action("select_sum")
+	if not sum_choice.is_empty():
+		for index in range(sum_choice.targets.size()):
+			if same_location(location, sum_choice.targets[index]):
+				await pick_sum_material(sum_choice, index)
+				return
+		return
 	var discard := find_action("discard_group")
 	if not discard.is_empty():
 		await pick_discard(location, discard)
@@ -4651,7 +4721,7 @@ func act(choice: Dictionary, tribute_confirmed := false, deck_order := []) -> vo
 	var request := {"command": "act", "prompt": int(snapshot.prompt.id), "action": int(choice.id)}
 	if action in ["discard_group", "hand_to_deck_group", "tribute_group"]:
 		request["slots"] = selected_group.map(func(location): return int(location[2]))
-	elif action in ["sort_deck", "select_group"]:
+	elif action in ["sort_deck", "select_group", "select_sum"]:
 		request["slots"] = deck_order
 	if action == "special_summon":
 		preferred_summon_position = str(choice.get("preferred_position", ""))
