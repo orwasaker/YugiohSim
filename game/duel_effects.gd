@@ -2062,7 +2062,8 @@ func show_dice_toss(origin: Vector2, center: Vector2, diameter: float, board_hei
 			"delay": index * 0.10})
 	var timing := playback_scale
 	# Reference: die rolls in place, then takes a high arc and settles on the far side.
-	var windup := 0.90
+	var windup := 0.80
+	var appearance_time := 0.30
 	var flight_time := 1.00
 	var settle_time := 0.53
 	var hold := 1.10
@@ -2082,7 +2083,9 @@ func show_dice_toss(origin: Vector2, center: Vector2, diameter: float, board_hei
 			var pose := ground - Vector2(0, board_height * 0.32 * arc * (1 if seat == 0 else -1))
 			var size_factor := lerpf(0.82, 0.82, flight) + arc * 1.18
 			die.visible = age >= 0.0
-			die.modulate.a = smoothstep(0.0, 0.12, age)
+			die.modulate.a = 1.0
+			var appearance := clampf(age / appearance_time, 0.0, 1.0)
+			size_factor *= appearance
 			if settle > 0.0:
 				var settle_frame := mini(15, floori(settle * 16.0))
 				var frame: Texture2D = item.frames[settle_frame]
@@ -2112,7 +2115,7 @@ func show_dice_toss(origin: Vector2, center: Vector2, diameter: float, board_hei
 					shadow.size = tex.get_size() * (diameter / 46.0)
 					shadow.pivot_offset = shadow.size * 0.5
 				shadow.position = ground + Vector2(diameter * 0.09, diameter * 0.12) - shadow.pivot_offset
-				shadow.scale = Vector2.ONE * lerpf(1.0, 0.73, arc)
+				shadow.scale = Vector2.ONE * lerpf(1.0, 0.73, arc) * appearance
 				shadow.modulate.a = lerpf(1.0, 0.65, arc))
 	for item in dice:
 		for node in [item.die, item.shadow]:
