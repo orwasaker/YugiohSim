@@ -43,6 +43,7 @@ SHARE_THE_PAIN, ANCIENT_LAMP = 56830749, 54912977
 GAIA_THE_DRAGON_CHAMPION = 66889139
 GATE_GUARDIAN = 25833572
 BAZOO_THE_SOUL_EATER = 40133511
+BLAST_SPHERE, INJECTION_FAIRY_LILY = 26302522, 79575620
 MALEVOLENT_NUZZLER = 99597615
 GATE_GUARDIAN_TRIBUTES = (25955164, 62340868, 98434877)  # Sanga, Kazejin, Suijin
 METALMORPH, RED_EYES_BLACK_DRAGON, RED_EYES_BLACK_METAL_DRAGON = 68540058, 74677422, 64335804
@@ -56,6 +57,7 @@ SCRIPTED_MONSTERS = FLIP_MONSTERS | {
     COCOON_OF_EVOLUTION, SORCIERE_DE_FLEUR,
     FIEND_MEGACYBER, SANGAN, WITCH_OF_THE_BLACK_FOREST, BARREL_DRAGON, BIG_EYE, KURIBOH, ANCIENT_LAMP,
     GATE_GUARDIAN, *GATE_GUARDIAN_TRIBUTES, BAZOO_THE_SOUL_EATER,
+    BLAST_SPHERE, INJECTION_FAIRY_LILY,
 }
 HINT, HINT_SELECTMSG = 2, 3
 RELEASE_SELECTION_HINT = 500
@@ -277,10 +279,11 @@ def make_decks(names, resources, rng):
                 deck[deck.index(7359741)] = MALEVOLENT_NUZZLER  # Mechanicalchaser
                 deck[deck.index(97590747)] = NEEDLE_WORM  # La Jinn
                 deck.extend((COCOON_OF_EVOLUTION, PETIT_MOTH, SORCIERE_DE_FLEUR))
+                deck.extend((BLAST_SPHERE, INJECTION_FAIRY_LILY))
                 # Ritual regression fixtures: level and ATK requirements.
                 deck.extend((THE_MASKED_BEAST, CURSE_OF_THE_MASKED_BEAST, METEONIS_DRYTRON,
                              7359741, 7359741))  # two additional Mechanicalchasers
-        expected_size = 48 if name == "balanced" else 40
+        expected_size = 50 if name == "balanced" else 40
         if len(deck) != expected_size or max(Counter(deck).values()) > 3:
             raise RuntimeError(f"Invalid {name} fixture deck size or copy count.")
         shuffle[name].shuffle(deck)
