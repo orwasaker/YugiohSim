@@ -8,7 +8,7 @@ from struct import iter_unpack, unpack, unpack_from
 from ai.decks.beatdown import BARREL_DRAGON, FLIP_MONSTERS, score_choices
 from ai.observation import Card
 from dataclasses import replace
-from ai.decks.yugi_set1 import score_choices as score_yugi
+from ai.decks.early_era import score_choices as score_early, utility
 from ai.early_effects import hand_value
 
 from .beatdown_match import (
@@ -129,9 +129,11 @@ class PlayableDuel:
         self.resources = resources
         self.deck_labels = [DECK_INFO[key][0] for key in decks]
         self.opponent_deck = opposing_deck
+        self.ai_extra = tuple()
         self.ai_stolen_slots = set()
         orders, extra_decks, cards = make_decks(decks, resources, Random(seed))
         self.state = NormalMonsterState(cards)
+        self.ai_extra = tuple(cards[code] for code in extra_decks[1])
         self.human_hand_order = HumanHandOrder()
         self.field_asset_queue = [resources.field_asset_card(code) for code in sorted(cards)
                                   if resources.cards[code].type & TYPE_FIELD]
@@ -808,6 +810,12 @@ class PlayableDuel:
                     self.events.append(f"{actor} {verb} {name}.")
                 monster = state.monsters[player][new_slot]
                 card = self.describe_field_monster(player, monster) if face_up or player == 0 else None
+                if old_location == LOCATION_EXTRA and old_player == 1:
+                    remaining = list(self.ai_extra)
+                    candidate = next((c for c in remaining if c.code == code), None)
+                    if candidate is not None:
+                        remaining.remove(candidate)
+                        self.ai_extra = tuple(remaining)
                 fusion_summon = special and old_location == LOCATION_EXTRA and self.is_fusion_result(player, code)
                 if fusion_summon:
                     self.fusion["code"] = code
@@ -1122,7 +1130,7 @@ class PlayableDuel:
                     self.identifier += 1
                     self.waiting = (kind, actions, choices, available)
                     return self.snapshot()
-            if player == 1 and self.opponent_deck == YUGI_DECK_ID:
+            if player == 1 and (self.opponent_deck == YUGI_DECK_ID or self.opponent_deck in KAIBA_DECKS):
                 view = replace(view, own_grave=tuple(self.state.graves[player]),
                                opposing_grave=tuple(self.state.graves[1-player]),
                                own_backrow=tuple(code for code, _ in self.spells[player].values()),
@@ -1132,9 +1140,16 @@ class PlayableDuel:
                                battle_available=self.turn_player == player and self.phase[0] == "main" and self.state.turn > 1,
                                deck_count=self.deck_sizes[player],
                                races=tuple((code, self.resources.cards[code].race) for code in self.state.cards),
-                               stolen_slots=tuple(self.ai_stolen_slots))
+                               stolen_slots=tuple(self.ai_stolen_slots),
+                               opposing_deck_count=self.deck_sizes[1-player],
+                               extra_cards=self.ai_extra,
+                               card_types=tuple((code, self.resources.cards[code].type) for code in self.state.cards),
+                               own_face_up_backrow=tuple(code for code, face in self.spells[player].values() if face),
+                               opponent_turn=self.turn_player != player,
+                               battle_active=self.phase[0] == 'battle',
+                               chain_code=next(reversed(self.chain_visual_links.values()), {}).get('code', 0))
                 choices = tuple(self.yugi_choice(choice, actions[choice.index], player, view) for choice in choices)
-                ranked = score_yugi(view, choices)
+                ranked = score_early(view, choices, self.opponent_deck, planning=kind == IDLE)
             else:
                 ranked = score_choices(view, choices)
             if not ranked:
@@ -1159,11 +1174,21 @@ class PlayableDuel:
         if raw.label.startswith("summon_"):
             card = self.state.cards.get(raw.code, card)
         slots = choice.slots
+        if raw.target:
+            controller, zone, target_slot = raw.target
+            if zone == LOCATION_MZONE:
+                board = view.own if controller == player else view.opposing
+                card = next((m.card for m in board if m.slot == target_slot), None)
+            elif zone == LOCATION_HAND and controller == player:
+                card = view.hand[target_slot]
+            elif zone == LOCATION_GRAVE:
+                grave = view.own_grave if controller == player else view.opposing_grave
+                card = grave[target_slot] if 0 <= target_slot < len(grave) else card
         if raw.label == "effect_group":
             slots = tuple(target[2] for target in raw.targets)
         if raw.label == "discard_group":
-            slots = tuple(sorted((target[2] for target in raw.targets), key=lambda slot: hand_value(view.hand[slot], view))[:raw.selection_count])
-        return replace(choice, card=card, slots=slots, source_code=raw.code if raw.origin and raw.origin[0] == player else 0,
+            slots = tuple(sorted((target[2] for target in raw.targets), key=lambda slot: utility(view.hand[slot], view, self.opponent_deck))[:raw.selection_count])
+        return replace(choice, card=card, slot=raw.target[2] if raw.target else choice.slot, slots=slots, source_code=raw.code if raw.origin and raw.origin[0] == player else 0,
                        target_zone=raw.target[1] if raw.target else 0,
                        opposing_target=raw.target[0] != player if raw.target else choice.opposing_target)
 
