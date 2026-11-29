@@ -46,11 +46,11 @@ const HAND_TO_PILE_TRAVEL := 0.233
 const BANISH_REVEAL := 0.167
 const BANISH_TARGET_PAUSE := 0.500
 const BANISH_REVEAL_HOLD := 0.233
-const BANISH_TRAVEL := 0.267
-const BANISH_BEAM_BUILD := 0.133
-const BANISH_WHITE_AT := 0.200
-const BANISH_FADE_AT := 0.300
-const BANISH_END := 0.700
+const BANISH_TRAVEL := 0.233
+const BANISH_BEAM_BUILD := 0.100
+const BANISH_WHITE_AT := 0.167
+const BANISH_FADE_AT := 0.267
+const BANISH_END := 0.533
 const BANISH_PARTICLE_FRAME := 0.067
 const GRAVE_RISE_TIME := 0.233
 const HAND_REVEAL_FLIP := 0.167
@@ -1808,13 +1808,12 @@ func banish_card(source: Texture2D, face: Texture2D, origin: Vector2, destinatio
 		if slide_hand.is_valid():
 			slide_hand.call(progress))
 	moving_card = null
-	publish_count.call()
 	sfx.play(&"ignore")
-	await banish_transport(card, destination, height, flash_button)
+	await banish_transport(card, destination, height, flash_button, false, publish_count)
 
 
 func banish_transport(card: TextureRect, center: Vector2, height: float, flash_button: Callable,
-		reverse := false) -> void:
+		reverse := false, on_vanish := Callable()) -> void:
 	var scale := height / 80.0
 	var beam_art := art_source.bitmap("effect/jyoga_hikatate", Color.TRANSPARENT)
 	var white_art := art_source.bitmap("effect/jyoga_hikacard", Color.TRANSPARENT)
@@ -1839,11 +1838,12 @@ func banish_transport(card: TextureRect, center: Vector2, height: float, flash_b
 		particles.name = "BanishParticles"
 		particles.modulate.a = 0.0
 	var timing := playback_scale
+	var published := [false]
 	await play_timeline(BANISH_END * timing, func(seconds: float):
 		var age := BANISH_END - seconds / timing if reverse else seconds / timing
-		var bloom := smoothstep(0.040, BANISH_WHITE_AT, age)
+		var bloom := smoothstep(0.025, BANISH_WHITE_AT, age)
 		var fade := 1.0 - smoothstep(BANISH_FADE_AT, BANISH_END, age)
-		var beam_strength := lerpf(0.20, 0.97, smoothstep(0.0, BANISH_BEAM_BUILD, age))
+		var beam_strength := lerpf(0.12, 0.73, smoothstep(0.0, BANISH_BEAM_BUILD, age))
 		for beam in beams:
 			beam.modulate.a = beam_strength * (1.0 - smoothstep(BANISH_BEAM_BUILD, BANISH_FADE_AT, age))
 		# The artwork disappears at peak white so it cannot show through the fade.
@@ -1854,10 +1854,17 @@ func banish_transport(card: TextureRect, center: Vector2, height: float, flash_b
 		if particles != null:
 			var start := BANISH_FADE_AT + 0.025
 			particles.texture = patterns[clampi(floori((age - start) / BANISH_PARTICLE_FRAME), 0, patterns.size() - 1)]
-			particles.modulate.a = smoothstep(start, start + BANISH_PARTICLE_FRAME, age) * fade * 0.24
+			particles.modulate.a = smoothstep(start, start + BANISH_PARTICLE_FRAME, age) * fade * 0.40
+		if not reverse and age >= BANISH_FADE_AT and not published[0]:
+			published[0] = true
+			if on_vanish.is_valid():
+				on_vanish.call()
 		if flash_button.is_valid() and age >= BANISH_FADE_AT:
-			var frame := floori((age - BANISH_FADE_AT) / (2.0 * FIELD_VIDEO_FRAME))
-			flash_button.call(age < BANISH_END and frame % 2 == 0))
+			flash_button.call(age < BANISH_FADE_AT + 2.0 * FIELD_VIDEO_FRAME))
+	if not published[0] and on_vanish.is_valid():
+		on_vanish.call()
+	if flash_button.is_valid():
+		flash_button.call(false)
 	for sprite in beams + [white, particles, card]:
 		if sprite != null:
 			sprite.hide()
