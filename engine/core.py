@@ -12,6 +12,12 @@ from .resources import TYPE_LINK, is_card_script
 # DeltaBagooska aa934179 publishes this binary and links its exact source to
 # edo9300/ygopro-core 6a65a12f8419c7e008afb987fc5b009db1db94bc.
 CORE_HASH = "210d2b4d521e19548a4cc8ea9f239029c9d81b90a9002430a7e0418171424903"
+# November 2026 update: PE32 exports and GetVersion (11, 0) inspected.
+# Full Windows protocol smoke test still required.
+SUPPORTED_CORE_HASHES = {
+    CORE_HASH,
+    "deb6f1b2e806663fa9782cbc5e5c3a15af5e349dd58a7749b5b36460b7f4d163",
+}
 API_VERSION = (11, 0)
 END, AWAITING, CONTINUE = range(3)
 LOCATION_DECK = 1
@@ -83,7 +89,7 @@ class Core:
             raise RuntimeError("The pinned ocgcore.dll requires 32-bit Windows Python.")
         dll_path = dll_path.resolve(strict=True)
         digest = hashlib.sha256(dll_path.read_bytes()).hexdigest()
-        if digest != CORE_HASH:
+        if digest not in SUPPORTED_CORE_HASHES:
             raise RuntimeError(f"Unknown core binary at {dll_path} (SHA-256 {digest}).")
         layout = (C.sizeof(CardData), CardData.race.offset, C.sizeof(DuelOptions),
                   DuelOptions.enableUnsafeLibraries.offset, C.sizeof(NewCard), C.sizeof(QueryInfo),
