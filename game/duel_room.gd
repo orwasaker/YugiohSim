@@ -1356,7 +1356,6 @@ func animate_hand_shuffle(seat: int) -> void:
 	var center_y: float = resting[0].y + (HAND_CARD_SIZE.y + HAND_HOVER_GUTTER) * (1 if seat == 0 else -1)
 	var convergence := Vector2(center_x, center_y)
 	instructions.text = "Shuffling hand…"
-	effects.sfx.play(&"card_move")
 	await effects.play_timeline(0.150 * effects.playback_scale, func(seconds: float):
 		var progress := smoothstep(0.0, 0.150 * effects.playback_scale, seconds)
 		for index in range(cards.size()):
@@ -1366,7 +1365,6 @@ func animate_hand_shuffle(seat: int) -> void:
 	await get_tree().create_timer(0.300 * effects.playback_scale).timeout
 	for card in cards:
 		card.show()
-	effects.sfx.play(&"card_move")
 	await effects.play_timeline(0.150 * effects.playback_scale, func(seconds: float):
 		var progress := smoothstep(0.0, 0.150 * effects.playback_scale, seconds)
 		for index in range(cards.size()):
@@ -2538,7 +2536,7 @@ func animate_summon(event: Dictionary, seat: int, tile: Control, launch_at_usec:
 		if cyber:
 			cyber_release = func():
 				release_deck.call()
-				if face_up:
+				if face_up or seat == 0:
 					show_stats.call()
 		await effects.special_summon(face, art, monster_card_angle(seat, not sideways), sideways,
 			depart, elapsed, grave_source != null, cyber_release, seat == 1)
