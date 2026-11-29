@@ -347,6 +347,55 @@ func _input(event: InputEvent) -> void:
 			if not finish.is_empty():
 				act(finish)
 				get_viewport().set_input_as_handled()
+			elif not is_instance_valid(prompt_window) and not right_click_card_offer_at(event.position):
+				if show_phase_menu():
+					get_viewport().set_input_as_handled()
+
+
+func right_click_card_offer_at(point: Vector2) -> bool:
+	# Preserve the existing right-click action cycling on hand/backrow cards.
+	if not is_instance_valid(hovered_tile) or hovered_location.is_empty():
+		return false
+	return hovered_tile.get_global_rect().has_point(point) and card_offers(hovered_location).size() >= 2
+
+
+func show_phase_menu() -> bool:
+	if snapshot.is_empty() or snapshot.result != null or snapshot.prompt == null:
+		return false
+	if int(snapshot.turn_player) != 0 or int(snapshot.prompt.kind) not in [10, 11]:
+		return false
+	if is_instance_valid(options_dialog) or is_instance_valid(card_menu) or surrender_armed:
+		return false
+	var end_turn := find_action("end_phase")
+	var battle := find_action("battle_phase")
+	var main2 := find_action("main_phase_2")
+	var phase := str(snapshot.phase[0])
+	if phase == "main" and not battle.is_empty():
+		var entries: Array[String] = ["Enter Battle Phase", "Complete turn", "Continue Main Phase"]
+		var callbacks: Array[Dictionary] = [battle, end_turn, {}]
+		if end_turn.is_empty():
+			entries.remove_at(1)
+			callbacks.remove_at(1)
+		open_prompt_window("End your [color=#75c9ef]Main Phase[/color]?", DuelPrompt.Mode.SELECT_OPTION,
+			func(index: int): 
+				if not callbacks[index].is_empty():
+					act(callbacks[index]), Callable(), entries)
+		return true
+	if phase == "battle" and not main2.is_empty():
+		var entries: Array[String] = ["Proceed to Main Phase 2.", "Complete your turn.", "Continue Battle Phase."]
+		var callbacks: Array[Dictionary] = [main2, end_turn, {}]
+		if end_turn.is_empty():
+			entries.remove_at(1)
+			callbacks.remove_at(1)
+		open_prompt_window("End your [color=#75c9ef]Battle Phase[/color]?", DuelPrompt.Mode.SELECT_OPTION,
+			func(index: int):
+				if not callbacks[index].is_empty():
+					act(callbacks[index]), Callable(), entries)
+		return true
+	if phase in ["main", "main2", "battle"] and not end_turn.is_empty():
+		show_yes_no("End your turn?", act.bind(end_turn), Callable())
+		return true
+	return false
 
 
 func has_speed_modifier(event: InputEventKey) -> bool:
