@@ -175,6 +175,8 @@ class PlayableDuel:
         self.previewed_battle_damage = set()
         self.previewed_hand_activation = None
         self.deferred_equip_activations = {}
+        self.equip_activation_offer = None
+        self.equip_preview = None
         self.resolving_chain_id = None
         self.position_locks = set()
         self.hand_activations = set()
@@ -329,7 +331,7 @@ class PlayableDuel:
         elif kind == CARD_HINT:
             player, location, slot, _, hint, value = unpack("<BBIIBQ", body)
             spell = self.spells[player].get(slot) if player in (0, 1) and location == LOCATION_SZONE else None
-            if hint == HINT_TURN_COUNTER and spell and spell[0] == SWORDS_OF_REVEALING_LIGHT:
+            if hint == HINT_TURN_COUNTER and spell and spell[0] in (SWORDS_OF_REVEALING_LIGHT, COCOON_OF_EVOLUTION):
                 key = (player, slot)
                 previous = self.swords_counters.get(key, 0)
                 self.swords_counters[key] = value
@@ -530,6 +532,9 @@ class PlayableDuel:
                 self.events.append(f"{name} activated its {effect}.")
                 if self.previewed_hand_activation == (player, code):
                     self.previewed_hand_activation = None
+                elif self.equip_preview is not None and self.equip_preview["card"]["id"] == code and self.equip_preview["player"] == player:
+                    # Already presented before the native target-selection prompt.
+                    pass
                 elif self.is_self_equip_candidate(code, location):
                     # Wait for the authoritative move into a backrow slot. A self-equipping
                     # monster flashes in that slot, not in the hand/monster zone.
@@ -606,6 +611,8 @@ class PlayableDuel:
                         self.activated_fields[seat] = code
                         self.new_field = (seat, code)
         elif kind == CHAIN_END:
+            self.equip_activation_offer = None
+            self.equip_preview = None
             for chain_id in tuple(self.deferred_equip_activations):
                 self.flush_equip_activation(chain_id)
             self.resolving_chain_id = None
@@ -634,7 +641,7 @@ class PlayableDuel:
                          "after_revival": (target_player, target_slot) in self.revived_slots}
                 # A transfer paired with EQUIP is different from an already-activated Equip Spell.
                 arrival = self.backrow_arrivals.pop((player, slot), None)
-                if arrival is not None and not arrival.get("monster_equip_activation"):
+                if arrival is not None and not arrival.get("monster_equip_activation") and not arrival.get("self_equip_previewed"):
                     arrival.update(type="backrow_transfer", equip=event)
                     self.hand_activations.discard((player, slot))
                 else:
@@ -673,6 +680,9 @@ class PlayableDuel:
             backrow_move = location == LOCATION_SZONE and (old_player, old_location, slot) != (player, location, new_slot)
             # Match the actual moving monster to its own resolving chain, never just the card type.
             activation = self.take_equip_activation(code, old_player, old_location, slot)
+            staged = self.equip_preview if self.equip_preview is not None and self.equip_preview['player'] == old_player and self.equip_preview['card']['id'] == code and self.equip_preview['location'] == old_location else None
+            if staged is not None:
+                self.equip_preview = None
             if activation is not None and (not backrow_move or not pos & FACE_UP):
                 self.visual_events.append(activation)
                 activation = None
@@ -796,6 +806,10 @@ class PlayableDuel:
                     event["source_face"] = self.describe(state.cards[code])
                 if from_grave is not None:
                     event.update(grave_count=from_grave["grave_count"], grave_top=from_grave["card"])
+                if staged is not None:
+                    event['equip_preview_slot'] = staged['preview_slot']
+                    event['self_equip_previewed'] = True
+                    self.hand_activations.discard((player, new_slot))
                 if activation is not None:
                     # The UI transfers the card first, plays its yellow monster flash in
                     # the real S/T slot, then uses the existing equip-copy animation.
@@ -1094,8 +1108,17 @@ class PlayableDuel:
             if kind != CHAIN and len(view.hand) != self.count(player, LOCATION_HAND):
                 raise RuntimeError("Tracked hand size differs from the engine.")
             hint = self.state.selection_hints.pop(player, None)
+            offer = self.equip_activation_offer
+            if hint == 518 and offer is not None and offer["player"] == player:
+                self.equip_activation_offer = None
+                vacant = next((slot for slot in range(5) if slot not in self.spells[player]), None)
+                if vacant is not None:
+                    self.equip_preview = {**offer, "preview_slot": vacant}
+                    self.visual_events.append({"type": "self_equip_preview", **self.equip_preview})
             if kind in (IDLE, BATTLE):
                 self.ritual = None
+                self.equip_activation_offer = None
+                self.equip_preview = None
             summon_tribute = (self.special_summon_pending and kind == SELECT_UNSELECT
                               and hint == RELEASE_SELECTION_HINT)
             choices = scoped_choices(view, player, actions, self.pending_tribute, hint, self.state.cards,
@@ -1414,6 +1437,9 @@ class PlayableDuel:
         response = action_response(raw, slots if player == 0 else choice.slots)
         if choice.action in ("activate", "chain"):
             self.activating_code = raw.code
+            if raw.origin and self.is_self_equip_candidate(raw.code, raw.origin[1]):
+                self.equip_activation_offer = self.monster_activation_event(raw.code, player, raw.origin[1], raw.origin[2])
+                self.equip_activation_offer.pop("type", None)
         if (choice.action in ("activate", "chain") and raw.origin and raw.origin[1] == LOCATION_HAND
                 and raw.code in self.resources.cards and self.resources.cards[raw.code].type & 0x1
                 and not self.is_self_equip_candidate(raw.code, LOCATION_HAND)):
@@ -1656,6 +1682,7 @@ class PlayableDuel:
                                            for slot, card in enumerate(self.state.hands[1])}
                                           if self.debug_mode else self.revealed_hands[1].copy()),
                 "card_links": public_links,
+                "equip_preview": ({**self.equip_preview, "slot": HumanHandOrder.location((self.equip_preview["player"], self.equip_preview["location"], self.equip_preview["slot"]), hand_order, self.equip_preview.get("_human_hand_token"))[2]} if self.equip_preview is not None else None),
                 "spells": [[{"slot": slot, "face_up": face_up,
                              "elapsed_turns": self.swords_counters.get((seat, slot), 0),
                              "set_this_turn": self.backrow_set_turn.get((seat, slot)) == view.turn,
