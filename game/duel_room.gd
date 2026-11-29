@@ -99,6 +99,11 @@ var options_button: Button
 var options_dialog: PopupPanel
 var step_schedule := 0
 var debug_button: Button
+var chain_button: Button
+var chain_priority := 0 # Normal, On, Off
+var chain_selecting := false
+var chain_query := false
+var chain_right_return := false
 var inspector := DuelInspector.new()
 var decision_row: HBoxContainer
 var card_menu: PanelContainer
@@ -267,7 +272,9 @@ func _ready() -> void:
 		act(find_action("debug_disable" if bool(snapshot.debug_mode) else "debug_enable")))
 	debug_button.toggle_mode = true
 	debug_button.hide()
-	for button in [back_button, options_button, debug_button]:
+	chain_button = button_item(control_buttons, "Chain: Normal", cycle_chain_priority)
+	chain_button.hide()
+	for button in [back_button, options_button, debug_button, chain_button]:
 		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	for index in range(3):
 		var slot := Control.new()
@@ -315,6 +322,21 @@ func _ready() -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if event is InputEventMouseButton:
+		if event.button_index == MOUSE_BUTTON_RIGHT and not event.pressed:
+			chain_right_return = false
+		if event.pressed and event.button_index == MOUSE_BUTTON_LEFT and is_instance_valid(chain_button) and chain_button.is_visible_in_tree() and chain_button.get_global_rect().has_point(event.position):
+			cycle_chain_priority()
+			get_viewport().set_input_as_handled()
+			return
+		if event.pressed and event.button_index == MOUSE_BUTTON_RIGHT and chain_selecting and not pending and not playing_animation and not is_instance_valid(prompt_window):
+			chain_right_return = true
+			chain_selecting = false
+			clear_card_badge()
+			close_card_menu()
+			show_chain_query()
+			get_viewport().set_input_as_handled()
+			return
 	if event is InputEventKey:
 		if event.keycode == KEY_TAB and not event.echo:
 			if event.pressed and not has_speed_modifier(event):
@@ -432,7 +454,9 @@ func sync_duel_cursor() -> void:
 	duel_cursor.set_context(shape)
 
 
+
 func _process(_delta: float) -> void:
+	refresh_chain_button()
 	update_list_background_hover()
 	update_deck_summon_hover()
 	for code in field_asset_tasks.keys():
@@ -476,6 +500,8 @@ func send(request: Dictionary) -> void:
 
 func receive(message: Dictionary) -> void:
 	pending = false
+	chain_selecting = false
+	chain_query = false
 	for card in message.get("field_assets", []):
 		prepare_field_assets(card)
 	if str(message.get("type", "")) in ["duel", "menu"]:
@@ -2762,6 +2788,8 @@ func render_duel() -> void:
 		effects.update_meter(displayed_lp[seat], lp_meters[seat])
 	update_inspector()
 	debug_button.show()
+	chain_button.show()
+	refresh_chain_button()
 	debug_button.set_pressed_no_signal(bool(snapshot.debug_mode))
 	debug_button.disabled = find_action("debug_disable" if bool(snapshot.debug_mode) else "debug_enable").is_empty()
 	for slot in reserved_button_slots:
@@ -2806,7 +2834,7 @@ func add_opposing_hand_card(index: int, reflow_existing := true, card = null) ->
 func dock_duel_controls(field_column: Control) -> void:
 	control_buttons.reparent(field_column, false)
 	control_buttons.columns = 1
-	for button in [back_button, options_button, debug_button]:
+	for button in [back_button, options_button, debug_button, chain_button]:
 		style_button(button, false, true)
 	for slot in reserved_button_slots:
 		slot.custom_minimum_size.x = 0.0
@@ -2814,7 +2842,7 @@ func dock_duel_controls(field_column: Control) -> void:
 		var edge := field_column.size.x * FIELD_WIDTH_RATIO
 		var width := maxf(1.0, field_column.size.x - edge - DUEL_DOCK_MARGIN * 2.0)
 		control_buttons.position = Vector2(edge + DUEL_DOCK_MARGIN, 12.0)
-		for button: Button in [back_button, options_button, debug_button]:
+		for button: Button in [back_button, options_button, debug_button, chain_button]:
 			var label: String = button.text.replace("\n", " ")
 			var font := button.get_theme_font("font")
 			var longest := 1.0
@@ -3742,6 +3770,20 @@ func position_card_badge(cursor: Vector2) -> void:
 func choose_location(location: Array, card) -> void:
 	if pending or playing_animation:
 		return
+	if chain_selecting:
+		var responses := offered_at(location).filter(func(choice): return choice.action == "activate")
+		if responses.size() == 1:
+			act(responses[0])
+		elif responses.size() > 1:
+			var labels: Array[String] = []
+			for choice in responses:
+				labels.append(str(choice.get("card_name", "Effect")) + " — " + str(labels.size() + 1))
+			open_prompt_window("Choose an effect to activate.", DuelPrompt.Mode.SELECT_OPTION,
+				func(index: int): act(responses[index]), func():
+					chain_selecting = false
+					show_chain_query(), labels)
+			prompt_window.dismissible_options = true
+		return
 	selected_location = location
 	if card != null or selected_attacker < 0:
 		selected_card = card
@@ -3797,6 +3839,8 @@ func update_actions() -> void:
 	var card_choices: Array = []
 	for choice in legal_actions():
 		var action := str(choice.action)
+		if not find_action("pass_chain").is_empty() and action in ["pass_chain", "activate"]:
+			continue
 		if action in SLOT_ACTIONS or action in PHASE_ACTIONS or action in GROUP_ACTIONS or action in DEBUG_ACTIONS \
 				or action in ["attack", "search_card", "cancel_selection", "coin_heads", "coin_tails",
 					"select_group"] or (action == "finish_selection" and bool(choice.get("variable_selection", false))):
@@ -3834,6 +3878,75 @@ func close_card_menu() -> void:
 		remove_child(card_menu)
 		card_menu.queue_free()
 		card_menu = null
+
+
+func effective_chain_priority() -> int:
+	if not chain_right_return and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
+		return 2
+	if Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+		return 1
+	return chain_priority
+
+
+func refresh_chain_button() -> void:
+	if not is_instance_valid(chain_button):
+		return
+	var mode: int = effective_chain_priority()
+	var wording: String = ["Normal", "On", "Off"][mode]
+	var label := "Chain: " + wording
+	# Keep the dock's narrow two-line layout stable.
+	if chain_button.size.x < 105.0:
+		label = "Chain:\n" + wording
+	if chain_button.text != label:
+		chain_button.text = label
+
+
+func cycle_chain_priority() -> void:
+	chain_priority = (chain_priority + 1) % 3
+	refresh_chain_button()
+	if chain_priority == 2 and chain_query and not pending and not playing_animation:
+		close_prompt_window()
+		chain_query = false
+		act(find_action("pass_chain"))
+
+
+func chain_should_prompt(passing: Dictionary) -> bool:
+	var special: int = int(passing.get("chain_special_count", 1))
+	# EDOPro treats optional trigger selection separately from fast responses.
+	if special == 127:
+		return true
+	var mode: int = effective_chain_priority()
+	return mode == 1 or (mode == 0 and special > 0)
+
+
+func show_chain_query() -> void:
+	var passing := find_action("pass_chain")
+	if passing.is_empty():
+		return
+	chain_query = true
+	show_yes_no("Do you want to chain a card or effect?", func():
+		chain_query = false
+		chain_selecting = true
+		begin_chain_selection(), func():
+		chain_query = false
+		chain_selecting = false
+		act(passing))
+
+
+func begin_chain_selection() -> void:
+	var offers := legal_actions().filter(func(choice): return choice.action == "activate")
+	# Field and hand cards are selected directly. Off-field effects require a list.
+	if offers.any(func(choice): return choice.location == null or int(choice.location[1]) not in [2, 4, 8]):
+		var labels: Array[String] = []
+		for choice in offers:
+			labels.append(str(choice.get("card_name", "Effect")))
+		open_prompt_window("Choose an effect to activate.", DuelPrompt.Mode.SELECT_OPTION,
+			func(index: int): act(offers[index]), func():
+				chain_selecting = false
+				show_chain_query(), labels)
+		prompt_window.dismissible_options = true
+		return
+	update_actions()
 
 
 func show_effect_prompt() -> void:
@@ -3877,6 +3990,9 @@ func show_effect_prompt() -> void:
 			func(index: int): act(mandatory_choices[index]), Callable(), labels)
 		return
 	var pass_choice := find_action("pass_chain")
+	if not pass_choice.is_empty() and not chain_should_prompt(pass_choice):
+		act(pass_choice)
+		return
 	var damage_choices := legal_actions().filter(func(choice): return choice.get("damage_calculation", false))
 	if not damage_choices.is_empty():
 		if damage_choices.size() == 1:
@@ -3900,7 +4016,7 @@ func show_effect_prompt() -> void:
 				show_yes_no("Do you want to activate an effect during damage calculation?", choose, act.bind(pass_choice))
 		return
 	if not pass_choice.is_empty():
-		show_yes_no("Do you want to chain a card or effect?", Callable(), act.bind(pass_choice))
+		show_chain_query()
 		return
 	if snapshot.prompt == null:
 		return
@@ -4272,10 +4388,11 @@ func reset_body(preserve_tribute_markers := false, preserve_pile_list := false) 
 		effects.clear_tribute_markers()
 	placement_tributes.clear()
 	debug_button.hide()
+	chain_button.hide()
 	if control_buttons.get_parent() != menu_row:
 		control_buttons.reparent(menu_row, false)
 		control_buttons.columns = 3
-		for button: Button in [back_button, options_button, debug_button]:
+		for button: Button in [back_button, options_button, debug_button, chain_button]:
 			button.text = button.text.replace("\n", " ")
 			style_button(button)
 	for slot in reserved_button_slots:
@@ -4405,6 +4522,8 @@ func act(choice: Dictionary, tribute_confirmed := false, deck_order := []) -> vo
 	if is_instance_valid(prompt_window) and (prompt_window.mode != DuelPrompt.Mode.NOTICE
 			or (action not in ["discard", "discard_group", "cancel_selection"] and not choice.get("tribute_notice", false))):
 		return
+	chain_selecting = false
+	chain_query = false
 	if action == "place":
 		for tile in ui_buttons.values():
 			var mark := tile.get_node_or_null("PlacementMark") as Label
