@@ -733,6 +733,8 @@ class PlayableDuel:
                 self.banished[player].insert(new_slot, (code, bool(pos & FACE_UP)))
                 if (old_location, old_player) != (location, player):
                     self.record_banish(code, old_player, old_location, slot, player, pos, visible_deck_source)
+                    if reason & 0x100008 == 0x100008:
+                        self.visual_events[-1]["ritual_material"] = True
             elif location == LOCATION_GRAVE and old_location == LOCATION_DECK:
                 card = self.describe(state.graves[player][new_slot])
                 self.visual_events.append({"type": "deck_to_grave", "player": old_player,
