@@ -1062,12 +1062,20 @@ class PlayableDuel:
                 # dictate legality and ordering, including off-field triggers.
                 forced_chains = [choice for choice in choices if choice.action == "chain"]
                 if forced_chains and not any(choice.action == "pass_chain" for choice in choices):
-                    if len(forced_chains) == 1:
+                    # Global/engine bookkeeping effects have no physical card
+                    # (code and location zero). They still require a native
+                    # response, but are not player-facing chain-order choices.
+                    visible_chains = [choice for choice in forced_chains
+                                      if not (actions[choice.index].code == 0
+                                              and actions[choice.index].origin[1] == 0)]
+                    if len(visible_chains) <= 1:
+                        # Keep native order, including internal effects; the core
+                        # will issue another prompt for any remaining triggers.
                         choice = forced_chains[0]
                         self.respond(player, choice, actions[choice.index])
                         continue
                     available = []
-                    for choice in forced_chains:
+                    for choice in visible_chains:
                         action = actions[choice.index]
                         presented = self.present(choice, action)
                         record = self.resources.cards.get(action.code)
