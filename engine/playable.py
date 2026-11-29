@@ -1157,6 +1157,7 @@ class PlayableDuel:
                                opposing_deck_count=self.deck_sizes[1-player],
                                extra_cards=self.ai_extra,
                                card_types=tuple((code, self.resources.cards[code].type) for code in self.state.cards),
+                               original_attacks=tuple((code, self.resources.cards[code].attack) for code in self.state.cards),
                                own_face_up_backrow=tuple(code for code, face in self.spells[player].values() if face),
                                opponent_turn=self.turn_player != player,
                                battle_active=self.phase[0] == 'battle',
