@@ -37,7 +37,9 @@ var effect_highlights: Array[Texture2D] = []
 var planet_frames: Array[Texture2D] = []
 var effect_row_idle: Texture2D
 var effect_scroll: ScrollContainer
-var effect_labels: Array[Label] = []
+var effect_labels: Array[RichTextLabel] = []
+var effect_right_planets: Array[TextureRect] = []
+var dismissible_options := false
 
 
 func setup(board: Control, art: DuelArt, question: String, time_scale: float, prompt_mode: Mode,
@@ -69,7 +71,7 @@ func setup(board: Control, art: DuelArt, question: String, time_scale: float, pr
 	message.bbcode_enabled = true
 	message.scroll_active = false
 	message.text = question
-	if mode in [Mode.COIN, Mode.POSITION] or discard_count > 0:
+	if mode in [Mode.YES_NO, Mode.COIN, Mode.POSITION, Mode.SELECT_OPTION] or discard_count > 0:
 		message.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	message.visible_characters = 0
 	message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -231,15 +233,17 @@ func build_effect_options(art: DuelArt, entries: Array[String], y: float, height
 		button.focus_mode = Control.FOCUS_NONE
 		button.disabled = true
 		rows.add_child(button)
-		var label := Label.new()
+		var label := RichTextLabel.new()
+		label.bbcode_enabled = true
+		label.scroll_active = false
+		label.autowrap_mode = TextServer.AUTOWRAP_OFF
 		label.text = entries[index]
 		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		label.add_theme_font_override("font", font)
-		label.add_theme_font_size_override("font_size", 13)
-		label.add_theme_color_override("font_color", Color.WHITE)
-		label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		label.add_theme_font_override("normal_font", font)
+		label.add_theme_font_size_override("normal_font_size", 13)
+		label.add_theme_color_override("default_color", Color.WHITE)
 		button.tooltip_text = entries[index]
 		button.add_child(label)
 		label.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -252,6 +256,17 @@ func build_effect_options(art: DuelArt, entries: Array[String], y: float, height
 		planet.size = Vector2(26, 26)
 		planet.hide()
 		button.add_child(planet)
+		var right_planet := TextureRect.new()
+		right_planet.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		right_planet.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		button.add_child(right_planet)
+		right_planet.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+		right_planet.offset_left = -23
+		right_planet.offset_right = 3
+		right_planet.offset_top = -3
+		right_planet.offset_bottom = 23
+		right_planet.hide()
+		effect_right_planets.append(right_planet)
 		button.pressed.connect(pick_effect_option.bind(index))
 		effect_rows.append(button)
 		effect_planets.append(planet)
@@ -279,6 +294,8 @@ func animate_effect_options(age: float) -> void:
 		row.texture_disabled = texture
 		effect_planets[index].visible = lit
 		effect_planets[index].texture = planet_frames[tick % 12]
+		effect_right_planets[index].visible = lit
+		effect_right_planets[index].texture = planet_frames[tick % 12]
 
 
 func compose_border(top: Texture2D, middle: Texture2D, bottom: Texture2D, bottom_y: int) -> Texture2D:
@@ -306,6 +323,15 @@ func compose_border(top: Texture2D, middle: Texture2D, bottom: Texture2D, bottom
 
 
 func _input(event: InputEvent) -> void:
+	if mode == Mode.SELECT_OPTION and dismissible_options:
+		if (event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_RIGHT) or (event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE):
+			if picked_at < 0:
+				answer = false
+				picked_at = DuelAnimationClock.now_usec()
+				message.visible_characters = 0
+				effect_scroll.hide()
+			get_viewport().set_input_as_handled()
+		return
 	if mode in [Mode.NOTICE, Mode.POSITION, Mode.SELECT_OPTION]:
 		return
 	if mode == Mode.COIN:
@@ -392,7 +418,7 @@ func _process(_delta: float) -> void:
 				option.disabled = false
 	else:
 		var close_age := (now - picked_at) / (1000000.0 * timing)
-		if mode == Mode.SELECT_OPTION:
+		if mode == Mode.SELECT_OPTION and answer:
 			if close_age < POSITION_FLASH_TIME:
 				return
 			message.visible_characters = 0
