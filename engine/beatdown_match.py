@@ -39,6 +39,7 @@ KURIBOH = 40640057
 ROBBIN_GOBLIN = 88279736
 ROYAL_DECREE, SPELLBINDING_CIRCLE = 51452091, 18807108
 YELLOW_LUSTER_SHIELD, INVITATION_TO_A_DARK_SLEEP, YAMI = 4542651, 52675689, 59197169
+X_HEAD_CANNON, Y_DRAGON_HEAD = 62651957, 65622692
 ANCIENT_FOREST, MAUSOLEUM_OF_THE_EMPEROR = 87624166, 80921533
 NOBLEMAN_OF_CROSSOUT, NOBLEMAN_OF_EXTERMINATION = 71044499, 17449108
 SHARE_THE_PAIN, ANCIENT_LAMP = 56830749, 54912977
@@ -59,7 +60,7 @@ SCRIPTED_MONSTERS = FLIP_MONSTERS | {
     COCOON_OF_EVOLUTION, SORCIERE_DE_FLEUR,
     FIEND_MEGACYBER, SANGAN, WITCH_OF_THE_BLACK_FOREST, BARREL_DRAGON, BIG_EYE, KURIBOH, ANCIENT_LAMP,
     GATE_GUARDIAN, *GATE_GUARDIAN_TRIBUTES, BAZOO_THE_SOUL_EATER,
-    BLAST_SPHERE, INJECTION_FAIRY_LILY, INVITATION_TO_A_DARK_SLEEP,
+    BLAST_SPHERE, INJECTION_FAIRY_LILY, INVITATION_TO_A_DARK_SLEEP, Y_DRAGON_HEAD,
 }
 HINT, HINT_SELECTMSG = 2, 3
 RELEASE_SELECTION_HINT = 500
@@ -286,10 +287,11 @@ def make_decks(names, resources, rng):
                 deck.extend((COCOON_OF_EVOLUTION, PETIT_MOTH, SORCIERE_DE_FLEUR))
                 deck.extend((BLAST_SPHERE, INJECTION_FAIRY_LILY))
                 deck.extend((YELLOW_LUSTER_SHIELD, INVITATION_TO_A_DARK_SLEEP, YAMI))
+                deck.extend((X_HEAD_CANNON, Y_DRAGON_HEAD))
                 # Ritual regression fixtures: level and ATK requirements.
                 deck.extend((THE_MASKED_BEAST, CURSE_OF_THE_MASKED_BEAST, METEONIS_DRYTRON,
                              7359741, 7359741))  # two additional Mechanicalchasers
-        expected_size = 52 if name == "balanced" else 40
+        expected_size = 54 if name == "balanced" else 40
         if len(deck) != expected_size or max(Counter(deck).values()) > 3:
             raise RuntimeError(f"Invalid {name} fixture deck size or copy count.")
         shuffle[name].shuffle(deck)
