@@ -51,6 +51,40 @@ func crop(file: String, area: Rect2, key := Color.GREEN) -> Texture2D:
 	return regions[identifier]
 
 
+func race_icon(cell: int) -> Texture2D:
+	if cell < 0 or cell >= 20:
+		return null
+	const file := "card/icon_syuzoku"
+	var identifier := "race_icon_" + str(cell)
+	if regions.has(identifier):
+		return regions[identifier]
+	var atlas := bitmap(file)
+	if atlas == null:
+		return null
+	var pixels := atlas.get_image().get_region(Rect2i(cell * 16, 0, 16, 16))
+	pixels.convert(Image.FORMAT_RGBA8)
+	# The original atlas contains near-green key pixels as well as pure green.
+	# Only clear green-screen colors connected to the outside of the sprite.
+	var pending: Array[Vector2i] = []
+	for i in range(16):
+		pending.append_array([Vector2i(i,0), Vector2i(i,15), Vector2i(0,i), Vector2i(15,i)])
+	var visited := {}
+	while not pending.is_empty():
+		var p: Vector2i = pending.pop_back()
+		if not Rect2i(0,0,16,16).has_point(p) or visited.has(p):
+			continue
+		visited[p] = true
+		var c := pixels.get_pixelv(p)
+		if c.a > 0.0 and not (c.g > 0.75 and c.r < 0.25 and c.b < 0.25):
+			continue
+		pixels.set_pixelv(p, Color(0,0,0,0))
+		for d in [Vector2i.LEFT,Vector2i.RIGHT,Vector2i.UP,Vector2i.DOWN]:
+			pending.append(p+d)
+	var texture := ImageTexture.create_from_image(pixels)
+	regions[identifier] = texture
+	return texture
+
+
 func coin_frame(index: int) -> Texture2D:
 	return crop("effect/coin_rotate", Rect2(index * 40, 0, 40, 40))
 
