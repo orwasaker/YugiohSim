@@ -1055,6 +1055,20 @@ class PlayableDuel:
                 self.confirmed_targets.clear()
                 self.fusion = None
             view = self.state.observe(player)
+            if player == 1 and (self.opponent_deck == YUGI_DECK_ID or self.opponent_deck in KAIBA_DECKS):
+                # Predict from actual public combat stats, including equipment.
+                # Never query an unknown opposing monster for hidden information.
+                def current_stats(monster, seat):
+                    if monster.card is None or not monster.face_up:
+                        return monster
+                    stats = self.duel.monster_stats(seat, monster.slot)
+                    if stats is None:
+                        return monster
+                    return replace(monster, card=replace(monster.card, attack=stats[0], defense=stats[1]))
+                view = replace(view,
+                               own=tuple(current_stats(m, player) for m in view.own),
+                               opposing=tuple(current_stats(m, 1-player) for m in view.opposing),
+                               attacking=current_stats(view.attacking, player) if view.attacking else None)
             if kind != CHAIN and len(view.hand) != self.count(player, LOCATION_HAND):
                 raise RuntimeError("Tracked hand size differs from the engine.")
             hint = self.state.selection_hints.pop(player, None)
