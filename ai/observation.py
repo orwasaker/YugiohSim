@@ -39,6 +39,14 @@ class Observation:
     deck_count: int = 40
     races: tuple[tuple[int, int], ...] = ()
     stolen_slots: tuple[int, ...] = ()
+    opposing_deck_count: int = 40
+    extra_cards: tuple[Card, ...] = ()
+    card_types: tuple[tuple[int, int], ...] = ()
+    own_face_up_backrow: tuple[int, ...] = ()
+    opponent_turn: bool = False
+    battle_active: bool = False
+    selected_materials: tuple[int, ...] = ()
+    chain_code: int = 0
 
 
 @dataclass(frozen=True)
