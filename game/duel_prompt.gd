@@ -159,7 +159,6 @@ func setup(board: Control, art: DuelArt, question: String, time_scale: float, pr
 		frame.add_child(option)
 		options.append(option)
 	if mode == Mode.RACE:
-		var atlas := art.bitmap("card/icon_syuzoku")
 		for index in range(portraits.size()):
 			var entry: Dictionary = portraits[index]
 			var icon := TextureButton.new()
@@ -167,12 +166,8 @@ func setup(board: Control, art: DuelArt, question: String, time_scale: float, pr
 			icon.tooltip_text = entry.label
 			icon.accessibility_name = entry.label
 			var cell := int(entry.cell)
-			if atlas != null and cell >= 0 and cell < 20:
-				var region := AtlasTexture.new()
-				region.atlas = atlas
-				region.region = Rect2(cell * 16, 0, 16, 16)
-				icon.texture_normal = region
-				icon.texture_disabled = region
+			icon.texture_normal = art.race_icon(cell)
+			icon.texture_disabled = icon.texture_normal
 			icon.ignore_texture_size = true
 			icon.stretch_mode = TextureButton.STRETCH_SCALE
 			icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
