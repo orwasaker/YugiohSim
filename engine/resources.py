@@ -122,6 +122,10 @@ class Resources:
         return path.read_bytes().removeprefix(b"\xef\xbb\xbf")
 
     def card_image(self, code):
+        if code == 74677422:
+            original = TCG_PICTURES / "red_eyes_original.png"
+            if original.is_file():
+                return str(original.resolve())
         artwork = TCG_ARTWORK_CODES.get(code, code)
         for code in dict.fromkeys((artwork, code)):
             for pictures in (TCG_PICTURES, self.install / "pics"):
