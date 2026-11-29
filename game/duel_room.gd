@@ -458,6 +458,7 @@ func sync_duel_cursor() -> void:
 func _process(_delta: float) -> void:
 	refresh_chain_button()
 	update_list_background_hover()
+	update_live_card_inspection()
 	update_deck_summon_hover()
 	for code in field_asset_tasks.keys():
 		var task := int(field_asset_tasks[code])
@@ -580,6 +581,8 @@ func receive(message: Dictionary) -> void:
 		"duel":
 			if not bool(message.get("in_damage_step", false)):
 				hidden_battle_caption = Vector3i(-1, -1, -1)
+			if not snapshot.is_empty() and bool(snapshot.get("debug_mode", false)) and not bool(message.get("debug_mode", false)):
+				selected_card = null
 			snapshot = message
 			if fusion_prompt().get("stage") != "materials":
 				fusion_mark_started.clear()
@@ -744,6 +747,8 @@ func play_visual_events(events: Array) -> void:
 				await animate_grave_rise(event, seat)
 			"grave_departure":
 				await animate_grave_departure(event, seat)
+			"debug_hand_refresh":
+				refresh_debug_hand(event.cards)
 			"hand_reveal":
 				await animate_hand_reveal(event, seat)
 			"hand_show", "hand_conceal":
@@ -1280,7 +1285,7 @@ func animate_return_to_hand(event: Dictionary, tile: Control) -> void:
 		art.hide()
 	var owner_seat := int(event.hand_player)
 	var destination := hand_card_point(owner_seat, int(event.hand_index), true)
-	var hand_texture := card_texture(event.card) if owner_seat == 0 and event.card != null else card_back
+	var hand_texture := card_texture(event.card) if event.card != null and (owner_seat == 0 or bool(snapshot.debug_mode)) else card_back
 	var flip_to := hand_texture if hand_texture != texture else null
 	var starting_height := art.size.y if art != null else 88.0
 	var starting_angle := monster_card_angle(int(event.player), bool(event.attack))
@@ -2070,7 +2075,7 @@ func animate_draw(event: Dictionary, seat: int, next_is_draw: bool) -> void:
 	var hand_size := portrait_card_size(Vector2(HAND_CARD_SIZE.x, hand_art_height()))
 	var faces: Array[Texture2D] = []
 	for card in event.cards:
-		faces.append(card_texture(card) if seat == 0 and card != null else null)
+		faces.append(card_texture(card) if card != null and (seat == 0 or bool(snapshot.debug_mode)) else null)
 	var flight_faces: Array = event.flight_faces
 	for index in range(count):
 		var hand_index := int(event.start_index) + index
@@ -2106,12 +2111,25 @@ func animate_add_to_hand(event: Dictionary, seat: int) -> void:
 		pile.size, hand_size, monster_card_angle(seat, true), false, hand_arrival(seat, index, 0.0), land)
 
 
+func refresh_debug_hand(cards: Array) -> void:
+	if not is_instance_valid(opposing_hand_strip):
+		return
+	for index in range(mini(cards.size(), opposing_hand_strip.get_child_count())):
+		var tile := opposing_hand_strip.get_child(index) as Control
+		var art := tile.find_child("CardArt", true, false) as TextureRect
+		tile.set_meta("PassiveInspectCard", cards[index])
+		if art != null:
+			art.texture = card_texture(cards[index])
+
+
 func animate_hand_reveal(event: Dictionary, seat: int) -> void:
 	var strip := hand_strip if seat == 0 else opposing_hand_strip
 	var index := int(event.slot)
 	if index >= strip.get_child_count():
 		return
-	var art := strip.get_child(index).find_child("CardArt", true, false) as TextureRect
+	var tile := strip.get_child(index) as Control
+	tile.set_meta("PassiveInspectCard", event.card)
+	var art := tile.find_child("CardArt", true, false) as TextureRect
 	var face := card_texture(event.card)
 	if art != null and art.texture != null and face != null:
 		await effects.reveal_hand_card(art, face, seat)
@@ -2120,6 +2138,8 @@ func animate_hand_reveal(event: Dictionary, seat: int) -> void:
 func animate_hand_visibility(event: Dictionary, seat: int, conceal_own := false) -> void:
 	var strip := hand_strip if seat == 0 else opposing_hand_strip
 	var showing := str(event.type) == "hand_show"
+	if seat == 1 and bool(snapshot.debug_mode) and not showing:
+		return
 	var entries: Array = event.cards if showing else event.slots
 	var changes: Array[Dictionary] = []
 	for entry in entries:
@@ -2129,6 +2149,8 @@ func animate_hand_visibility(event: Dictionary, seat: int, conceal_own := false)
 		var art := strip.get_child(index).find_child("CardArt", true, false) as TextureRect
 		if art == null:
 			continue
+		if seat == 1:
+			strip.get_child(index).set_meta("PassiveInspectCard", entry.card if showing else null)
 		var texture := card_texture(entry.card) if showing else card_back
 		# A player already sees their own hand from this side of the board.
 		if seat == 0 and not conceal_own:
@@ -2422,7 +2444,7 @@ func finish_hand_arrival(seat: int, index: int, card, landed: TextureRect, reflo
 	if seat == 0 and card != null:
 		add_hand_card(card, index, reflow_existing)
 	elif seat == 1:
-		add_opposing_hand_card(index, reflow_existing)
+		add_opposing_hand_card(index, reflow_existing, card if bool(snapshot.debug_mode) else null)
 	remove_landed_card(landed)
 
 
@@ -2824,8 +2846,6 @@ func add_opposing_hand_card(index: int, reflow_existing := true, card = null) ->
 	var selectable := not offered_at(location).is_empty() or group_slot_available(location)
 	var click := choose_location.bind(location, card) if selectable else Callable()
 	var tile := card_tile(opposing_hand_strip, card, card == null, "", HAND_CARD_SIZE, location, click)
-	if card != null:
-		tile.mouse_entered.connect(inspect_card_on_hover.bind(card))
 	var slot := mini(index, opposing_hand_strip.get_child_count() - 1)
 	opposing_hand_strip.move_child(tile, slot)
 	layout_hand(opposing_hand_strip, 1, -1 if reflow_existing else slot)
@@ -3679,6 +3699,7 @@ func card_offers(location: Array) -> Array[Dictionary]:
 
 
 func hover_card(tile: Button, location: Array, card) -> void:
+	inspect_card_on_hover(card)
 	if pending or playing_animation or snapshot.is_empty() or snapshot.result != null:
 		return
 	if tile != hovered_tile:
@@ -3690,8 +3711,56 @@ func hover_card(tile: Button, location: Array, card) -> void:
 	refresh_card_badge(card_offers(location))
 
 
+func update_live_card_inspection() -> void:
+	if snapshot.is_empty() or not is_instance_valid(board_surface) or not board_surface.is_visible_in_tree():
+		return
+	var point := get_viewport().get_mouse_position()
+	if inspector_scroll_hit(point):
+		return
+	var active_list: DuelDeckList = pile_list if is_instance_valid(pile_list) else deck_list
+	if is_instance_valid(active_list) and active_list.is_visible_in_tree() and active_list.contains_point(point):
+		return
+	var tiles := get_tree().get_nodes_in_group("DuelPassiveHover")
+	tiles.reverse()
+	var best_tile: Control
+	var best_z := -2147483648
+	var best_card = null
+	for node in tiles:
+		var tile := node as Control
+		if not is_instance_valid(tile) or tile.is_queued_for_deletion() or not tile.is_visible_in_tree():
+			continue
+		var art := tile.get_meta("PassiveHoverArt", null) as TextureRect
+		if not is_instance_valid(art) or not art.is_visible_in_tree() or art.texture == null:
+			continue
+		var local: Vector2 = art.get_global_transform_with_canvas().affine_inverse() * point
+		if not Rect2(Vector2.ZERO, art.size).has_point(local):
+			continue
+		var z := art.z_index + tile.z_index
+		if tile.has_meta("PassiveHandSeat"):
+			var scroller := tile.get_parent().get_parent() as Control
+			if scroller == null or not scroller.get_global_rect().has_point(point):
+				continue
+			var visual := tile.get_node_or_null("HandVisual") as Control
+			if visual != null:
+				z += visual.z_index
+			z += 100
+		if best_tile != null and z <= best_z:
+			continue
+		best_tile = tile
+		best_z = z
+		best_card = tile.get_meta("PassiveInspectCard", null)
+		var key := str(tile.get_meta("PassivePileKey", ""))
+		if not key.is_empty():
+			var parts := key.split(":")
+			if parts[0] == "grave":
+				var cards: Array = displayed_grave_cards[int(parts[1])]
+				best_card = cards.back() if not cards.is_empty() else null
+	if best_card != null:
+		inspect_card_on_hover(best_card)
+
+
 func inspect_card_on_hover(card) -> void:
-	if not pending and not playing_animation and card != null and selected_card != card:
+	if card != null and selected_card != card and not snapshot.is_empty():
 		selected_card = card
 		update_inspector()
 
