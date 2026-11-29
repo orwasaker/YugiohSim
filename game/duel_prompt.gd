@@ -40,10 +40,11 @@ var effect_scroll: ScrollContainer
 var effect_labels: Array[RichTextLabel] = []
 var effect_right_planets: Array[TextureRect] = []
 var dismissible_options := false
+var ritual_progress: Control
 
 
 func setup(board: Control, art: DuelArt, question: String, time_scale: float, prompt_mode: Mode,
-		entries: Array[String] = [], discard_count := 0, card_back: Texture2D = null, portraits: Array = [], owner_corners := Callable()) -> void:
+		entries: Array[String] = [], discard_count := 0, card_back: Texture2D = null, portraits: Array = [], owner_corners := Callable(), requirement: Dictionary = {}) -> void:
 	field = board
 	timing = time_scale
 	mode = prompt_mode
@@ -82,6 +83,8 @@ func setup(board: Control, art: DuelArt, question: String, time_scale: float, pr
 	var mid_height := maxf(MID_MIN, ceilf(text_height) + 15.0) + list_height
 	if mode == Mode.POSITION:
 		mid_height += 78.0
+	if not requirement.is_empty():
+		mid_height += 45.0
 	var bottom_y := top_height + mid_height
 
 	var backing := ColorRect.new()
@@ -90,7 +93,7 @@ func setup(board: Control, art: DuelArt, question: String, time_scale: float, pr
 	backing.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	backing.position = Vector2(15.0, top_height - 2.0)
 	backing.size = Vector2(FRAME_WIDTH - 30.0, ceilf(text_height) + 11.0 + (36.0 if discard_count > 0 else 0.0))
-	if mode in [Mode.POSITION, Mode.SELECT_OPTION]:
+	if mode in [Mode.POSITION, Mode.SELECT_OPTION] or not requirement.is_empty():
 		backing.size.y = bottom_y - backing.position.y
 	frame.add_child(backing)
 	var border := TextureRect.new()
@@ -101,6 +104,12 @@ func setup(board: Control, art: DuelArt, question: String, time_scale: float, pr
 	message.position = Vector2(23.0, top_height + 3.0)
 	message.size = Vector2(text_width, mid_height)
 	frame.add_child(message)
+	if not requirement.is_empty():
+		ritual_progress = preload("res://ritual_progress.gd").new()
+		ritual_progress.position = Vector2(25, top_height + ceilf(text_height) + 10)
+		ritual_progress.size = Vector2(FRAME_WIDTH - 50, 40)
+		frame.add_child(ritual_progress)
+		ritual_progress.setup(art, requirement)
 	if discard_count > 0:
 		var stride := minf(36.0, 256.0 / discard_count)
 		var width := minf(25.0, stride * 0.75)
