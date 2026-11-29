@@ -848,6 +848,8 @@ func play_visual_events(events: Array, next_board: Array = []) -> void:
 				effects.clear_chain_links()
 			"coin_toss":
 				await animate_coin_toss(event)
+			"dice_toss":
+				await animate_dice_toss(event)
 			"lp_cost":
 				await animate_life_change(event, seat, false, Callable(), DuelEffects.LP_COST_HOLD)
 				await get_tree().create_timer(DuelEffects.LP_COST_PROMPT_GAP * effects.playback_scale).timeout
@@ -1085,6 +1087,15 @@ func wait_for_battle_result() -> void:
 	while DuelAnimationClock.now_usec() < battle_damage_ready_at:
 		await get_tree().process_frame
 	battle_damage_ready_at = -1
+
+
+func animate_dice_toss(event: Dictionary) -> void:
+	var seat := int(event.player)
+	var source := effect_target_art(event.origin) if event.origin != null else null
+	var reference: Control = ui_buttons["field:%d:2" % seat]
+	var origin := effects.center_of(source) if source != null else effects.center_of(reference)
+	var center := effects.point_on(board_surface, board_surface.size * Vector2(0.55, 0.19 if seat == 0 else 0.81))
+	await effects.show_dice_toss(origin, center, reference.size.x * 0.65, board_surface.size.y, event.results, seat)
 
 
 func animate_coin_toss(event: Dictionary) -> void:
