@@ -109,15 +109,15 @@ DECK_INFO = {
 
 
 def deck_menu():
-    return [{"id": key, "name": name, "description": description, "opponent_allowed": key in DECK_LISTS}
+    return [{"id": key, "name": name, "description": description, "opponent_allowed": key in DECK_INFO}
             for key, (name, description) in DECK_INFO.items()]
 
 
 class PlayableDuel:
     def __init__(self, core, resources, decks, seed):
         player_deck, opposing_deck = decks
-        if player_deck not in DECK_INFO or opposing_deck not in DECK_LISTS:
-            raise ValueError("Choose an available deck for each side. Yugi’s deck is player-only.")
+        if player_deck not in DECK_INFO or opposing_deck not in DECK_INFO:
+            raise ValueError("Choose an available deck for each side.")
         self.core = core
         self.resources = resources
         self.deck_labels = [DECK_INFO[key][0] for key in decks]
