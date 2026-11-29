@@ -4423,6 +4423,20 @@ func show_effect_prompt() -> void:
 		open_prompt_window(str(effect_options[0].option_question), DuelPrompt.Mode.SELECT_OPTION,
 			func(index: int): act(effect_options[index]), Callable(), labels)
 		return
+	var races := legal_actions().filter(func(choice): return choice.action == "announce_race")
+	if not races.is_empty():
+		var portraits: Array = []
+		for choice in races:
+			var mask := int(choice.race_mask)
+			var cell := -1
+			for i in range(20):
+				if mask == (1 << i):
+					cell = i
+					break
+			portraits.append({"label": choice.race_name, "cell": cell})
+		open_prompt_window("Choose a monster Type.", DuelPrompt.Mode.RACE,
+			func(index: int): act(races[index]), Callable(), [], 0, portraits)
+		return
 	var numbers := legal_actions().filter(func(choice): return choice.action == "announce_number")
 	if not numbers.is_empty():
 		var names: Array[String] = []
@@ -4635,7 +4649,7 @@ func open_prompt_window(question: String, mode: DuelPrompt.Mode, on_yes := Calla
 		prompt_window = null
 		refresh_duel_prompt_controls()
 		var callback := on_yes if accepted else on_no
-		if mode in [DuelPrompt.Mode.PICK_CARD, DuelPrompt.Mode.POSITION, DuelPrompt.Mode.SELECT_OPTION] and accepted:
+		if mode in [DuelPrompt.Mode.PICK_CARD, DuelPrompt.Mode.POSITION, DuelPrompt.Mode.SELECT_OPTION, DuelPrompt.Mode.RACE] and accepted:
 			callback.call(dialog.picked_index)
 		elif callback.is_valid():
 			callback.call()
