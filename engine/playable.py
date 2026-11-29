@@ -804,7 +804,9 @@ class PlayableDuel:
                                            "attack": bool(pos & IN_ATTACK), "special": special, "fusion": fusion_summon,
                                            "special_tribute": special and self.special_summon_pending
                                            and self.has_field_tribute_picks(),
-                                           "grave_source": from_grave if revival else None})
+                                           "grave_source": from_grave if revival else None,
+                                           "deck_source": old_player if old_location == LOCATION_DECK else None,
+                                           "deck_count": self.deck_sizes[old_player] if old_location == LOCATION_DECK else None})
                 if old_location == LOCATION_HAND and player == self.turn_player:
                     self.pending_tribute = False
                     self.special_summon_pending = False
@@ -1135,6 +1137,8 @@ class PlayableDuel:
         if (label == "tribute" and selection_hint == RELEASE_SELECTION_HINT
                 and SHARE_THE_PAIN in (self.activating_code, self.resolving_code)):
             presented["tribute_notice"] = True
+        if choice.action == "special_summon" and location is not None and location[:2] == (0, LOCATION_DECK):
+            presented["card"] = self.decks_visible_card(action.code)
         if choice.action == "fusion_target" and choice.card is not None:
             presented["card"] = self.describe(choice.card)
         if choice.action in ("tribute_group", "discard_group", "effect_group", "hand_to_deck_group"):
