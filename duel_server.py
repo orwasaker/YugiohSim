@@ -1,0 +1,126 @@
+"""Local JSON-lines bridge between Godot and the 32-bit duel worker."""
+
+import argparse
+import json
+import logging
+from pathlib import Path
+import secrets
+import socket
+
+from engine.core import Core
+from engine.playable import PlayableDuel, deck_menu
+from engine.resources import DEFAULT_INSTALL, UPDATE_PATH, Resources
+
+
+MAX_COMMAND = 4096
+
+
+def write(stream, message):
+    stream.write(json.dumps(message, ensure_ascii=False, separators=(",", ":")).encode("utf-8") + b"\n")
+    stream.flush()
+
+
+def read(stream):
+    line = stream.readline(MAX_COMMAND + 1)
+    if not line:
+        return None
+    if len(line) > MAX_COMMAND or not line.endswith(b"\n"):
+        raise ConnectionError("Invalid command frame.")
+    request = json.loads(line)
+    if not isinstance(request, dict):
+        raise ValueError("Expected a command object.")
+    return request
+
+
+def serve(stream, core, resources, token, test_seed):
+    first = read(stream)
+    if not first or first.get("command") != "hello" or first.get("token") != token:
+        return
+    write(stream, {"type": "menu", "decks": deck_menu()})
+    duel = None
+    previous_decks = None
+    starts = 0
+    try:
+        while (request := read(stream)) is not None:
+            command = request.get("command")
+            try:
+                if command in ("start", "rematch"):
+                    decks = previous_decks if command == "rematch" else (
+                        request.get("deck"), request.get("opponent"),
+                    )
+                    if not decks:
+                        raise ValueError("Choose decks before starting the duel.")
+                    seed = secrets.randbits(64) if test_seed is None else test_seed + starts
+                    fresh = PlayableDuel(core, resources, decks, seed)
+                    if duel:
+                        duel.close()
+                    duel = fresh
+                    previous_decks = decks
+                    starts += 1
+                    response = duel.snapshot()
+                elif command == "menu":
+                    if duel:
+                        duel.close()
+                        duel = None
+                    response = {"type": "menu", "decks": deck_menu()}
+                elif duel and command == "act":
+                    response = duel.act(request.get("prompt"), request.get("action"), request.get("slots"))
+                elif duel and command == "step":
+                    response = duel.advance()
+                elif duel and command == "surrender":
+                    response = duel.surrender()
+                else:
+                    raise ValueError("No duel is active.")
+            except ValueError as error:
+                response = {"type": "error", "message": str(error), "fatal": False}
+            except Exception:
+                logging.exception("Duel worker failed during %s", command)
+                if duel:
+                    duel.close()
+                    duel = None
+                response = {"type": "error", "message": "The duel stopped. Return to the deck menu to try again.",
+                            "fatal": True}
+            write(stream, response)
+    finally:
+        if duel:
+            duel.close()
+
+
+def publish_startup_manifest(path, message):
+    temp = path.with_suffix(".tmp")
+    temp.write_text(json.dumps(message), encoding="utf-8")
+    temp.replace(path)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--ready", type=Path, required=True)
+    parser.add_argument("--install", type=Path, default=DEFAULT_INSTALL)
+    parser.add_argument("--test-seed", type=int, help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    args.ready.parent.mkdir(parents=True, exist_ok=True)
+    logging.basicConfig(filename=args.ready.with_suffix(".log"), encoding="utf-8", level=logging.INFO)
+    published = False
+    try:
+        core = Core(args.install / UPDATE_PATH / "bin/ocgcore.dll")
+        resources = Resources(args.install)
+        token = secrets.token_urlsafe(32)
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen(1)
+            listener.settimeout(30)
+            publish_startup_manifest(args.ready, {"port": listener.getsockname()[1], "token": token})
+            published = True
+            connection, _ = listener.accept()
+            with connection, connection.makefile("rwb") as stream:
+                serve(stream, core, resources, token, args.test_seed)
+    except (ConnectionError, socket.timeout):
+        logging.info("Godot disconnected or did not connect before the deadline.")
+    except Exception:
+        logging.exception("Unable to run the local duel service")
+        if not published:
+            publish_startup_manifest(args.ready, {"error": "Could not start the duel engine. See the launcher log."})
+
+
+if __name__ == "__main__":
+    main()

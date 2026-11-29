@@ -1,0 +1,108 @@
+# Yu-Gi-Oh! Simulator
+
+## Play the prototype
+
+Open the `C:\YugiohSim` folder and double-click **Launch Simulator.vbs**. Pick a deck for each side and click **Start Duel**. Use the phase sidebar for **Battle**, **Main 2**, or **End** when the button is available. Hover over a card to see its available action. Right-click to cycle through its actions, then left-click to confirm. In battle, click a monster with a sword to attack. Its sword turns toward your cursor while you choose a highlighted target, then strikes across the board. After a hit, the damage digits bounce into view, pause, and tick down in sync with the LP meter. Destroyed cards disappear in a burst. For a Tribute Summon, click the required highlighted monsters. Each tribute flashes into the Graveyard before the new monster lands. Click a Graveyard pile to browse its cards. The result screen offers **Rematch** and **Deck Menu**.
+
+Monster placement starts on **Automatic**, filling your first available zone from the left and the opponent's from the right. Use **Options → Monster placement → Manual** to choose your own zones.
+
+**Debug Mode** sits next to **Options** and starts off in each new duel. When you can act on your turn, click your Deck or Graveyard and choose a card to move it to your hand. Your coin tosses ask for a forced result before they animate. Debug Mode lifts soft and shared once-per-turn activation limits declared through the engine and allows extra Normal Summons or Sets. Costs, targets, available zones, and restrictions coded separately in card scripts still apply.
+
+Hover over a monster in your hand to lift it and see its available **Summon!** or **Set!!** action near the cursor. Right-click the card to switch when both actions are legal, then left-click to confirm. The badges use transparent cutouts of the supplied screenshots.
+
+Cards slide from the deck into the hand and from the hand onto the field when summoned or set. Use **Options → Sword animation speed** to adjust the lunge from 0.50× to 1.50×. The midpoint uses the original timing.
+
+Use **Options → Game speed** to adjust overall duel pacing from 100% to 500%. The setting is saved and combines with the individual sword, hand, and phase speed settings.
+
+The local art in `.reference\k\duel` supplies the sword and its shortened impact frame, summon and tribute rings, Life Point meters, phase icons and banners, and the metallic playing field. The full bitmap fills the duel area, with the hands on its upper and lower edges. In a duel, **Deck Menu** and **Options** sit in the left sidebar. The simulator reads these bitmaps in place and falls back to its own visuals if they are absent.
+
+The duel reads sound effects from `.reference\internal`. Between turns the End Phase animation gives way to a one-second turn banner with the turn-change sound. Card movement and flips, tributes, battle hits and destruction, and LP changes have their own cues.
+
+The prototype plays a complete offline duel against the Beatdown AI using three included 40-card decks. Each includes Dark Magician for two-tribute summons and the Flip Effect Monsters Hane-Hane and Man-Eater Bug. When a Flip effect activates, click one of the highlighted legal targets. The simulator uses the card descriptions and scripts installed with EDOPro. Card images in `.reference/tcg_cards`, named by passcode, take priority over installed EDOPro images. Summoned Skull uses the supplied original TCG illustration. The menus and duel require no downloads or terminal commands to play.
+
+The local TCG overrides for Barrel Dragon and Monster Reborn come from the verified alternate scans `81480461.jpg` and `83764719.jpg` in the EDOPro installation. Premature Burial uses the SD1-EN013 print sourced from Total Cards. [Barrel Dragon](https://www.db.yugioh-card.com/yugiohdb/card_search.action?cid=4749&ope=2&request_locale=en) · [Monster Reborn](https://www.db.yugioh-card.com/yugiohdb/card_search.action?cid=4842&ope=2&request_locale=en) · [Premature Burial print](https://totalcards.net/products/yu-gi-oh-structure-deck-dragon-s-roar-premature-burial-common-sd1-en013)
+
+Both players open with five cards. The starting player draws during the first Draw Phase, then plays their turn without a Battle Phase.
+
+Each of the three Beatdown decks includes three copies of Pot of Greed. Hover over it to activate it and draw two cards, or right-click to switch to Set.
+
+**Yugi • Set #1** is the original 40-card `cpu01.ydc` list, including one Pot of Greed. It is available in **Your Deck**. Choose one of the Beatdown lists for the opponent.
+
+Hover over an eligible monster to see **Attack**, **Attack Position**, **Defense Position**, or **Flip Summon**. With Debug Mode off, click your Deck once to show **Surrender**, then click it again to open the confirmation. Moving away from the Deck clears the offer.
+
+Vanguard includes three copies of **The Fiend Megacyber**. When the opponent controls at least two more monsters than you and you have an open Monster Zone, hover over Megacyber to see its Special Summon badge. Right-click to switch positions, then left-click to confirm. Hands overlap from the sixth card onward.
+
+## Developer checks
+
+The simulator uses Godot 4.7.2 and a workspace-local x86 Python worker that loads the installed Project Ignis engine. Python reads EDOPro's SQLite card data and Lua scripts in place. Godot sends commands through a loopback-only connection. The launcher keeps temporary data and logs in the workspace.
+
+### Windows launcher and UI check
+
+```powershell
+cscript.exe //NoLogo ".\Launch Simulator.vbs" /check
+```
+
+This opens the real Godot window with its output muted, drives the in-game controls through a full duel and rematch, captures screenshots, and exits. The renderer log is in `logs\godot.log`. The screenshot names start with `prototype-`.
+
+Use `/specialcheck` in place of `/check` to run the shorter muted Vanguard fixture. It checks Megacyber’s four-option right-click cycle, the Special Summon sound cue, and the animation into face-up Defense Position.
+
+### Field Spell graphics
+
+Vanguard includes one Geartown and one A Legendary Ocean. Existing artwork pairs such as Yami load from `.reference/k/duel/field`. The simulator prepares missing pairs in the background at duel setup. Each missing background or title is resolved separately in this order: original, custom, saved generated asset. The game continues on its normal board if a background is unavailable.
+
+The optional utility uses the same renderer as the game. Run it without `--card` for a catalog scan. The commands below show how to select individual cards or regenerate one.
+
+```powershell
+& .\.runtime\python-x86\tools\python.exe -B .\field_spell_assets.py --card 37694547 --card 295517
+& .\.runtime\python-x86\tools\python.exe -B .\field_spell_assets.py --card 37694547 --regenerate --title-only
+```
+
+Under `game/assets/field_spells`, use `custom/fie_ID.bmp` for a hand-made background and `custom/fie_ID_fe.bmp` for a title with BMP alpha or pure-green transparency. Generated titles use BMP alpha for smooth edges. The corresponding `generated` files are reusable and can be manually replaced. Explicit regeneration only replaces generated files, and skips slots with valid original or custom assets.
+
+To supply standalone art, place `ID.png`, `ID.jpg`, `ID.webp`, or `ID.bmp` in `artwork`. Otherwise, the renderer crops the installed card image. Optional `custom/ID.json` supports `artwork_rect` as normalized `[x, y, width, height]`, `scale`, `offset_x`, `offset_y`, `brightness`, `saturation`, `contrast`, `scanline_intensity`, `scanline_spacing`, and `opacity`. Title settings include `font`, `font_weight`, `primary`, `secondary`, `shadow`, `highlight`, and `outline`. Custom Field Spells use the same lookup once their metadata is available to the simulator.
+
+### Engine smoke test
+
+1. Open PowerShell and switch to the simulator workspace.
+
+   ```powershell
+   Set-Location C:\YugiohSim
+   ```
+
+2. Run the smoke test with the workspace-local 32-bit Python.
+
+   ```powershell
+   & .\.runtime\python-x86\tools\python.exe -B .\engine_test.py --trace .\logs\engine-smoke.json
+   ```
+
+   The default installation is `C:\Games\ProjectIgnis`. To point to another copy of the same resources, pass `--install 'D:\Path\To\ProjectIgnis'`. The test checks the DLL hash before loading it. An EDOPro update that replaces the DLL requires revalidating the new binary.
+
+3. A passing run reports API 11.0, three modern scripts initialized, and a Player 0 win in five turns. The JSON trace records the deck order, seeds, engine prompts and responses, damage, result, and missing script filenames. The worker has a 60-second process timeout.
+
+The test uses Python's standard library. The workspace-local Python came from the official 32-bit CPython 3.13.17 NuGet package. If recreating the workspace, unpack that package under `.runtime\python-x86` so that its interpreter is at `.runtime\python-x86\tools\python.exe`. [CPython package](https://www.nuget.org/packages/pythonx86/3.13.17)
+
+### Spell and trap fixture
+
+From the same PowerShell session, run:
+
+```powershell
+& .\.runtime\python-x86\tools\python.exe -B .\engine_test.py --scenario effects --trace .\logs\engine-effects.json
+```
+
+The fixture runs two cases from the same deck orders. Mystical Space Typhoon targets one of two face-down cards. The chained Waboku resolves first and prevents 1,850 battle damage even after Typhoon destroys it. Passing on the chain allows the full damage. Both cases assert that the other set card stays on the field and stop at the start of turn 4.
+
+### Beatdown self-play
+
+```powershell
+& .\.runtime\python-x86\tools\python.exe -B .\engine_test.py --scenario beatdown --trace .\logs\beatdown.json
+```
+
+This plays five AI-vs-AI matches with early Normal Monster decks. Use `--seed 20261129` to vary the deck orders. Each paired matchup keeps the same shuffled deck order when the starting player switches. The optional trace includes the acting player's observation, offered choices, score contributions, response bytes, and result. Routine chain passes are counted without an individual decision entry.
+
+Run the policy and visibility regression tests with:
+
+```powershell
+& .\.runtime\python-x86\tools\python.exe -B -m unittest discover -s tests -v
+```
+
+[Engine inventory and compatibility report](ENGINE_STATUS.md)

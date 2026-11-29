@@ -1,0 +1,33 @@
+.reference/
+.runtime/
+__pycache__/
+logs/
+.godot/
+game/assets/field_spells/generated/
+
+# Backup archives
+*.zip
+*.rar
+*.7z
+*.bak
+
+# Python environments
+.venv/
+venv/
+.pytest_cache/
+
+# Temporary files
+*.tmp
+*.log
+
+# Local credentials
+.env
+.env.*
+*.pem
+*.key
+
+# Windows files
+Thumbs.db
+desktop.ini
+
+.restore/

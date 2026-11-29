@@ -1,0 +1,4492 @@
+extends Control
+
+const Connection = preload("res://duel_connection.gd")
+const ArenaBackdrop = preload("res://arena_backdrop.gd")
+const DuelArt = preload("res://duel_art.gd")
+const FieldSpellAssets = preload("res://field_spell_assets.gd")
+const DuelStats = preload("res://duel_stats.gd")
+const DuelTurnTimer = preload("res://duel_turn_timer.gd")
+const DuelInspector = preload("res://duel_inspector.gd")
+const DuelPhaseRail = preload("res://duel_phase_rail.gd")
+const DuelPileCount = preload("res://duel_pile_count.gd")
+const DuelDeckList = preload("res://duel_deck_list.gd")
+const DuelPileStack = preload("res://duel_pile_stack.gd")
+const DuelEffects = preload("res://duel_effects.gd")
+const DuelCursor = preload("res://duel_cursor.gd")
+const DuelActionHelp = preload("res://duel_action_help.gd")
+const DuelPrompt = preload("res://duel_prompt.gd")
+const StoneField = preload("res://stone_field.gdshader")
+const SETTINGS_PATH := "user://settings.cfg"
+const FIELD_REGION := Rect2(0, 0, 570, 600)
+# Centers of the painted openings in the original field bitmap, by player.
+const SIDE_WELL_CENTERS := {
+	"field": [Vector2(59.5, 360), Vector2(530.5, 240)],
+	"grave": [Vector2(530.5, 360), Vector2(59.5, 240)],
+	"deck": [Vector2(530.5, 460), Vector2(59.5, 140)],
+	"extra": [Vector2(59.5, 460), Vector2(530.5, 140)],
+}
+const FIELD_WIDTH_RATIO := 0.92
+const DUEL_DOCK_MARGIN := 4.0
+const BANISH_CENTERS := [Vector2(530.5, 300), Vector2(59.5, 300)]
+const BANISH_MARKER_SIZE := Vector2(62, 32)
+const CARD_HOVER_GLOW := Color(1.16, 1.16, 1.16)
+const GRAVE_WELL_SIZE := Vector2(67, 91)
+const GRAVE_WELL_OPENING := Rect2(7, 7, 52, 75)
+const FIELD_WELL_HALF_WIDTH := 25.0
+const DECK_WELL_HALF_HEIGHT := 36.0
+const FIELD_CARD_WIDTH_SCALE := 0.97
+const FIELD_CARD_SCALE := 0.86
+const CARD_ASPECT := 59.0 / 86.0
+const CHANGE_OF_HEART := 4031928
+const SWORDS_OF_REVEALING_LIGHT := 72302403
+const FIELD_CARD_PADDING := Vector2(6, 4)
+const CARD_CAPTION_GAP := 2
+const BOARD_BUTTON_STATES := ["normal", "hover", "pressed", "hover_pressed", "disabled", "focus"]
+const HAND_GAP := 16
+const HAND_LIFT := 37.0
+const HAND_HOVER_GUTTER := 5.0
+const HAND_CARD_SIZE := Vector2(112, 160) * 1.10 + Vector2(0, HAND_LIFT)
+const PACKED_HAND_WIDTH := HAND_CARD_SIZE.x * 5.5
+const PLAYER_HAND_AREA := Rect2(30, 496, 510, 104)
+const OPPONENT_HAND_AREA := Rect2(30, 0, 510, 102)
+const ACTION_BADGE_SCALE := 0.62
+const CLASSIC_BADGE_SCALE := 0.72
+const IVORY := Color("#eee9d9")
+const MUTED := Color("#9aaaa3")
+const GOLD := Color("#e3bd7d")
+const GREEN := Color("#92d2be")
+const PANEL := Color("#102124")
+const DEEP := Color("#0d191b")
+const BORDER := Color("#324946")
+const ACTIONS := {
+	"normal_summon": "Normal Summon", "set_monster": "Set in Defense",
+	"special_summon": "Special Summon",
+	"activate": "Activate", "set_spell_trap": "Set Spell / Trap",
+	"pass_chain": "Pass",
+	"tribute_summon": "Tribute Summon", "tribute_set": "Tribute Set",
+	"reposition": "Change Position",
+	"battle_phase": "Battle Phase", "main_phase_2": "Main Phase 2", "end_phase": "End Turn",
+	"place": "Place Monster", "attack_target": "Attack Target", "discard": "Discard",
+	"tribute": "Tribute", "finish_selection": "Confirm",
+	"yes": "Yes", "no": "No",
+	"summon_attack": "Attack Position", "summon_defense": "Defense Position",
+	"summon_set_attack": "Face-down Attack", "summon_set_defense": "Face-down Defense",
+}
+const PHASE_ACTIONS := ["battle_phase", "main_phase_2", "end_phase"]
+const PHASE_COMMANDS := {"battle": "battle_phase", "main2": "main_phase_2", "end": "end_phase"}
+const PHASE_LABELS := {"draw": "DRAW", "standby": "STANDBY", "main": "MAIN 1",
+	"battle": "BATTLE", "main2": "MAIN 2", "end": "END"}
+const SLOT_ACTIONS := ["place", "attack_target", "effect_target", "equip_target", "grave_target", "tribute",
+	"untribute", "discard", "reposition", "hand_to_deck_target", "select_toggle", "unselect_toggle"]
+const EFFECT_TARGET_ACTIONS := ["effect_target", "equip_target", "grave_target", "effect_group"]
+const GROUP_ACTIONS := ["tribute_group", "discard_group", "effect_group", "hand_to_deck_group"]
+const DEBUG_ACTIONS := ["debug_enable", "debug_disable", "debug_deck", "debug_grave",
+	"debug_take_card", "debug_close_pile", "debug_coin_heads", "debug_coin_tails"]
+const PRIMARY_BADGES := {"normal_summon": "summon", "tribute_summon": "summon", "activate": "activate"}
+const SET_ACTIONS := ["set_monster", "tribute_set", "set_spell_trap"]
+
+var connection := Connection.new()
+var body: VBoxContainer
+var screen_margins: MarginContainer
+var menu_header: VBoxContainer
+var menu_row: HBoxContainer
+var screen_frame: VBoxContainer
+var control_buttons: GridContainer
+var reserved_button_slots: Array[Control] = []
+var duel_details: VBoxContainer
+var back_button: Button
+var options_button: Button
+var options_dialog: PopupPanel
+var step_schedule := 0
+var debug_button: Button
+var inspector := DuelInspector.new()
+var decision_row: HBoxContainer
+var card_menu: PanelContainer
+var prompt_window: DuelPrompt
+var effect_target_clicked_at := -1
+var spell_activation_clicked_at := -1
+var set_activation_clicked_at := -1
+var monster_placement_clicked_at := -1
+var flip_summon_clicked_at := -1
+var flip_effect_ready_at := -1
+var battle_destruction_ready := {}
+var battle_preview_shakes := {}
+var deck_list: DuelDeckList
+var pile_list: DuelDeckList
+var pile_list_kind := ""
+var pile_list_seat := 0
+var special_summon_clicked_at := -1
+var fusion_material_notice := false
+var fusion_mark_started := {}
+var fusion_position_ready_at := -1
+var instructions: Label
+var overlay: Control
+var snapshot: Dictionary = {}
+var deck_options: Array = []
+var selected_location: Array = []
+var selected_group: Array = []
+var previewed_discards: Array[int] = []
+var placement_tributes: Array = []
+var selected_card = null
+var deck_indices := [1, 2]
+var pending := false
+var sent_at := 0
+var frame_number := 0
+var notice := ""
+var images := {}
+var card_back: Texture2D
+var duel_cursor := DuelCursor.new()
+var active_badge := ""
+var field_cursor := ""
+var hovered_action_art: TextureRect
+var surrender_armed := false
+var surrender_requested := false
+var stat_glyphs := {}
+# Presentation-only stat timelines survive rebuilding the board for a new prompt.
+var active_stat_changes: Dictionary = {}
+var stat_animation_serial := 0
+var action_badge := TextureRect.new()
+var action_help := DuelActionHelp.new()
+var badge_textures := {}
+var hovered_tile: Button
+var hovered_location: Array = []
+var hovered_choice := 0
+var automatic_placement := true
+var attack_ready := {}
+var damage_cost_landed_at := -1
+var selected_attacker := -1
+var attack_clicked_at := -1
+var direct_attack_art: TextureRect
+var direct_unhighlight_at := -1
+var preferred_summon_position := ""
+var duel_art := DuelArt.new()
+var effects := DuelEffects.new()
+var board_surface: TextureRect
+var board_texture: Texture2D
+var field_boards := {}
+var field_titles := {}
+var field_assets := FieldSpellAssets.new()
+var field_side_wells := Image.load_from_file("res://assets/field_side_wells.png")
+var field_asset_tasks := {}
+var displayed_field_code := -1
+var displayed_field: Texture2D
+var phase_rail: DuelPhaseRail
+var playing_animation := false
+var lp_meters := {}
+var displayed_lp := [8000, 8000]
+var last_strike_points := {}
+var battle_damage_ready_at := -1
+var battle_reveal_ready_at := -1
+var battle_flip_ready_at := -1
+var battle_flip_departure_at := -1
+var battle_flip_resolved := false
+var hidden_battle_caption := Vector3i(-1, -1, -1)
+var tab_boost := false
+signal game_speed_changed(multiplier: float)
+var last_battle_reveal := Vector2i(-1, -1)
+var hand_strip: Control
+var opposing_hand_strip: Control
+var displayed_decks := [40, 40]
+var displayed_extra := [0, 0]
+var deck_meters := {}
+var grave_meters := {}
+var extra_meters := {}
+var banish_markers := {}
+var displayed_grave_tops := {}
+var displayed_grave_cards: Array = [[], []]
+var displayed_banished_cards: Array = [[], []]
+var pile_art := {}
+
+# The automated UI check uses the same pressed signals as the visible controls.
+var ui_buttons := {}
+var smoke_mode := false
+
+
+func _ready() -> void:
+	smoke_mode = "--smoke" in OS.get_cmdline_user_args()
+	if smoke_mode:
+		AudioServer.set_bus_mute(0, true)
+	if not smoke_mode:
+		var settings := ConfigFile.new()
+		if settings.load(SETTINGS_PATH) == OK:
+			automatic_placement = bool(settings.get_value("duel", "automatic_placement", true))
+			effects.sword_speed = clampf(float(settings.get_value("duel", "sword_speed", 1.0)), 0.5, 1.5)
+			effects.hand_speed = clampf(float(settings.get_value("duel", "hand_speed", DuelEffects.DEFAULT_HAND_SPEED)), 0.5, 1.5)
+			effects.phase_speed = snappedf(clampf(float(settings.get_value("duel", "phase_speed", 1.0)), 1.0, 2.0), 0.5)
+			set_game_speed(snappedf(clampf(float(settings.get_value("duel", "game_speed", 1.0)), 1.0, 5.0), 0.05))
+	card_back = texture_at(ProjectSettings.globalize_path("res://assets/card_back.png"))
+	add_child(duel_cursor)
+	duel_cursor.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	get_window().mouse_exited.connect(disarm_surrender)
+	var font_key := Color("#8db328")
+	stat_glyphs = {
+		"white": duel_art.bitmap("font/duel_fontm", font_key),
+		"blue": duel_art.bitmap("font/duel_fontm_b", font_key),
+		"red": duel_art.bitmap("font/duel_fontm_r", font_key),
+	}
+	board_texture = field_texture(0, false)
+	for name in ["summon", "set", "activate", "special-attack", "special-defense"]:
+		badge_textures[name] = texture_at(ProjectSettings.globalize_path("res://assets/action-%s.png" % name))
+	action_badge.name = "CardActionBadge"
+	action_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	action_badge.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	action_badge.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	action_badge.z_index = 5
+	action_badge.hide()
+	add_child(action_badge)
+	add_child(action_help)
+	get_window().min_size = Vector2i(1010, 640)
+	var backdrop := ArenaBackdrop.new()
+	add_child(backdrop)
+	backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	screen_margins = MarginContainer.new()
+	add_child(screen_margins)
+	screen_margins.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	padding(screen_margins, 30, 22)
+	screen_frame = column(screen_margins, 14)
+	menu_header = column(screen_frame, 14)
+	menu_row = row(menu_header, 16)
+	menu_row.custom_minimum_size.y = 52
+	var nameplate := column(menu_row, 2)
+	title(nameplate, "Yu-Gi-Oh! Simulator", 30)
+	label_item(nameplate, "Single-player duel room", 14, MUTED)
+	spacer(menu_row)
+	control_buttons = GridContainer.new()
+	control_buttons.columns = 3
+	control_buttons.add_theme_constant_override("h_separation", 7)
+	control_buttons.add_theme_constant_override("v_separation", 7)
+	menu_row.add_child(control_buttons)
+	back_button = button_item(control_buttons, "Deck Menu", func(): send({"command": "menu"}))
+	back_button.hide()
+	options_button = button_item(control_buttons, "Options", show_options)
+	debug_button = button_item(control_buttons, "Debug Mode", func():
+		act(find_action("debug_disable" if bool(snapshot.debug_mode) else "debug_enable")))
+	debug_button.toggle_mode = true
+	debug_button.hide()
+	for button in [back_button, options_button, debug_button]:
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	for index in range(3):
+		var slot := Control.new()
+		slot.custom_minimum_size = Vector2(70, back_button.custom_minimum_size.y)
+		slot.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		slot.hide()
+		control_buttons.add_child(slot)
+		reserved_button_slots.append(slot)
+	menu_header.add_child(rule())
+	duel_details = column(screen_frame, 4)
+	duel_details.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	duel_details.z_index = 5
+	duel_details.hide()
+	instructions = label_item(duel_details, "", 13, IVORY)
+	instructions.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	instructions.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	instructions.add_theme_color_override("font_shadow_color", Color("#0a121a"))
+	instructions.add_theme_constant_override("shadow_offset_y", 2)
+	instructions.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	decision_row = row(duel_details, 6)
+	decision_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	decision_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	body = column(screen_frame, 14)
+	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	add_child(inspector)
+	inspector.setup(duel_art)
+	inspector.hide()
+	show_waiting("Preparing the duel engine…")
+	effects.art_source = duel_art
+	add_child(effects)
+	effects.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	effects.z_index = 3
+	if smoke_mode:
+		effects.test_playback_scale = 0.46
+
+	add_child(connection)
+	connection.received.connect(receive)
+	connection.failed.connect(connection_failed)
+	connection.start()
+	if smoke_mode:
+		var check = load("res://playtest_check.gd").new()
+		add_child(check)
+		check.start(self)
+
+
+func _input(event: InputEvent) -> void:
+	if event is InputEventKey:
+		if event.keycode == KEY_TAB and not event.echo:
+			if event.pressed and not has_speed_modifier(event):
+				tab_boost = true
+				DuelAnimationClock.set_speed(5.0 / effects.game_speed)
+				get_viewport().set_input_as_handled()
+			elif tab_boost:
+				stop_tab_boost()
+				get_viewport().set_input_as_handled()
+		elif tab_boost and has_speed_modifier(event):
+			stop_tab_boost()
+	if not duel_cursor.active:
+		return
+	if event is InputEventMouseMotion:
+		action_help.pointer_moved(event.position)
+	if event is InputEventMouseMotion and surrender_armed:
+		var pile := ui_buttons.get("deck:0") as Control
+		if pile == null or not pile.get_global_rect().has_point(event.position):
+			disarm_surrender()
+	if event is InputEventMouseButton and event.pressed and event.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]:
+		var point: Vector2 = duel_cursor.get_global_transform_with_canvas().affine_inverse() * event.position
+		duel_cursor.click(point)
+		if event.button_index == MOUSE_BUTTON_LEFT and browse_pile_around_overlay(event.position):
+			get_viewport().set_input_as_handled()
+			return
+		if (event.button_index == MOUSE_BUTTON_RIGHT and not pending and not playing_animation and not is_instance_valid(deck_list)
+				and not is_instance_valid(pile_list)
+				and (not is_instance_valid(prompt_window) or prompt_window.mode == DuelPrompt.Mode.NOTICE)):
+			var finish := find_action("finish_selection")
+			if finish.is_empty():
+				finish = find_action("cancel_selection")
+			if not finish.is_empty():
+				act(finish)
+				get_viewport().set_input_as_handled()
+
+
+func has_speed_modifier(event: InputEventKey) -> bool:
+	return event.alt_pressed or event.ctrl_pressed or event.shift_pressed or event.meta_pressed \
+		or event.keycode in [KEY_ALT, KEY_CTRL, KEY_SHIFT, KEY_META]
+
+
+func stop_tab_boost() -> void:
+	if tab_boost:
+		tab_boost = false
+		DuelAnimationClock.set_speed(1.0)
+		set_game_speed(1.0)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		stop_tab_boost()
+
+
+func sync_duel_cursor() -> void:
+	var shape := field_cursor
+	if not active_badge.is_empty():
+		shape = active_badge
+	if surrender_armed:
+		shape = "surrender"
+	duel_cursor.set_context(shape)
+
+
+func _process(_delta: float) -> void:
+	for code in field_asset_tasks.keys():
+		var task := int(field_asset_tasks[code])
+		if WorkerThreadPool.is_task_completed(task):
+			WorkerThreadPool.wait_for_task_completion(task)
+			field_asset_tasks.erase(code)
+	if direct_unhighlight_at >= 0 and DuelAnimationClock.now_usec() >= direct_unhighlight_at:
+		direct_unhighlight_at = -1
+		clear_card_highlight(direct_attack_art)
+	if action_badge.visible:
+		position_card_badge(get_local_mouse_position())
+	if pending and Time.get_ticks_msec() - sent_at > 15000:
+		connection.stop_with_error("The duel engine did not answer. Close and reopen the simulator.")
+	if surrender_requested and not pending and not playing_animation:
+		surrender_requested = false
+		if not snapshot.is_empty() and snapshot.result == null and not bool(snapshot.debug_mode):
+			send({"command": "surrender"})
+
+
+func send(request: Dictionary) -> void:
+	if pending or playing_animation:
+		return
+	if is_instance_valid(deck_list):
+		deck_list.hide()
+		deck_list.queue_free()
+		deck_list = null
+	action_help.dismiss()
+	if is_instance_valid(prompt_window) and prompt_window.mode == DuelPrompt.Mode.NOTICE and request.get("command") == "act":
+		prompt_window.dismiss_notice()
+	else:
+		close_prompt_window()
+	duel_details.hide()
+	pending = true
+	disable_phase_choices()
+	clear_card_badge()
+	clear_field_cursor()
+	sent_at = Time.get_ticks_msec()
+	connection.send(request)
+
+
+func receive(message: Dictionary) -> void:
+	pending = false
+	for card in message.get("field_assets", []):
+		prepare_field_assets(card)
+	if str(message.get("type", "")) in ["duel", "menu"]:
+		selected_group.clear()
+	if str(message.get("type", "")) == "duel" and not snapshot.is_empty():
+		var visual_events: Array = placement_tributes + message.get("visual_events", [])
+		placement_tributes.clear()
+		playing_animation = true
+		if (message.prompt != null and not visual_events.is_empty()
+				and visual_events.front().type == "tribute"
+				and visual_events.all(func(event): return event.type == "tribute" or event.get("lost_equip_target", false))
+				and (int(message.prompt.kind) == 19 or message.prompt.actions.any(
+					func(choice): return choice.action == "place" and int(choice.location[1]) == 4))):
+			# Preserve the field across both the position and zone prompts so the summon can overlap the tribute.
+			playing_animation = false
+			placement_tributes = visual_events
+			snapshot.prompt = message.prompt
+			notice = ""
+			frame_number += 1
+			if not try_preferred_summon_position() and not try_automatic_placement():
+				show_tribute_placement()
+			return
+		if not visual_events.is_empty():
+			await play_visual_events(visual_events)
+			if visual_events.back().type == "discard" and message.prompt != null and message.prompt.actions.any(
+					func(choice): return choice.action in EFFECT_TARGET_ACTIONS):
+				await get_tree().create_timer(0.333 * effects.playback_scale).timeout
+		previewed_discards.clear()
+		animate_stat_changes(message.board)
+		if message.prompt != null and int(message.prompt.kind) == 16 and message.prompt.actions.any(
+				func(choice): return choice.action == "pass_chain"):
+			await get_tree().create_timer(DuelEffects.CHAIN_OFFER_DELAY * effects.playback_scale).timeout
+		playing_animation = false
+		if not connection.running:
+			return
+	frame_number += 1
+	match str(message.get("type", "")):
+		"menu":
+			fusion_material_notice = false
+			fusion_mark_started.clear()
+			fusion_position_ready_at = -1
+			for seat in range(2):
+				effects.discard_pending_damage(seat)
+			damage_cost_landed_at = -1
+			displayed_field_code = -1
+			previewed_discards.clear()
+			preferred_summon_position = ""
+			effect_target_clicked_at = -1
+			spell_activation_clicked_at = -1
+			set_activation_clicked_at = -1
+			monster_placement_clicked_at = -1
+			flip_summon_clicked_at = -1
+			flip_effect_ready_at = -1
+			special_summon_clicked_at = -1
+			surrender_requested = false
+			close_prompt_window()
+			effects.sfx.stop_all()
+			deck_options = message.decks
+			snapshot = {}
+			displayed_grave_tops.clear()
+			effects.clear_chain_links()
+			attack_ready.clear()
+			selected_attacker = -1
+			last_strike_points.clear()
+			battle_damage_ready_at = -1
+			battle_destruction_ready.clear()
+			battle_preview_shakes.clear()
+			battle_reveal_ready_at = -1
+			battle_flip_ready_at = -1
+			battle_flip_departure_at = -1
+			battle_flip_resolved = false
+			hidden_battle_caption = Vector3i(-1, -1, -1)
+			last_battle_reveal = Vector2i(-1, -1)
+			notice = ""
+			render_menu()
+		"duel":
+			if not bool(message.get("in_damage_step", false)):
+				hidden_battle_caption = Vector3i(-1, -1, -1)
+			snapshot = message
+			if fusion_prompt().get("stage") != "materials":
+				fusion_mark_started.clear()
+			notice = ""
+			refresh_attack_markers()
+			if try_preferred_summon_position() or try_automatic_placement():
+				return
+			render_duel()
+			show_effect_prompt()
+			if snapshot.prompt == null and snapshot.result == null:
+				schedule_duel_step()
+		"error":
+			previewed_discards.clear()
+			attack_clicked_at = -1
+			effect_target_clicked_at = -1
+			spell_activation_clicked_at = -1
+			set_activation_clicked_at = -1
+			monster_placement_clicked_at = -1
+			flip_summon_clicked_at = -1
+			flip_effect_ready_at = -1
+			special_summon_clicked_at = -1
+			preferred_summon_position = ""
+			notice = str(message.message)
+			if bool(message.fatal) or snapshot.is_empty():
+				show_waiting(notice, true)
+			elif not placement_tributes.is_empty():
+				show_tribute_placement()
+			else:
+				render_duel()
+				show_effect_prompt()
+
+
+func schedule_duel_step() -> void:
+	var expected_frame := frame_number
+	var delay := (0.01 if smoke_mode else 0.24) / effects.game_speed
+	step_schedule += 1
+	var scheduled := step_schedule
+	get_tree().create_timer(delay).timeout.connect(func():
+		if (step_schedule == scheduled and frame_number == expected_frame and not surrender_requested
+				and not is_instance_valid(prompt_window)):
+			send({"command": "step"}))
+
+
+func connection_failed(message: String) -> void:
+	pending = false
+	show_waiting(message)
+	if smoke_mode:
+		push_error(message)
+		get_tree().quit(2)
+
+
+func show_tribute_placement() -> void:
+	for choice in legal_actions():
+		if str(choice.action) != "place" or int(choice.location[1]) != 4:
+			continue
+		var tile: Button = ui_buttons.get(tribute_key(choice.location))
+		if tile != null:
+			show_placement_mark(tile)
+	update_actions()
+
+
+func play_visual_events(events: Array) -> void:
+	close_card_menu()
+	clear_children(decision_row)
+	disable_phase_choices()
+	var presented_event := -1
+	var effect_destroy_end := 0
+	var tribute_end := 0
+	var deck_send_end := 0
+	var fusion_transfer_end := 0
+	var started_timers := {}
+	var banish_targets := {}
+	var fusion_order := {}
+	var next_fusion_mark_at := -1
+	for event in events:
+		if event.type == "banish" and int(event.location) == 4:
+			banish_targets[Vector2i(int(event.player), int(event.slot))] = false
+	for event_index in range(events.size()):
+		if event_index == presented_event or event_index < maxi(
+				maxi(effect_destroy_end, tribute_end), maxi(deck_send_end, fusion_transfer_end)):
+			continue
+		var event: Dictionary = events[event_index]
+		var seat := int(event.player)
+		var tile: Control = ui_buttons.get("field:%d:%d" % [seat, int(event.get("slot", -1))])
+		match str(event.type):
+			"duel_start":
+				phase_rail.set_phase("", seat)
+				await effects.show_duel_start()
+			"fusion_marks_out":
+				fusion_order.clear()
+				var last_mark_started := -1
+				for index in range(event.locations.size()):
+					var location: Array = event.locations[index]
+					var source := effect_target_art(location)
+					if source != null:
+						fusion_order[source] = index
+						last_mark_started = maxi(last_mark_started, int(fusion_mark_started.get(fusion_mark_key(location), -1)))
+				next_fusion_mark_at = last_mark_started + roundi((DuelEffects.FUSION_MARK_IN
+					+ DuelEffects.FUSION_MARK_READY_HOLD) * effects.playback_scale * 1000000.0) if last_mark_started >= 0 else -1
+				if not events.slice(event_index + 1).any(func(item): return item.type == "fusion_to_grave"):
+					await wait_until_animation_time(next_fusion_mark_at)
+					for source in fusion_order:
+						await effects.fade_fusion_mark(source)
+					await get_tree().create_timer(DuelEffects.FUSION_TRANSFER_LEAD * effects.playback_scale).timeout
+			"fusion_to_grave":
+				fusion_transfer_end = event_index + 1
+				while fusion_transfer_end < events.size() and events[fusion_transfer_end].type == "fusion_to_grave":
+					fusion_transfer_end += 1
+				next_fusion_mark_at = await animate_fusion_transfers(
+					events.slice(event_index, fusion_transfer_end), fusion_order, next_fusion_mark_at)
+			"fusion_scene":
+				var materials: Array[Texture2D] = []
+				for card in event.materials:
+					if card != null:
+						materials.append(card_texture(card))
+				if event.card != null:
+					await effects.show_fusion_scene(materials, card_texture(event.card), board_surface.size.x)
+				fusion_material_notice = false
+				fusion_position_ready_at = DuelAnimationClock.now_usec() + roundi(3 * DuelEffects.FIELD_VIDEO_FRAME
+					* effects.playback_scale * 1000000.0)
+			"turn":
+				clear_attack_markers()
+				phase_rail.set_phase("", phase_rail.seat)
+				await effects.show_turn(seat, effects.center_of(board_surface), phase_rail.swap_turn.bind(seat, effects))
+				while phase_rail.swapping:
+					await get_tree().process_frame
+			"phase":
+				var phase := str(event.phase)
+				if phase == "draw":
+					await effects.wait_for_draw_phase()
+				if phase != "battle":
+					clear_attack_markers()
+				if phase == "battle" and str(snapshot.phase[0]) != "battle":
+					last_strike_points.clear()
+				if phase == "battle":
+					for slot in event.get("attack_slots", []):
+						var ready_tile: Control = ui_buttons.get("field:%d:%d" % [seat, int(slot)])
+						if ready_tile != null:
+							add_attack_marker(ready_tile, seat)
+				phase_rail.set_phase(phase, seat)
+				var start_timer := Callable()
+				if phase == "end" and event_index + 1 < events.size() and events[event_index + 1].type == "swords_tick":
+					start_timer = func():
+						var index := event_index + 1
+						while index < events.size() and events[index].type == "swords_tick":
+							started_timers[index] = start_swords_tick(events[index])
+							index += 1
+				await effects.show_banner(phase, seat, effects.center_of(board_surface), start_timer)
+			"swords_tick":
+				var timer: DuelTurnTimer = started_timers[event_index] if started_timers.has(event_index) else start_swords_tick(event)
+				while is_instance_valid(timer) and timer.animating:
+					await get_tree().process_frame
+			"draw":
+				instructions.text = "Drawing cards…"
+				var next_is_draw: bool = event_index + 1 < events.size() and events[event_index + 1].type == "draw"
+				await animate_draw(event, seat, next_is_draw)
+			"deck_top":
+				set_deck_top(seat, event.card)
+			"add_to_hand":
+				await animate_add_to_hand(event, seat)
+			"grave_rise":
+				await animate_grave_rise(event, seat)
+			"grave_departure":
+				await animate_grave_departure(event, seat)
+			"hand_reveal":
+				await animate_hand_reveal(event, seat)
+			"hand_show", "hand_conceal":
+				await animate_hand_visibility(event, seat)
+				if event.type == "hand_show" and event_index + 1 < events.size():
+					var next: Dictionary = events[event_index + 1]
+					if next.type in ["hand_conceal", "hand_to_deck"] and int(next.player) == seat:
+						await get_tree().create_timer(0.40 * effects.playback_scale).timeout
+			"hand_to_deck":
+				await animate_hand_to_deck(event, seat)
+			"deck_shuffle":
+				await animate_deck_shuffle(seat, int(event.count))
+			"opposing_deck_order":
+				var hidden: Array = []
+				hidden.resize(int(event.count))
+				var panel := open_deck_card_list(hidden, {"seat": seat, "ordering": true, "interactive": false})
+				await panel.show_private_order()
+			"deck_to_grave", "banish":
+				if is_deck_send(event):
+					deck_send_end = event_index + 1
+					while deck_send_end < events.size() and is_deck_send(events[deck_send_end]):
+						deck_send_end += 1
+					await animate_deck_sends(events.slice(event_index, deck_send_end))
+				else:
+					await animate_banish(event, bool(banish_targets.get(Vector2i(seat, int(event.slot)), false)))
+			"banish_count":
+				remove_banished_list_card(seat, int(event.slot))
+				set_banish_count(seat, int(event.count))
+			"deck_reveal":
+				var next: Dictionary = events[event_index + 1] if event_index + 1 < events.size() else {}
+				var followed_by_draw: bool = next.get("type") == "draw" and int(next.player) == seat
+				await reveal_deck_top(seat, event.card, followed_by_draw)
+			"summon":
+				await present_summon(event)
+			"discard":
+				instructions.text = "Discarding to the Graveyard…"
+				var preview := previewed_discards.find(int(event.card.id)) if seat == 0 else -1
+				if preview >= 0:
+					previewed_discards.remove_at(preview)
+					advance_grave_pile(event)
+				else:
+					await animate_discard(event, seat)
+				if not effects.pending_damage.is_empty():
+					damage_cost_landed_at = DuelAnimationClock.now_usec()
+			"random_hand_selection":
+				await animate_random_hand_selection(seat, event.slots)
+			"spell_arrive", "spell_activate", "spell_to_grave":
+				await animate_spell(event, seat)
+			"backrow_transfer":
+				await animate_backrow_transfer(event)
+			"field_scene":
+				await animate_field_scene(event)
+			"effect_targets", "hand_selection":
+				await animate_effect_targets(event.locations, event.type == "hand_selection", banish_targets)
+			"equip":
+				await animate_equip(event)
+			"monster_activate":
+				await animate_monster_activation(event, seat)
+			"chain_links":
+				var links: Array[Dictionary] = []
+				for link in event.links:
+					var source := effect_target_art([int(link.player), int(link.location), int(link.slot)])
+					if source != null:
+						links.append({"link": int(link.link), "center": effects.center_of(source), "size": effect_card_size(source)})
+				await effects.show_chain_links(links)
+			"chain_negate":
+				var source := effect_target_art([seat, int(event.location), int(event.slot)])
+				if source != null:
+					await effects.show_chain_negation(effects.center_of(source), effect_card_size(source))
+			"chain_link_exit":
+				await effects.hide_resolving_chain_link(int(event.link))
+			"chain_clear":
+				effects.clear_chain_links()
+			"coin_toss":
+				await animate_coin_toss(event)
+			"lp_cost":
+				await animate_life_change(event, seat, false, Callable(), DuelEffects.LP_COST_HOLD)
+				await get_tree().create_timer(DuelEffects.LP_COST_PROMPT_GAP * effects.playback_scale).timeout
+			"return_to_hand":
+				instructions.text = "Returning a monster to the hand…"
+				await animate_return_to_hand(event, tile)
+			"control_transfer":
+				if event_index + 1 < events.size():
+					var next: Dictionary = events[event_index + 1]
+					if next.type == "spell_to_grave" and int(next.player) == seat and int(next.card.id) == CHANGE_OF_HEART:
+						presented_event = event_index + 1
+						await animate_spell(next, seat)
+				await animate_control_transfer(event, tile)
+			"effect_destroy":
+				effect_destroy_end = event_index + 1
+				while (effect_destroy_end < events.size() and events[effect_destroy_end].type == "effect_destroy"
+						and events[effect_destroy_end].get("resolution") == event.get("resolution")):
+					effect_destroy_end += 1
+				var destroyed := events.slice(event_index, effect_destroy_end)
+				var burn: Dictionary = {}
+				if effect_destroy_end < events.size():
+					var next: Dictionary = events[effect_destroy_end]
+					if (next.type == "life_change" and next.get("resolution") != null
+							and next.resolution == event.get("resolution")):
+						burn = next
+						effect_destroy_end += 1
+				var departing_spell: Dictionary = {}
+				if effect_destroy_end < events.size():
+					var next: Dictionary = events[effect_destroy_end]
+					if next.type == "spell_to_grave" and event.get("source_spell") == [next.player, next.slot, next.card.id]:
+						departing_spell = next
+						presented_event = effect_destroy_end
+				await animate_effect_destruction(destroyed, departing_spell, burn)
+			"attack":
+				instructions.text = "Resolving battle…"
+				damage_cost_landed_at = -1
+				battle_destruction_ready.clear()
+				battle_preview_shakes.clear()
+				last_battle_reveal = Vector2i(-1, -1)
+				battle_flip_ready_at = -1
+				battle_flip_departure_at = -1
+				battle_flip_resolved = false
+				hidden_battle_caption = Vector3i(-1, -1, -1)
+				var target_seat := int(event.target_player)
+				var direct: bool = event.target_slot == null
+				var target_slot := 2 if direct else int(event.target_slot)
+				var target: Control = ui_buttons.get("field:%d:%d" % [target_seat, target_slot])
+				if tile == null or target == null:
+					continue
+				var start := field_card_center(tile)
+				var finish := direct_attack_point(target_seat) if direct else field_card_center(target)
+				last_strike_points = {Vector2i(seat, int(event.slot)): start}
+				if not direct:
+					last_strike_points[Vector2i(target_seat, target_slot)] = finish
+				var marker := tile.get_node_or_null("AttackSword") as Control
+				var initial_angle := float(marker.get("aim_angle")) if marker != null else (0.0 if seat == 0 else PI)
+				var redirected := bool(event.get("redirected", false))
+				var elapsed := (DuelAnimationClock.now_usec() - attack_clicked_at) / 1000000.0 \
+					if seat == 0 and attack_clicked_at >= 0 and not redirected else 0.0
+				attack_clicked_at = -1
+				var target_art := target.find_child("CardArt", true, false) as TextureRect
+				var target_span := maxf(target_art.size.x, target_art.size.y) if not direct and target_art != null else 0.0
+				await effects.strike(start, finish, direct, elapsed, initial_angle, marker, target_span,
+					seat == 1, minf(tile.size.x, maxf(1.0, tile.size.y - 16.0)), redirected)
+				var impact_end := DuelAnimationClock.now_usec()
+				battle_damage_ready_at = impact_end + roundi(DuelEffects.BATTLE_DAMAGE_DELAY * effects.playback_scale * 1000000.0)
+				battle_reveal_ready_at = -1 if direct else impact_end + roundi(DuelEffects.BATTLE_REVEAL_DELAY * effects.playback_scale * 1000000.0)
+			"reveal":
+				last_battle_reveal = Vector2i(seat, int(event.slot))
+				if battle_reveal_ready_at >= 0 and bool(event.get("battle_flip", false)):
+					battle_reveal_ready_at += roundi(DuelEffects.BATTLE_FLIP_REVEAL_LEAD * effects.playback_scale * 1000000.0)
+				while DuelAnimationClock.now_usec() < battle_reveal_ready_at:
+					await get_tree().process_frame
+				battle_reveal_ready_at = -1
+				await animate_position(event, tile)
+				battle_damage_ready_at = DuelAnimationClock.now_usec() + roundi(DuelEffects.BATTLE_REVEAL_SETTLE * effects.playback_scale * 1000000.0)
+				battle_flip_ready_at = DuelAnimationClock.now_usec() + roundi(
+					DuelEffects.BATTLE_FLIP_ACTIVATION_DELAY * effects.playback_scale * 1000000.0)
+			"battle_defender_survived":
+				if last_battle_reveal == Vector2i(seat, int(event.slot)) and battle_damage_ready_at >= 0:
+					battle_damage_ready_at += roundi(DuelEffects.DEFENSE_SWEEP_EXTRA_REVEAL_GAP * effects.playback_scale * 1000000.0)
+				await wait_for_battle_result()
+				var defender := effect_target_art([seat, 4, event.slot])
+				if defender != null:
+					await effects.show_defense_sweep(effects.center_of(defender), effect_card_size(defender))
+				await get_tree().create_timer(DuelEffects.DEFENSE_SWEEP_SETTLE * effects.playback_scale).timeout
+			"battle_no_damage":
+				await get_tree().create_timer(DuelEffects.DEFENSE_NO_DAMAGE_HOLD * effects.playback_scale).timeout
+			"battle_damage_preview":
+				await wait_for_battle_result()
+				var anchor := damage_anchor(event)
+				var on_appearance := Callable()
+				var location = event.get("damage_location")
+				if location != null:
+					var key := Vector2i(int(location[0]), int(location[1]))
+					var damaged := effect_target_art([key.x, 4, key.y])
+					if damaged != null and damaged.texture != null and damaged.texture != card_back:
+						battle_preview_shakes[key] = true
+						on_appearance = effects.shake_battle_card.bind(damaged, DuelEffects.FACE_UP_DAMAGE_SHAKE)
+				await effects.show_pending_damage(seat, int(event.amount), anchor, on_appearance)
+			"battle_damage_clear":
+				var hold := DuelEffects.PREVENTED_DAMAGE_HOLD * effects.playback_scale
+				if damage_cost_landed_at >= 0:
+					hold -= (DuelAnimationClock.now_usec() - damage_cost_landed_at) / 1000000.0
+				if hold > 0.0:
+					await get_tree().create_timer(hold).timeout
+				effects.discard_pending_damage(seat)
+			"position", "flip_summon":
+				await animate_position(event, tile)
+			"backrow_position":
+				var art := effect_target_art([seat, 8, event.slot])
+				if art != null:
+					var face := card_texture(event.card) if bool(event.face_up) else card_back
+					if face != null and art.texture != face:
+						if bool(event.face_up):
+							await effects.flip_set_backrow(art, face, -1)
+						else:
+							await effects.turn_card(art, face, art.rotation, 0.290, Callable(), 0.290, false)
+			"life_change":
+				var battle_damage: bool = bool(event.battle) and int(event.lp) < displayed_lp[seat]
+				var location = event.get("damage_location")
+				if battle_damage and location != null and battle_preview_shakes.has(Vector2i(int(location[0]), int(location[1]))):
+					await animate_life_change(event, seat, true)
+					var defeat_slot := int(event.get("defeat_slot", -1))
+					if defeat_slot >= 0:
+						battle_destruction_ready[Vector2i(seat, defeat_slot)] = DuelAnimationClock.now_usec() \
+							+ roundi(DuelEffects.FACE_UP_DAMAGE_FLASH_GAP * effects.playback_scale * 1000000.0)
+					continue
+				if battle_damage and event_index + 1 < events.size():
+					var next: Dictionary = events[event_index + 1]
+					if str(next.type) == "destroy" and bool(next.battle) and int(next.player) == seat:
+						presented_event = event_index + 1
+						await animate_battle_damage_and_destruction(event, next, seat)
+						continue
+				var survivor: TextureRect
+				var defeat_slot := int(event.get("defeat_slot", -1))
+				if battle_damage and defeat_slot >= 0:
+					var defeated := effect_target_art([seat, 4, defeat_slot])
+					if defeated != null and defeated.texture != null and defeated.texture != card_back:
+						var defeated_tile: Control = ui_buttons["field:%d:%d" % [seat, defeat_slot]]
+						var caption := defeated_tile.find_child("CardCaption", true, false) as Control
+						await animate_life_change(event, seat, true,
+							effects.react_to_face_up_damage.bind(defeated, caption), DuelEffects.FACE_UP_DAMAGE_HOLD)
+						battle_destruction_ready[Vector2i(seat, defeat_slot)] = DuelAnimationClock.now_usec() \
+							+ roundi(DuelEffects.FACE_UP_DAMAGE_FLASH_GAP * effects.playback_scale * 1000000.0)
+						continue
+				if battle_damage and event.has("shake_slot"):
+					survivor = effect_target_art([seat, 4, int(event.shake_slot)])
+				var on_appearance := effects.shake_battle_card.bind(survivor, DuelEffects.FACE_UP_DAMAGE_SHAKE) \
+					if survivor != null else Callable()
+				await animate_life_change(event, seat, battle_damage, on_appearance)
+			"tribute":
+				var offered: Array = []
+				tribute_end = event_index
+				while tribute_end < events.size():
+					var related: Dictionary = events[tribute_end]
+					if related.type == "tribute":
+						offered.append({"event": related, "equips": []})
+					elif related.get("lost_equip_target", false):
+						offered.back().equips.append(related)
+					else:
+						break
+					tribute_end += 1
+				var summon: Dictionary = {}
+				if tribute_end < events.size():
+					var next: Dictionary = events[tribute_end]
+					if (next.type == "summon" and int(next.player) == seat
+							and (not bool(next.get("special", false)) or bool(next.get("special_tribute", false)))):
+						summon = next
+						presented_event = tribute_end
+				await play_tribute_sequence(offered, summon)
+			"destroy":
+				var key := Vector2i(seat, int(event.slot))
+				var reacted := false
+				var after_flip := false
+				if bool(event.get("battle", false)):
+					await wait_for_battle_result()
+					after_flip = battle_flip_resolved and key == last_battle_reveal
+					var ready := int(battle_destruction_ready.get(key, -1))
+					reacted = battle_preview_shakes.erase(key) or ready >= 0
+					battle_destruction_ready.erase(key)
+					if after_flip:
+						ready = maxi(ready, battle_flip_departure_at)
+					await wait_until_animation_time(ready)
+				await animate_field_departure(event, tile, reacted, after_flip)
+
+
+func wait_for_battle_result() -> void:
+	while DuelAnimationClock.now_usec() < battle_damage_ready_at:
+		await get_tree().process_frame
+	battle_damage_ready_at = -1
+
+
+func animate_coin_toss(event: Dictionary) -> void:
+	var source := effect_target_art(event.origin) if event.origin != null else null
+	var center := effects.point_on(board_surface, board_surface.size * Vector2(295.0 / 570.0, 0.5))
+	var reference: Control = ui_buttons["field:%d:2" % int(event.player)]
+	var origin := effects.center_of(source) if source != null else effects.center_of(reference)
+	await effects.show_coin_toss(origin, center, reference.size.x * 0.53, board_surface.size.y,
+		event.results, event.call, event.get("success"))
+
+
+func animate_effect_destruction(events: Array, departing_spell: Dictionary, burn := {}, during_tribute := false,
+		grave_update := Callable()) -> void:
+	if not during_tribute:
+		instructions.text = "Resolving card destruction…"
+	var targets: Array[Dictionary] = []
+	for event in events:
+		if int(event.location) == 4:
+			cancel_stat_change(int(event.player), int(event.slot))
+		var art := effect_target_art([event.player, event.location, event.slot])
+		var tile: Control = ui_buttons.get("field:%d:%d" % [int(event.player), int(event.slot)]) if int(event.location) == 4 else null
+		var caption := tile.find_child("CardCaption", true, false) as Control if tile != null else null
+		var on_grave := advance_grave_pile.bind(event, during_tribute) if event.has("grave_player") else Callable()
+		if on_grave.is_valid() and grave_update.is_valid():
+			on_grave = grave_update.bind(event)
+		targets.append({"art": art, "caption": caption, "on_grave": on_grave})
+	var spell_finished := [departing_spell.is_empty()]
+	var burn_finished := [burn.is_empty()]
+	var send_spell := func():
+		await animate_spell(departing_spell, int(departing_spell.player))
+		spell_finished[0] = true
+	var show_burn := func():
+		await animate_life_change(burn, int(burn.player), false, Callable())
+		burn_finished[0] = true
+	await effects.shatter_cards(targets, send_spell if not departing_spell.is_empty() else Callable(),
+		show_burn if not burn.is_empty() else Callable())
+	while not spell_finished[0] or not burn_finished[0]:
+		await get_tree().process_frame
+
+
+func animate_battle_damage_and_destruction(damage: Dictionary, defeat: Dictionary, seat: int) -> void:
+	var tile: Control = ui_buttons.get("field:%d:%d" % [seat, int(defeat.slot)])
+	var art := tile.find_child("CardArt", true, false) as TextureRect if tile != null else null
+	if art == null:
+		await animate_life_change(damage, seat, true)
+		await animate_field_departure(defeat, tile)
+		return
+	var revealed_during_battle := last_battle_reveal == Vector2i(seat, int(defeat.slot))
+	if not revealed_during_battle and art.texture != null and art.texture != card_back:
+		var caption := tile.find_child("CardCaption", true, false) as Control
+		await animate_life_change(damage, seat, true, effects.react_to_face_up_damage.bind(art, caption),
+			DuelEffects.FACE_UP_DAMAGE_HOLD)
+		await get_tree().create_timer(DuelEffects.FACE_UP_DAMAGE_FLASH_GAP * effects.playback_scale).timeout
+		await animate_field_departure(defeat, tile, true)
+		return
+	var departure_running := [false]
+	var on_appearance := func():
+		departure_running[0] = true
+		await animate_field_departure(defeat, tile)
+		departure_running[0] = false
+	await animate_life_change(damage, seat, true, on_appearance)
+	while departure_running[0]:
+		await get_tree().process_frame
+
+
+func animate_life_change(event: Dictionary, seat: int, battle_damage: bool,
+		on_appearance := Callable(), hold := DuelEffects.DAMAGE_HOLD) -> void:
+	var meter: Label = lp_meters[seat]
+	var anchor: Vector2
+	if event.type == "lp_cost":
+		anchor = field_card_center(ui_buttons["spell:%d:2" % seat])
+	else:
+		# Recovery and effect damage share the same player-side popup center.
+		anchor = damage_anchor(event)
+	if battle_damage:
+		await wait_for_battle_result()
+	await effects.show_damage(int(event.amount), displayed_lp[seat], int(event.lp), meter, anchor,
+		on_appearance, hold, seat if battle_damage else -1)
+	displayed_lp[seat] = int(event.lp)
+
+
+func damage_anchor(event: Dictionary) -> Vector2:
+	var seat := int(event.player)
+	# Center LP popups in the back row, away from the adjacent hand.
+	var back_row: Control = find_child("SpellTrapZones%d" % seat, true, false)
+	var anchor := effects.point_on(back_row, back_row.size * 0.5)
+	var location = event.get("damage_location")
+	if location == null:
+		return anchor
+	return last_strike_points.get(Vector2i(int(location[0]), int(location[1])), anchor)
+
+
+func animate_position(event: Dictionary, tile: Control) -> void:
+	if tile == null:
+		return
+	var art := tile.find_child("CardArt", true, false) as TextureRect
+	var caption := tile.find_child("CardCaption", true, false) as DuelStats
+	var face_up := bool(event.face_up)
+	var in_attack := bool(event.attack)
+	var seat := int(event.player)
+	if not face_up:
+		cancel_stat_change(seat, int(event.slot))
+	var angle := monster_card_angle(seat, in_attack)
+	var stance := "ATK" if in_attack else "DEF"
+	var texture := card_texture(event.card) if face_up else card_back
+	if event.type == "flip_summon" and art != null and texture != null:
+		instructions.text = "Flip Summoning…"
+		var clicked_at := flip_summon_clicked_at if seat == 0 else -1
+		if seat == 0:
+			flip_summon_clicked_at = -1
+		var stats := show_entry_stats.bind(caption, seat, int(event.slot), event.card, stance) if caption != null else Callable()
+		await effects.show_flip_summon(art, texture, angle, caption, clicked_at, stats)
+		flip_effect_ready_at = DuelAnimationClock.now_usec() + roundi(DuelEffects.FLIP_EFFECT_DELAY * effects.playback_scale * 1000000.0)
+		return
+	if str(event.type) == "position":
+		instructions.text = "Changing position…"
+	var rotate_only := str(event.type) == "position" and art != null and art.texture == texture
+	var battle_reveal := str(event.type) == "reveal"
+	if caption != null and (rotate_only or battle_reveal):
+		caption.modulate.a = 0.0
+	var duration := DuelEffects.BATTLE_REVEAL_FLIP if battle_reveal else (0.233 if rotate_only else 0.290)
+	await effects.turn_card(art, texture, angle, duration, Callable(), duration, face_up, battle_reveal)
+	if art != null and art.texture != null:
+		fit_card_picture(art)
+	if caption != null:
+		caption.modulate.a = 1.0
+		var card = event.card
+		if card != null and face_up:
+			for previous in snapshot.board[int(event.player)]:
+				if (int(previous.slot) == int(event.slot) and bool(previous.face_up) and previous.card != null
+						and int(previous.card.id) == int(card.id)):
+					card = previous.card
+					break
+		caption.set_stats(card, stance, card != null)
+
+
+func animate_field_departure(event: Dictionary, tile: Control, reacted_to_damage := false,
+		after_flip_effect := false) -> void:
+	cancel_stat_change(int(event.player), int(event.slot))
+	var grave: Button = ui_buttons.get("grave:%d" % int(event.grave_player))
+	if tile == null or grave == null:
+		return
+	var origin := field_card_center(tile)
+	var art := tile.find_child("CardArt", true, false) as Control
+	var caption := tile.find_child("CardCaption", true, false) as Control
+	instructions.text = "Monster destroyed…"
+	await effects.destroy_card(origin, art, caption, bool(event.battle), reacted_to_damage,
+		advance_grave_pile.bind(event), after_flip_effect)
+
+
+func tribute_key(location: Array) -> String:
+	return "field:%d:%d" % [int(location[0]), int(location[2])]
+
+
+func tribute_spin_lead(index: int, count: int) -> float:
+	if count == 1:
+		return DuelEffects.TRIBUTE_SINGLE_SPIN_AT
+	if count >= 3 and index == count - 1:
+		return DuelEffects.TRIBUTE_NEXT_SPIN_AT + DuelEffects.FIELD_VIDEO_FRAME
+	return DuelEffects.TRIBUTE_FIRST_SPIN_AT if index == 0 else DuelEffects.TRIBUTE_NEXT_SPIN_AT
+
+
+func wait_until_animation_time(at_usec: int) -> void:
+	while DuelAnimationClock.now_usec() < at_usec:
+		await get_tree().process_frame
+
+
+func play_tribute_sequence(offered: Array, summon: Dictionary) -> void:
+	var ordered := offered.all(func(entry): return entry.event.has("tribute_order"))
+	if ordered:
+		offered.sort_custom(func(a, b): return int(a.event.tribute_order) < int(b.event.tribute_order))
+	if summon.is_empty():
+		await animate_tributes(offered, ordered)
+		return
+	var timing := effects.playback_scale * 1000000.0
+	var special := bool(summon.get("special", false))
+	var launch_at := [-1]
+	var normal_delay := DuelEffects.TRIBUTE_SPIN_TIME * 0.5
+	if offered.size() == 1:
+		normal_delay += 5 * DuelEffects.FIELD_VIDEO_FRAME
+	var after_spin := func():
+		launch_at[0] = DuelAnimationClock.now_usec() + roundi(normal_delay * timing)
+	var before_spin := func(spin_at: float):
+		# Move the previous five-frame offset eleven frames earlier.
+		var lead := 6 * DuelEffects.FIELD_VIDEO_FRAME
+		launch_at[0] = DuelAnimationClock.now_usec() + roundi((spin_at - lead) * timing)
+	var tribute_finished := [false]
+	var play_offerings := func():
+		await animate_tributes(offered, ordered, Callable() if special else after_spin, before_spin if special else Callable())
+		tribute_finished[0] = true
+	play_offerings.call()
+	while launch_at[0] < 0:
+		await get_tree().process_frame
+	monster_placement_clicked_at = -1
+	await present_summon(summon, int(launch_at[0]))
+	while not tribute_finished[0]:
+		await get_tree().process_frame
+
+
+func animate_tributes(offerings: Array, ordered: bool, on_final_spin := Callable(), on_final_start := Callable()) -> void:
+	instructions.text = "Offering a tribute…"
+	for offering in offerings:
+		var event: Dictionary = offering.event
+		var location := [event.player, 4, event.slot]
+		effects.mark_tribute(tribute_key(location), effect_target_art(location))
+	var finished := [0]
+	var shattering := [0]
+	var top_slots := [-1, -1]
+	var grave_update := func(event: Dictionary):
+		if not ordered:
+			advance_grave_pile(event)
+			return
+		# A released card can enter under one already shown when animations run in selection order.
+		var seat := int(event.grave_player)
+		var count: int = grave_meters[seat].text.to_int() + 1
+		if int(event.grave_count) > top_slots[seat]:
+			top_slots[seat] = int(event.grave_count)
+			advance_grave_pile(event.merged({"grave_count": count}, true))
+		else:
+			update_grave_list(seat, count, event)
+			update_grave_count(seat, count)
+	var play_tribute := func(event: Dictionary, spin_at: float, equips: Array, on_spin: Callable):
+		cancel_stat_change(int(event.player), int(event.slot))
+		var key := tribute_key([event.player, 4, event.slot])
+		var tile: Control = ui_buttons.get(key)
+		var on_grave := func():
+			grave_update.call(event)
+			if not equips.is_empty():
+				shattering[0] += 1
+				await animate_effect_destruction(equips, {}, {}, true, grave_update if ordered else Callable())
+				shattering[0] -= 1
+		var art := tile.find_child("CardArt", true, false) as TextureRect if tile != null else null
+		if art == null:
+			if on_spin.is_valid():
+				on_spin.call()
+			on_grave.call()
+		else:
+			var caption := tile.find_child("CardCaption", true, false) as Control
+			await effects.send_tribute(key, art, caption, on_grave, spin_at, on_spin)
+		finished[0] += 1
+	for index in range(offerings.size()):
+		var spin_at := tribute_spin_lead(index, offerings.size())
+		var last := index == offerings.size() - 1
+		if last and on_final_start.is_valid():
+			on_final_start.call(spin_at)
+		play_tribute.call(offerings[index].event, spin_at, offerings[index].equips, on_final_spin if last else Callable())
+		if not last:
+			var gap := spin_at + DuelEffects.TRIBUTE_NEXT_GLOW_AFTER_SPIN
+			await get_tree().create_timer(gap * effects.playback_scale).timeout
+	while finished[0] < offerings.size() or shattering[0] > 0:
+		await get_tree().process_frame
+
+
+func animate_return_to_hand(event: Dictionary, tile: Control) -> void:
+	cancel_stat_change(int(event.player), int(event.slot))
+	if tile == null:
+		return
+	var art := tile.find_child("CardArt", true, false) as TextureRect
+	var caption := tile.find_child("CardCaption", true, false) as Control
+	var origin := field_card_center(tile)
+	if caption != null:
+		caption.hide()
+	var texture := card_back
+	if art != null:
+		texture = art.texture
+		art.hide()
+	var owner_seat := int(event.hand_player)
+	var destination := hand_card_point(owner_seat, int(event.hand_index), true)
+	var hand_texture := card_texture(event.card) if owner_seat == 0 and event.card != null else card_back
+	var flip_to := hand_texture if hand_texture != texture else null
+	var starting_height := art.size.y if art != null else 88.0
+	var starting_angle := monster_card_angle(int(event.player), bool(event.attack))
+	var landed := await effects.move_card(texture, flip_to, origin, destination,
+		Vector2(starting_height, hand_art_height()), 0.35,
+		monster_card_angle(owner_seat, true), starting_angle, false, hand_arrival(owner_seat, int(event.hand_index)))
+	finish_hand_arrival(owner_seat, int(event.hand_index), event.card, landed)
+
+
+func animate_discard(event: Dictionary, seat: int) -> void:
+	var grave: TextureRect = pile_art["grave:%d" % int(event.grave_player)]
+	var index := int(event.hand_index)
+	var source: Control = ui_buttons.get(("hand:%d" if seat == 0 else "opponent-hand:%d") % index)
+	var origin := hand_card_point(seat, index)
+	if source != null:
+		origin = field_card_center(source)
+	var face := card_texture(event.card)
+	var texture := card_back if seat == 1 or face == null else face
+	var source_art := source.find_child("CardArt", true, false) as TextureRect if source != null else null
+	var hand_size := source_art.size if source_art != null else portrait_card_size(Vector2(HAND_CARD_SIZE.x, hand_art_height()))
+	await effects.move_hand_to_pile(texture, face, origin, effects.center_of(grave), hand_size, grave.size,
+		monster_card_angle(seat, true), monster_card_angle(int(event.grave_player), true), hand_departure(seat, index))
+	advance_grave_pile(event)
+
+
+func animate_fusion_transfers(events: Array, selected: Dictionary, next_mark_at: int) -> int:
+	# Resolve engine hand slots before reordering the visual departures.
+	var hands := [hand_strip.get_children(), opposing_hand_strip.get_children()]
+	var transfers: Array[Dictionary] = []
+	var grave_updates := [[], []]
+	for event in events:
+		var seat := int(event.player)
+		var slot := int(event.slot)
+		var hand_tile: Control
+		var source: TextureRect
+		if int(event.location) == 2 and slot >= 0 and slot < hands[seat].size():
+			hand_tile = hands[seat].pop_at(slot)
+			source = hand_tile.find_child("CardArt", true, false) as TextureRect
+		else:
+			source = effect_target_art([seat, event.location, slot])
+		transfers.append({"event": event, "hand_tile": hand_tile, "source": source,
+			"order": int(selected.get(source, selected.size() + transfers.size()))})
+		grave_updates[int(event.grave_player)].append(event)
+	transfers.sort_custom(func(a, b): return a.order < b.order)
+	for transfer in transfers:
+		await wait_until_animation_time(next_mark_at)
+		var source := transfer.source as TextureRect
+		if source != null and source.has_node("FusionMaterialMark"):
+			await effects.fade_fusion_mark(source)
+			var departure_at := DuelAnimationClock.now_usec() + roundi(
+				DuelEffects.FUSION_TRANSFER_LEAD * effects.playback_scale * 1000000.0)
+			await wait_until_animation_time(departure_at)
+		var event: Dictionary = transfer.event.duplicate()
+		var hand_tile := transfer.hand_tile as Control
+		if hand_tile != null:
+			event.slot = hand_tile.get_index()
+		var updates: Array = grave_updates[int(event.grave_player)]
+		var recorded: Dictionary = updates.pop_front()
+		var arrival := event.duplicate()
+		arrival.grave_count = recorded.grave_count
+		# The final visible pile must agree with the engine even if the flights were reordered.
+		if updates.is_empty():
+			arrival.card = recorded.card
+		var landed_at := await animate_fusion_material(event, arrival)
+		next_mark_at = landed_at + roundi(DuelEffects.FUSION_LANDING_HOLD * effects.playback_scale * 1000000.0)
+	return next_mark_at
+
+
+func animate_fusion_material(event: Dictionary, arrival: Dictionary) -> int:
+	var seat := int(event.player)
+	var slot := int(event.slot)
+	var in_hand := int(event.location) == 2
+	if int(event.location) == 4:
+		cancel_stat_change(seat, slot)
+	var source := effect_target_art([seat, int(event.location), slot])
+	var grave: TextureRect = pile_art["grave:%d" % int(event.grave_player)]
+	var face := card_texture(event.card)
+	if source == null or source.texture == null:
+		advance_grave_pile(arrival)
+		return DuelAnimationClock.now_usec()
+	var origin := effects.center_of(source)
+	var start_size := source.size
+	var start_angle := source.rotation
+	var texture := source.texture
+	var travel_scale := DuelEffects.DEFAULT_HAND_SPEED / effects.hand_speed if in_hand else 1.0
+	var reflow_finished := [true]
+	if in_hand:
+		var reflow := hand_departure(seat, slot, 1.0, 1.0 / 3.0)
+		if reflow.is_valid():
+			reflow_finished[0] = false
+			var duration := DuelEffects.FUSION_HAND_REFLOW * effects.playback_scale * travel_scale
+			var settle_hand := func():
+				await effects.play_timeline(duration, func(seconds: float): reflow.call(seconds / duration))
+				reflow_finished[0] = true
+			settle_hand.call()
+	else:
+		var tile: Control = ui_buttons.get("field:%d:%d" % [seat, slot])
+		var caption := tile.find_child("CardCaption", true, false) if tile != null else null
+		if caption != null:
+			caption.hide()
+		source.texture = null
+	await effects.move_to_pile(texture, face, origin, effects.center_of(grave), start_size, grave.size,
+		start_angle, grave.rotation, DuelEffects.FUSION_TRANSFER_TIME * travel_scale, Vector2(0.24, 0.86),
+		Callable(), func(progress: float): return sin(progress * PI * 0.5))
+	advance_grave_pile(arrival)
+	var landed_at := DuelAnimationClock.now_usec()
+	while not reflow_finished[0]:
+		await get_tree().process_frame
+	return landed_at
+
+
+func animate_random_hand_selection(seat: int, slots: Array) -> void:
+	var strip := hand_strip if seat == 0 else opposing_hand_strip
+	var selection := {}
+	for slot in slots:
+		selection[int(slot)] = true
+	var cards: Array[TextureRect] = []
+	var picked: Array[TextureRect] = []
+	for index in range(strip.get_child_count()):
+		var art := strip.get_child(index).find_child("CardArt", true, false) as TextureRect
+		if art != null and art.visible:
+			cards.append(art)
+			if selection.has(index):
+				picked.append(art)
+	cards.sort_custom(func(a, b): return a.global_position.x < b.global_position.x)
+	await effects.show_random_hand_selection(cards, picked, seat)
+
+
+func advance_grave_pile(event: Dictionary, skip_stale := false) -> void:
+	var seat := int(event.grave_player)
+	var count := int(event.grave_count)
+	if skip_stale and grave_meters[seat].text.to_int() >= count:
+		return
+	displayed_grave_tops.erase(seat)
+	var art: TextureRect = pile_art["grave:%d" % seat]
+	art.texture = card_texture(event.card) if event.card != null else null
+	update_grave_list(seat, count, event)
+	update_grave_count(seat, count)
+
+
+func update_grave_list(seat: int, count: int, event: Dictionary) -> void:
+	var cards: Array = displayed_grave_cards[seat]
+	if cards.size() < count and event.card != null:
+		cards.append(event.card)
+	elif cards.size() > count:
+		cards.remove_at(clampi(int(event.get("grave_source_slot", cards.size() - 1)), 0, cards.size() - 1))
+	if pile_list_kind == "grave" and pile_list_seat == seat:
+		refresh_pile_list()
+
+
+func update_grave_count(seat: int, count: int) -> void:
+	grave_meters[seat].set_amount(count)
+	ui_buttons["grave:%d" % seat].disabled = count == 0
+	var art: TextureRect = pile_art["grave:%d" % seat]
+	(art.get_node("../PileStack") as DuelPileStack).set_count(count)
+
+
+func animate_grave_rise(event: Dictionary, seat: int) -> void:
+	var pile: TextureRect = pile_art["grave:%d" % seat]
+	var face := card_texture(event.card)
+	if face == null:
+		face = card_back
+	var featured: Dictionary = displayed_grave_tops.get(seat, {})
+	var already_featured: bool = (featured.get("slot") == event.slot
+		and featured.get("grave_count") == event.grave_count
+		and featured.get("grave_top_id") == event.grave_top_id)
+	var on_top := int(event.slot) == int(event.grave_count) - 1 and pile.texture == face
+	if not already_featured and not on_top and pile.texture != null:
+		var raised := effects.card_sprite(face, effects.center_of(pile), pile.size.y, pile.size.x)
+		raised.rotation = pile.rotation
+		await effects.raise_grave_card(raised, pile, seat)
+		raised.hide()
+		raised.queue_free()
+	pile.texture = face
+	displayed_grave_tops[seat] = event
+
+
+func animate_grave_departure(event: Dictionary, seat: int) -> void:
+	var source: TextureRect = pile_art["grave:%d" % seat]
+	var from := effects.center_of(source)
+	var face := source.texture if source.texture != null else card_back
+	var destination_seat := int(event.destination_player)
+	var location := int(event.destination)
+	advance_grave_pile({"grave_player": seat, "grave_count": event.grave_count, "card": event.grave_top,
+		"grave_source_slot": event.grave_source_slot})
+	var destination: TextureRect
+	match location:
+		1: destination = pile_art["deck:%d" % destination_seat]
+		8: destination = effect_target_art([destination_seat, location, int(event.slot)])
+		64: destination = pile_art["extra:%d" % destination_seat]
+		_: return
+	if destination == null:
+		return
+	var face_up := bool(event.face_up)
+	await effects.move_to_pile(face, null if face_up else card_back, from, effects.center_of(destination),
+		source.size, destination.size, source.rotation, destination.rotation, 0.233)
+	match location:
+		1:
+			displayed_decks[destination_seat] = int(event.deck_count)
+			show_deck_count(destination_seat, displayed_decks[destination_seat])
+			if bool(event.deck_top) or destination.texture == null:
+				set_deck_top(destination_seat, event.card if face_up else null)
+		8:
+			destination.texture = face if face_up else card_back
+		64:
+			displayed_extra[destination_seat] += 1
+			extra_meters[destination_seat].set_amount(displayed_extra[destination_seat])
+			destination.texture = face if face_up else card_back
+			destination.show()
+
+
+func is_deck_send(event: Dictionary) -> bool:
+	return event.type == "deck_to_grave" or (event.type == "banish" and int(event.location) == 1)
+
+
+func animate_deck_sends(events: Array) -> void:
+	var next_launch := DuelAnimationClock.now_usec()
+	var launch_interval := roundi(DuelEffects.DECK_SEND_INTERVAL * effects.playback_scale * 1000000.0)
+	var entries := [0]
+	for event in events:
+		await wait_until_animation_time(next_launch)
+		next_launch += launch_interval
+		var seat := int(event.player)
+		var deck: TextureRect = pile_art["deck:%d" % seat]
+		var source := deck_card_texture(event.get("source_card"))
+		var face := card_texture(event.card) if event.card != null else card_back
+		var banish: bool = event.type == "banish"
+		var owner := int(event.owner if banish else event.grave_player)
+		var destination: Control = banish_markers[owner] if banish else pile_art["grave:%d" % owner]
+		var landing_size := destination.size
+		if banish:
+			var zone: Control = ui_buttons["field:%d:0" % owner]
+			landing_size = field_picture_size(monster_picture_bounds(zone))
+		displayed_decks[seat] = int(event.deck_count)
+		show_deck_count(seat, displayed_decks[seat])
+		set_deck_top(seat, null)
+		var center := effects.center_of(destination)
+		var flight := await effects.move_to_pile(source, face if face != null else card_back,
+			effects.center_of(deck), center, deck.size, landing_size, deck.rotation,
+			monster_card_angle(owner, true), DuelEffects.DECK_SEND_TRAVEL,
+			Vector2(0.0, 1.0), Callable(), func(progress: float): return progress, banish)
+		if banish:
+			finish_deck_banish(flight, center, landing_size.y, event, entries)
+		else:
+			advance_grave_pile(event)
+	while entries[0] > 0:
+		await get_tree().process_frame
+	if battle_flip_resolved:
+		battle_flip_departure_at = DuelAnimationClock.now_usec() + roundi(
+			DuelEffects.BATTLE_FLIP_DESTRUCTION_DELAY * effects.playback_scale * 1000000.0)
+
+
+func finish_deck_banish(flight: TextureRect, center: Vector2, height: float, event: Dictionary,
+		entries: Array) -> void:
+	var owner := int(event.owner)
+	var count := int(event.count)
+	present_banish_landing(event)
+	set_banish_button_flash(owner, false)
+	if flight == null:
+		return
+	entries[0] += 1
+	effects.sfx.play(&"ignore")
+	var meter := banish_markers[owner].get_node("PileCount") as DuelPileCount
+	await effects.banish_transport(flight, center, height, func(lit: bool):
+		if meter.text.to_int() == count:
+			set_banish_button_flash(owner, lit))
+	entries[0] -= 1
+
+
+func animate_banish(event: Dictionary, targeted := false) -> void:
+	var seat := int(event.player)
+	var owner := int(event.owner)
+	var location := int(event.location)
+	var slot := int(event.slot)
+	if location == 4:
+		cancel_stat_change(seat, slot)
+	var marker: TextureButton = banish_markers[owner]
+	var destination := effects.center_of(marker)
+	var active_zone: Control = ui_buttons["field:%d:0" % owner]
+	var landing_size := field_picture_size(monster_picture_bounds(active_zone))
+	var source := effect_target_art([seat, location, slot])
+	var uses_card_tile := location in [2, 4, 8]
+	if location == 64:
+		source = pile_art["extra:%d" % seat]
+	var origin := effects.center_of(source) if source != null else effects.point_on(
+		board_surface, board_surface.size * Vector2(0.5, 0.62 if seat == 0 else 0.38))
+	var starting_size := source.size if source != null and source.size.y > 0.0 else landing_size
+	var portrait := monster_card_angle(seat, true)
+	var angle := source.rotation if source != null else portrait
+	var face := card_texture(event.card) if event.card != null else card_back
+	if face == null:
+		face = card_back
+	var texture := card_back
+	var caption: DuelStats
+	var sword: Control
+	if uses_card_tile and source != null:
+		texture = source.texture if source.texture != null else card_back
+		source.hide()
+		if location == 4:
+			var tile: Control = ui_buttons["field:%d:%d" % [seat, slot]]
+			caption = tile.find_child("CardCaption", true, false) as DuelStats
+			sword = tile.find_child("AttackSword", true, false) as Control
+	elif location == 16:
+		texture = source.texture if source != null and source.texture != null else face
+	var depart := func():
+		if caption != null:
+			caption.hide()
+		if sword != null:
+			sword.hide()
+		match location:
+			16:
+				advance_grave_pile({"grave_player": seat, "grave_count": event.grave_count, "card": event.grave_top,
+					"grave_source_slot": slot})
+			64:
+				displayed_extra[seat] = maxi(0, displayed_extra[seat] - 1)
+				extra_meters[seat].set_amount(displayed_extra[seat])
+				source.visible = displayed_extra[seat] > 0
+	var slide := hand_departure(seat, slot) if location == 2 else Callable()
+	var reveal_stats := Callable()
+	var revealing_monster := location == 4 and texture == card_back and face != card_back
+	if revealing_monster and caption != null:
+		reveal_stats = func():
+			var stance := "DEF" if absf(sin(angle)) > 0.5 else "ATK"
+			caption.set_stats(event.card, stance, true)
+			caption.show()
+	await effects.banish_card(texture, face, origin, destination, starting_size, landing_size.y,
+		angle, monster_card_angle(owner, true), depart, slide,
+		present_banish_landing.bind(event), reveal_stats, targeted and revealing_monster,
+		func(lit: bool): set_banish_button_flash(owner, lit), texture == card_back and face != card_back)
+
+
+func set_banish_count(seat: int, count: int) -> void:
+	var marker: TextureButton = banish_markers[seat]
+	(marker.get_node("PileCount") as DuelPileCount).set_amount(count)
+	marker.visible = count > 0
+
+
+func present_banish_landing(event: Dictionary) -> void:
+	var seat := int(event.owner)
+	displayed_banished_cards[seat].append(event.card)
+	set_banish_count(seat, int(event.count))
+	if pile_list_kind == "banish" and pile_list_seat == seat:
+		refresh_pile_list()
+
+
+func remove_banished_list_card(seat: int, slot: int) -> void:
+	var cards: Array = displayed_banished_cards[seat]
+	if slot >= 0 and slot < cards.size():
+		cards.remove_at(slot)
+		if pile_list_kind == "banish" and pile_list_seat == seat:
+			refresh_pile_list()
+
+
+func set_banish_button_flash(seat: int, lit: bool) -> void:
+	var marker: TextureButton = banish_markers[seat]
+	marker.self_modulate = CARD_HOVER_GLOW if lit else Color.WHITE
+
+
+func animate_equip(event: Dictionary, immediate := false) -> void:
+	var spell := effect_target_art([event.player, 8, event.slot])
+	var monster := effect_target_art([event.target_player, 4, event.target_slot])
+	if spell != null and monster != null:
+		await effects.show_equip(spell, monster, monster_card_angle(int(event.target_player), true),
+			bool(event.get("after_revival", false)), immediate)
+
+
+func animate_backrow_transfer(event: Dictionary) -> void:
+	var destination := effect_target_art([event.player, 8, event.slot])
+	if destination == null:
+		return
+	var from: Array = event.source
+	var seat := int(from[0])
+	var location := int(from[1])
+	var slot := int(from[2])
+	if location == 4:
+		cancel_stat_change(seat, slot)
+	var source := effect_target_art(from)
+	match location:
+		1: source = pile_art.get("deck:%d" % seat)
+		64: source = pile_art.get("extra:%d" % seat)
+		128: source = effect_target_art([seat, 4, slot])
+	var destination_point := effects.center_of(destination)
+	var landing_size := destination.size
+	var face := card_texture(event.card) if bool(event.face_up) and event.card != null else card_back
+	if face == null:
+		face = card_back
+	var origin := effects.center_of(source if source != null else board_surface)
+	var origin_size := source.size if source != null and source.size.y > 0.0 else landing_size
+	var origin_angle := source.rotation if source != null and location != 128 else monster_card_angle(seat, true)
+	var texture := source.texture if source != null and source.texture != null and location != 128 else card_back
+	var pile_face := card_texture(event.source_face) if event.has("source_face") else null
+	var slide := Callable()
+	match location:
+		1:
+			texture = pile_face if pile_face != null else card_back
+			displayed_decks[seat] = int(event.deck_count)
+			show_deck_count(seat, displayed_decks[seat])
+			set_deck_top(seat, null)
+		2:
+			slide = hand_departure(seat, slot)
+		4, 8:
+			if source != null:
+				clear_card_highlight(source)
+				source.texture = null
+			if location == 4:
+				var tile: Control = ui_buttons.get("field:%d:%d" % [seat, slot])
+				if tile != null:
+					for label_name in ["CardCaption", "AttackSword"]:
+						var decoration := tile.find_child(label_name, true, false) as Control
+						if decoration != null:
+							decoration.hide()
+		16:
+			advance_grave_pile({"grave_player": seat, "grave_count": event.grave_count, "card": event.grave_top,
+				"grave_source_slot": slot})
+		32:
+			origin = effects.center_of(banish_markers[seat])
+			texture = pile_face if pile_face != null else card_back
+			var emerging := effects.card_sprite(texture, origin, origin_size.y, origin_size.x)
+			emerging.rotation = origin_angle
+			var flash := func(lit: bool): set_banish_button_flash(seat, lit)
+			await effects.banish_transport(emerging, origin, origin_size.y, flash, true)
+			set_banish_button_flash(seat, false)
+			remove_banished_list_card(seat, slot)
+			set_banish_count(seat, int(event.banished_count))
+		64:
+			displayed_extra[seat] = maxi(0, displayed_extra[seat] - 1)
+			extra_meters[seat].set_amount(displayed_extra[seat])
+			if source != null:
+				source.visible = displayed_extra[seat] > 0
+	var forced := event.has("equip")
+	var duration := DuelEffects.FORCED_EQUIP_TRAVEL if forced else 0.233
+	var landing_angle := monster_card_angle(int(event.player), true)
+	await effects.move_to_pile(texture, face, origin, destination_point, origin_size, landing_size,
+		origin_angle, landing_angle, duration, Vector2(0.18, 0.82), slide)
+	destination.texture = face
+	destination.show()
+	if event.has("monster_equip_activation"):
+		await animate_landed_monster_activation(destination, event.monster_equip_activation)
+	if forced:
+		await animate_equip(event.equip, true)
+
+
+func animate_spell(event: Dictionary, seat: int) -> void:
+	var tile: Control = ui_buttons["spell:%d:%d" % [seat, int(event.slot)]]
+	var art := tile.find_child("CardArt", true, false) as TextureRect
+	var angle := monster_card_angle(seat, true)
+	var field_spell := int(event.slot) == 5
+	match str(event.type):
+		"spell_arrive":
+			var face_up := bool(event.face_up)
+			instructions.text = "Playing a Spell…" if face_up else "Setting a Spell…"
+			var index := int(event.hand_index)
+			if seat == 0 and event.has("monster_equip_activation") and event.card != null:
+				# The engine can shuffle the hand before resolving the equip. Match the
+				# visible card identity rather than removing an unrelated hand tile.
+				var expected_id := int(event.card.id)
+				var indexed_tile: Control = ui_buttons.get("hand:%d" % index)
+				if indexed_tile == null or int(indexed_tile.get_meta("HandCardId", -1)) != expected_id:
+					for visible_index in range(hand_strip.get_child_count()):
+						var visible_tile := hand_strip.get_child(visible_index) as Control
+						if int(visible_tile.get_meta("HandCardId", -1)) == expected_id:
+							index = visible_index
+							break
+			var source: Control = ui_buttons.get(("hand:%d" if seat == 0 else "opponent-hand:%d") % index)
+			var origin := field_card_center(source) if source != null else hand_card_point(seat, index)
+			var face := card_texture(event.card) if event.card != null else null
+			var starting := face if seat == 0 and face != null else card_back
+			var source_art := source.find_child("CardArt", true, false) as TextureRect if source != null else null
+			var source_size := source_art.size if source_art != null else portrait_card_size(HAND_CARD_SIZE)
+			if not face_up:
+				await effects.show_spell_set(starting, card_back, origin, source_size, art, hand_departure(seat, index))
+				return
+			if seat == 1 and source_art != null and source_art.texture != null:
+				starting = source_art.texture
+			var revealed := face if seat == 1 and starting != face else null
+			var flight_time := DuelEffects.FIELD_SPELL_TRAVEL if field_spell else 0.300
+			var travel := flight_time * DuelEffects.DEFAULT_HAND_SPEED / effects.hand_speed
+			if seat == 0 and spell_activation_clicked_at >= 0:
+				var elapsed := (DuelAnimationClock.now_usec() - spell_activation_clicked_at) / (1000000.0 * effects.playback_scale)
+				if field_spell and elapsed < 2 * DuelEffects.FIELD_VIDEO_FRAME:
+					await get_tree().create_timer((2 * DuelEffects.FIELD_VIDEO_FRAME - elapsed) * effects.playback_scale).timeout
+				elif not field_spell and elapsed < travel * 0.5:
+					travel -= elapsed
+				spell_activation_clicked_at = -1
+			var landed := await effects.move_card(starting, revealed,
+				origin, effects.center_of(art), Vector2(source_size.y, art.size.y), travel,
+				angle, angle, false, hand_departure(seat, index), Vector2(source_size.x, art.size.x), true)
+			art.texture = face
+			remove_landed_card(landed)
+			if event.has("monster_equip_activation"):
+				await animate_landed_monster_activation(art, event.monster_equip_activation)
+		"spell_activate":
+			instructions.text = "Activating %s…" % str(event.card.name)
+			var clicked_at := set_activation_clicked_at if seat == 0 else -1
+			if seat == 0:
+				set_activation_clicked_at = -1
+			var was_set := art.texture == card_back
+			if was_set:
+				var corners := art.get_node_or_null("OwnerHoverCorners") as Control
+				if corners != null:
+					corners.hide()
+				await effects.flip_set_backrow(art, card_texture(event.card), clicked_at)
+			var hold := DuelEffects.SET_ACTIVATION_HOLD if was_set else DuelEffects.FACE_UP_ACTIVATION_HOLD
+			if bool(event.get("from_hand", false)):
+				hold = DuelEffects.SPELL_FIELD_HOLD
+			var flash_time := DuelEffects.SET_ACTIVATION_FLASH if was_set else DuelEffects.SPELL_FLASH_TIME
+			if field_spell:
+				flash_time = DuelEffects.FIELD_SPELL_FLASH
+			await animate_activation_flash(art, event, hold, false, flash_time, true)
+		"spell_to_grave":
+			var grave: TextureRect = pile_art["grave:%d" % int(event.grave_player)]
+			var landed := await effects.send_backrow_to_grave(art, grave, card_texture(event.card))
+			advance_grave_pile(event)
+			remove_landed_card(landed)
+
+
+func animate_field_scene(event: Dictionary) -> void:
+	var code := int(event.code)
+	var title: Texture2D
+	if bool(event.activated) and code != 0:
+		if event.get("card") != null:
+			prepare_field_assets(event.card)
+		await get_tree().create_timer(DuelEffects.FIELD_SCENE_PAUSE * effects.playback_scale).timeout
+		title = field_texture(code, true, true)
+	var texture := field_texture(code, false, true)
+	await effects.change_field(board_surface, texture if texture != null else board_texture, title)
+	displayed_field_code = code
+	displayed_field = board_surface.texture
+
+
+func prepare_field_assets(card: Dictionary) -> void:
+	var code := int(card.id)
+	if field_asset_tasks.has(code):
+		return
+	field_asset_tasks[code] = WorkerThreadPool.add_task(func(): FieldSpellAssets.new().ensure(card))
+
+
+func _exit_tree() -> void:
+	stop_tab_boost()
+	for task in field_asset_tasks.values():
+		WorkerThreadPool.wait_for_task_completion(int(task))
+
+
+func field_texture(code: int, title: bool, refresh := false) -> Texture2D:
+	var cache := field_titles if title else field_boards
+	var cached: Dictionary = cache.get(code, {})
+	if not refresh and not cached.is_empty():
+		return cached.texture
+	var asset := field_assets.resolve(code, title, true, cached)
+	if asset.is_empty():
+		cache.erase(code)
+		return null
+	if asset.has("texture"):
+		return asset.texture
+	var image: Image = asset.image
+	if not title:
+		if field_side_wells != null and field_side_wells.get_size() == image.get_size():
+			image.convert(Image.FORMAT_RGBA8)
+			image.blend_rect(field_side_wells, Rect2i(Vector2i.ZERO, image.get_size()), Vector2i.ZERO)
+		image.resize(image.get_width() * 2, image.get_height() * 2, Image.INTERPOLATE_LANCZOS)
+	elif asset.keyed:
+		image.convert(Image.FORMAT_RGBA8)
+		var pixels := image.get_data()
+		for offset in range(0, pixels.size(), 4):
+			if pixels[offset] == 0 and pixels[offset + 1] == 255 and pixels[offset + 2] == 0:
+				pixels[offset + 1] = 0
+				pixels[offset + 3] = 0
+		image.set_data(image.get_width(), image.get_height(), false, Image.FORMAT_RGBA8, pixels)
+	asset.erase("image")
+	asset["texture"] = ImageTexture.create_from_image(image)
+	cache[code] = asset
+	return asset.texture
+
+
+func summon_activation_hold(hold: float) -> float:
+	var remaining := (flip_effect_ready_at - DuelAnimationClock.now_usec()) / (1000000.0 * effects.playback_scale)
+	flip_effect_ready_at = -1
+	return maxf(hold, remaining)
+
+
+func animate_activation_flash(art: TextureRect, event: Dictionary, hold: float, monster: bool,
+		flash_time := DuelEffects.SPELL_FLASH_TIME, backrow := false) -> void:
+	var resolve := DuelEffects.SPELL_RESOLVE_DELAY
+	if bool(event.get("after_battle_damage", false)):
+		hold = DuelEffects.DAMAGE_TRIGGER_HOLD
+		flash_time = DuelEffects.DAMAGE_TRIGGER_FLASH
+		resolve = DuelEffects.DAMAGE_TRIGGER_RESOLVE
+	await effects.show_card_activation(art, summon_activation_hold(hold), monster, flash_time, resolve, false, backrow)
+
+
+func animate_landed_monster_activation(art: TextureRect, event: Dictionary) -> void:
+	instructions.text = "%s activated its %s…" % [event.name, event.effect]
+	# Exactly the existing monster-effect flash, at the landed backrow card.
+	await animate_activation_flash(art, event, DuelEffects.SPELL_FIELD_HOLD, true)
+
+
+func animate_monster_activation(event: Dictionary, seat: int) -> void:
+	instructions.text = "%s activated its %s…" % [event.name, event.effect]
+	var location := int(event.location)
+	var slot := int(event.slot)
+	var source := effect_target_art([seat, location, slot])
+	if location == 4 and source != null and source.texture != null and source.texture != card_back:
+		if event.effect == "Flip effect" and Vector2i(seat, slot) == last_battle_reveal and battle_flip_ready_at >= 0:
+			var flash_at := battle_flip_ready_at
+			if bool(event.get("battle_destroyed", false)):
+				var stats_lead := roundi(DuelEffects.BATTLE_FLIP_STATS_LEAD * effects.playback_scale * 1000000.0)
+				flash_at = maxi(flash_at, DuelAnimationClock.now_usec() + stats_lead)
+				var key := Vector2i(seat, slot)
+				if not battle_destruction_ready.has(key) and not battle_preview_shakes.has(key):
+					var shake_lead := roundi(DuelEffects.BATTLE_FLIP_SHAKE_LEAD * effects.playback_scale * 1000000.0)
+					flash_at = maxi(flash_at, DuelAnimationClock.now_usec() + shake_lead)
+					await wait_until_animation_time(flash_at - shake_lead)
+					await effects.shake_battle_card(source, DuelEffects.BATTLE_SHAKE_TIME)
+				await wait_until_animation_time(flash_at - stats_lead)
+				hidden_battle_caption = Vector3i(seat, slot, int(event.card.id))
+				var caption := ui_buttons["field:%d:%d" % [seat, slot]].find_child("CardCaption", true, false) as Control
+				if caption != null:
+					caption.modulate.a = 0.0
+			await wait_until_animation_time(flash_at)
+			await effects.show_card_activation(source, 0.0, true, DuelEffects.SPELL_FLASH_TIME,
+				DuelEffects.BATTLE_FLIP_RESOLVE_DELAY, true)
+			battle_flip_resolved = true
+			battle_flip_ready_at = -1
+		else:
+			await animate_activation_flash(source, event, DuelEffects.SPELL_FIELD_HOLD, true)
+		return
+	if location == 2:
+		if source != null and source.texture != null and source.texture != card_back:
+			await animate_activation_flash(source, event, DuelEffects.HAND_EFFECT_HOLD, true)
+			return
+	if location == 8 and source != null and source.texture != null and source.texture != card_back:
+		# Some scripts enter the S/T Zone before CHAINING; flash the landed monster directly.
+		await animate_activation_flash(source, event, DuelEffects.SPELL_FIELD_HOLD, bool(event.get("monster", true)))
+		return
+	var revealed_face := card_texture(event.card) if event.card != null else null
+	if revealed_face == null:
+		effects.sfx.play(&"magic_active")
+		return
+	if location == 16 and source != null:
+		# The grave rise has already put this card in the pile's resting pose.
+		source.texture = revealed_face
+		await animate_activation_flash(source, event, 0.0, bool(event.get("monster", true)))
+		return
+	# A public activation can expose a card over a hand slot or pile without altering its contents.
+	var center := effects.center_of(source if source != null else board_surface)
+	var height := source.size.y if source != null else 90.0
+	var revealed := effects.card_sprite(revealed_face, center, height, source.size.x if source != null else 0.0)
+	revealed.rotation = source.rotation if source != null else monster_card_angle(seat, true)
+	var hold := DuelEffects.HAND_EFFECT_HOLD if location == 2 else DuelEffects.SPELL_FIELD_HOLD
+	await animate_activation_flash(revealed, event, 0.0 if location == 16 else hold,
+		bool(event.get("monster", true)))
+	revealed.hide()
+	revealed.queue_free()
+
+
+func effect_target_art(location: Array) -> TextureRect:
+	var key := "%d:%d" % [int(location[0]), int(location[2])]
+	var tile: Control
+	match int(location[1]):
+		2: tile = ui_buttons.get(("hand:%d" if int(location[0]) == 0 else "opponent-hand:%d") % int(location[2]))
+		4: tile = ui_buttons.get("field:" + key)
+		8: tile = ui_buttons.get("spell:" + key)
+		16: return pile_art.get("grave:%d" % int(location[0]))
+	return tile.find_child("CardArt", true, false) as TextureRect if tile != null else null
+
+
+func effect_card_size(source: TextureRect) -> Vector2:
+	return Vector2(source.size.y, source.size.x) if absf(sin(source.rotation)) > 0.5 else source.size
+
+
+func animate_effect_targets(locations: Array, hand_selection := false, banish_targets := {}) -> void:
+	var targets: Array[CanvasItem] = []
+	var outlined: Array[CanvasItem] = []
+	var temporary: Array[TextureRect] = []
+	for location in locations:
+		var art := effect_target_art(location)
+		if art == null or (hand_selection and art.texture == card_back):
+			continue
+		if int(location[1]) == 16:
+			var grave: Array = snapshot.grave[int(location[0])]
+			if int(location[2]) < grave.size() - 1:
+				var face := card_texture(grave[int(location[2])])
+				if face != null:
+					var raised := effects.card_sprite(face, effects.center_of(art), art.size.y, art.size.x)
+					raised.rotation = art.rotation
+					temporary.append(raised)
+					art = raised
+		if not targets.has(art):
+			targets.append(art)
+			if int(location[1]) == 4:
+				var key := Vector2i(int(location[0]), int(location[2]))
+				if banish_targets.has(key):
+					banish_targets[key] = true
+					outlined.append(art)
+	var elapsed := (DuelAnimationClock.now_usec() - effect_target_clicked_at) / 1000000.0 if effect_target_clicked_at >= 0 else 0.0
+	effect_target_clicked_at = -1
+	await effects.confirm_effect_targets(targets, elapsed, hand_selection, outlined)
+	for art in temporary:
+		art.hide()
+		art.queue_free()
+
+
+func stat_zone_key(seat: int, slot: int) -> String:
+	return "field:%d:%d" % [seat, slot]
+
+
+func stat_caption(key: String) -> DuelStats:
+	var tile: Control = ui_buttons.get(key)
+	if not is_instance_valid(tile):
+		return null
+	return tile.find_child("CardCaption", true, false) as DuelStats
+
+
+func resolve_stat_caption(key: String, serial: int, card_id: int) -> DuelStats:
+	var active: Dictionary = active_stat_changes.get(key, {})
+	if int(active.get("serial", -1)) != serial:
+		return null
+	var caption := stat_caption(key)
+	if not is_instance_valid(caption) or caption.card_id != card_id or not caption.is_visible_in_tree():
+		return null
+	return caption
+
+
+func cancel_stat_change(seat: int, slot: int) -> void:
+	active_stat_changes.erase(stat_zone_key(seat, slot))
+
+
+func start_stat_change(key: String, seat: int, card: Dictionary,
+		old_attack: int, old_defense: int) -> void:
+	# Replacing an active change invalidates its resolver immediately. Its arrows
+	# are hidden on the next animation frame and cannot modify a replacement card.
+	stat_animation_serial += 1
+	var serial := stat_animation_serial
+	var change := {"seat": seat, "card": card.duplicate(),
+		"old_attack": old_attack, "old_defense": old_defense, "serial": serial,
+		"resolve_caption": resolve_stat_caption.bind(key, serial, int(card.id))}
+	active_stat_changes[key] = change
+	# Only this detached presentation coroutine waits; the duel loop never does.
+	var changes: Array[Dictionary] = [change]
+	await effects.show_stat_changes(changes)
+	if int(active_stat_changes.get(key, {}).get("serial", -1)) == serial:
+		active_stat_changes.erase(key)
+
+
+func animate_stat_changes(board: Array) -> void:
+	var live_zones := {}
+	for seat in range(2):
+		for monster in board[seat]:
+			if not bool(monster.face_up) or monster.card == null:
+				continue
+			var key := stat_zone_key(seat, int(monster.slot))
+			var card: Dictionary = monster.card
+			live_zones[key] = true
+			var active: Dictionary = active_stat_changes.get(key, {})
+			if not active.is_empty() and int(active.card.id) == int(card.id):
+				# An unchanged authoritative target must not restart its animation on every prompt.
+				if int(active.card.attack) == int(card.attack) and int(active.card.defense) == int(card.defense):
+					continue
+			var caption := stat_caption(key)
+			active_stat_changes.erase(key)
+			if not is_instance_valid(caption) or not caption.visible or caption.card_id != int(card.id):
+				continue
+			var attack := caption.attack.to_int()
+			var defense := caption.defense.to_int()
+			if attack != int(card.attack) or defense != int(card.defense):
+				start_stat_change(key, seat, card, attack, defense)
+	for key in active_stat_changes.keys():
+		if not live_zones.has(key):
+			active_stat_changes.erase(key)
+
+
+func restore_stat_presentation() -> void:
+	# render_duel() replaces the labels. Restore their current animated values
+	# synchronously, before the next drawn frame; the timeline rebinds its arrows.
+	for key in active_stat_changes.keys():
+		var change: Dictionary = active_stat_changes[key]
+		var caption := resolve_stat_caption(key, int(change.serial), int(change.card.id))
+		if is_instance_valid(caption) and change.has("display"):
+			caption.set_stats(change.display, caption.stance, true)
+
+
+func animate_draw(event: Dictionary, seat: int, next_is_draw: bool) -> void:
+	var pile_face: TextureRect = pile_art["deck:%d" % seat]
+	var count: int = event.cards.size()
+	var angle := monster_card_angle(seat, true)
+	var strip := hand_strip if seat == 0 else opposing_hand_strip
+	var hand_size := portrait_card_size(Vector2(HAND_CARD_SIZE.x, hand_art_height()))
+	var faces: Array[Texture2D] = []
+	for card in event.cards:
+		faces.append(card_texture(card) if seat == 0 and card != null else null)
+	var flight_faces: Array = event.flight_faces
+	for index in range(count):
+		var hand_index := int(event.start_index) + index
+		var top_texture := deck_card_texture(flight_faces[index]) if flight_faces[index] != null else pile_face.texture
+		displayed_decks[seat] -= 1
+		show_deck_count(seat, displayed_decks[seat])
+		set_deck_top(seat, flight_faces[index + 1] if index + 1 < count else event.deck_top)
+		var land := finish_hand_arrival.bind(seat, hand_index, event.cards[index], null, false)
+		await effects.draw_card(top_texture, faces[index], effects.center_of(pile_face),
+			hand_card_point(seat, hand_index, true), pile_face.size, hand_size, angle,
+			index + 1 < count or next_is_draw, hand_arrival(seat, hand_index, 0.0), land)
+		layout_hand(strip, seat)
+
+
+func animate_add_to_hand(event: Dictionary, seat: int) -> void:
+	var source_zone := int(event.old_location)
+	var source_name := "grave" if source_zone == 16 else ("extra" if source_zone == 64 else "deck")
+	var source_seat := int(event.old_player)
+	var pile: TextureRect = pile_art["%s:%d" % [source_name, source_seat]]
+	var moving_face := card_texture(event.source_card) if event.source_card != null else card_back
+	var arriving_face := card_texture(event.card) if event.card != null else (card_back if source_zone == 16 else null)
+	if source_zone == 1:
+		displayed_decks[source_seat] -= 1
+		show_deck_count(source_seat, displayed_decks[source_seat])
+		set_deck_top(source_seat, null)
+	elif source_zone == 16:
+		advance_grave_pile({"grave_player": source_seat, "grave_count": event.grave_count, "card": event.grave_top,
+			"grave_source_slot": event.grave_source_slot})
+	var index := int(event.start_index)
+	var hand_size := portrait_card_size(Vector2(HAND_CARD_SIZE.x, hand_art_height()))
+	var land := finish_hand_arrival.bind(seat, index, event.card, null, false)
+	await effects.draw_card(moving_face, arriving_face, effects.center_of(pile), hand_card_point(seat, index, true),
+		pile.size, hand_size, monster_card_angle(seat, true), false, hand_arrival(seat, index, 0.0), land)
+
+
+func animate_hand_reveal(event: Dictionary, seat: int) -> void:
+	var strip := hand_strip if seat == 0 else opposing_hand_strip
+	var index := int(event.slot)
+	if index >= strip.get_child_count():
+		return
+	var art := strip.get_child(index).find_child("CardArt", true, false) as TextureRect
+	var face := card_texture(event.card)
+	if art != null and art.texture != null and face != null:
+		await effects.reveal_hand_card(art, face, seat)
+
+
+func animate_hand_visibility(event: Dictionary, seat: int, conceal_own := false) -> void:
+	var strip := hand_strip if seat == 0 else opposing_hand_strip
+	var showing := str(event.type) == "hand_show"
+	var entries: Array = event.cards if showing else event.slots
+	var changes: Array[Dictionary] = []
+	for entry in entries:
+		var index := int(entry.slot) if showing else int(entry)
+		if index >= strip.get_child_count():
+			continue
+		var art := strip.get_child(index).find_child("CardArt", true, false) as TextureRect
+		if art == null:
+			continue
+		var texture := card_texture(entry.card) if showing else card_back
+		# A player already sees their own hand from this side of the board.
+		if seat == 0 and not conceal_own:
+			texture = art.texture
+		if texture != null and (showing or texture != art.texture):
+			changes.append({"art": art, "texture": texture, "angle": monster_card_angle(seat, true),
+				"width": art.scale.x})
+	await effects.flip_hand_row(changes)
+
+
+func animate_hand_to_deck(event: Dictionary, seat: int) -> void:
+	var deck_seat := int(event.deck_player)
+	var pile: TextureRect = pile_art["deck:%d" % deck_seat]
+	var index := int(event.slot)
+	var slots := [index] if seat == 0 else range(opposing_hand_strip.get_child_count())
+	await animate_hand_visibility({"type": "hand_conceal", "slots": slots}, seat, seat == 0)
+	var source: Control = ui_buttons.get(("hand:%d" if seat == 0 else "opponent-hand:%d") % index)
+	var art := source.find_child("CardArt", true, false) as TextureRect if source != null else null
+	var origin := effects.center_of(art) if art != null else hand_card_point(seat, index)
+	var hand_size := art.size if art != null else portrait_card_size(Vector2(HAND_CARD_SIZE.x, hand_art_height()))
+	await effects.move_hand_to_pile(card_back, null, origin, effects.center_of(pile), hand_size, pile.size,
+		monster_card_angle(seat, true), monster_card_angle(deck_seat, true), hand_departure(seat, index))
+	displayed_decks[deck_seat] = int(event.deck_count)
+	show_deck_count(deck_seat, displayed_decks[deck_seat])
+	set_deck_top(deck_seat, null)
+
+
+func show_deck_count(seat: int, count: int) -> void:
+	var face: TextureRect = pile_art["deck:%d" % seat]
+	deck_meters[seat].set_amount(count)
+	(face.get_node("../PileStack") as DuelPileStack).set_count(count)
+	face.visible = count > 0
+
+
+func animate_deck_shuffle(seat: int, count: int) -> void:
+	displayed_decks[seat] = count
+	var pile: TextureRect = pile_art["deck:%d" % seat]
+	if count > 1:
+		if pile.texture == null:
+			pile.texture = card_back
+		await effects.shuffle_deck(effects.center_of(pile), effects.center_of(board_surface), pile.size, count,
+			func(amount: int): show_deck_count(seat, amount), set_deck_top.bind(seat, null))
+	else:
+		show_deck_count(seat, count)
+		set_deck_top(seat, null)
+
+
+func deck_card_texture(card) -> Texture2D:
+	var front := card_texture(card) if card != null else null
+	return front if front != null else card_back
+
+
+func set_deck_top(seat: int, card) -> void:
+	var face: TextureRect = pile_art["deck:%d" % seat]
+	face.texture = deck_card_texture(card) if displayed_decks[seat] > 0 else null
+
+
+func reveal_deck_top(seat: int, card: Dictionary, followed_by_draw: bool) -> void:
+	var face: TextureRect = pile_art["deck:%d" % seat]
+	var previous := face.texture
+	set_deck_top(seat, card)
+	await get_tree().create_timer(0.65 * effects.playback_scale).timeout
+	if not followed_by_draw:
+		face.texture = previous
+
+
+func present_summon(event: Dictionary, launch_at_usec := -1) -> void:
+	var seat := int(event.player)
+	var tile: Control = ui_buttons.get("field:%d:%d" % [seat, int(event.slot)])
+	if bool(event.get("special", false)):
+		instructions.text = "Special Summoning…"
+	else:
+		instructions.text = "Summoning monster…" if bool(event.face_up) else "Setting monster…"
+	await animate_summon(event, seat, tile, launch_at_usec)
+
+
+func animate_summon(event: Dictionary, seat: int, tile: Control, launch_at_usec: int) -> void:
+	if tile == null:
+		return
+	var index := int(event.get("hand_index", -1))
+	var source: Control = ui_buttons.get(("hand:%d" if seat == 0 else "opponent-hand:%d") % index)
+	var origin := hand_card_point(seat, index)
+	var source_art: TextureRect
+	var special := bool(event.get("special", false))
+	var follows_tribute := launch_at_usec >= 0
+	if source != null:
+		source_art = source.find_child("CardArt", true, false) as TextureRect
+		origin = field_card_center(source)
+	var texture := card_back
+	var face_up := bool(event.face_up)
+	var sideways := not bool(event.attack)
+	var stance := "DEF" if sideways else "ATK"
+	var animate_entry := face_up and entry_stats_changed(event.card)
+	var flip_to: Texture2D
+	if face_up:
+		var face := card_texture(event.card)
+		if face != null:
+			if seat == 1 and card_back != null:
+				texture = source_art.texture if source_art != null and source_art.texture != null else card_back
+				if texture != face:
+					flip_to = face
+			else:
+				texture = face
+	elif seat == 0 and source_art != null and card_back != null:
+		texture = source_art.texture
+		flip_to = card_back
+	var bounds := monster_picture_bounds(tile)
+	var picture_size := field_picture_size(bounds)
+	var caption_side := 1 if seat == 0 else -1
+	var shift := monster_caption_offset(bounds.y, picture_size.y, caption_side)
+	shift -= caption_side * (DuelStats.CAPTION_HEIGHT + CARD_CAPTION_GAP) * 0.5
+	var destination := effects.point_on(tile, tile.size * 0.5 + Vector2(0.0, shift))
+	var height := picture_size.y
+	if special:
+		# Reuse the outgoing slot while its tribute silhouette and the summon overlap.
+		var art := tile.find_child("CardArt", true, false) as TextureRect if follows_tribute else null
+		if art == null:
+			art = prepare_monster_slot(tile, seat, sideways, event.card)
+			await get_tree().process_frame
+		var caption := tile.find_child("CardCaption", true, false) as DuelStats
+		await wait_until_animation_time(launch_at_usec)
+		if bool(event.get("fusion", false)):
+			await wait_until_animation_time(fusion_position_ready_at)
+			fusion_position_ready_at = -1
+		preferred_summon_position = ""
+		var elapsed := 0.0
+		if seat == 0 and special_summon_clicked_at >= 0:
+			if index >= 0:
+				elapsed = (DuelAnimationClock.now_usec() - special_summon_clicked_at) / 1000000.0
+			special_summon_clicked_at = -1
+		if follows_tribute:
+			# The tribute sequence has already supplied the lead-in to the zone glow.
+			elapsed = DuelEffects.SPECIAL_LIGHT_ON * effects.playback_scale
+		var depart := hand_departure(seat, index, 1.0)
+		var grave_source = event.get("grave_source")
+		if grave_source != null:
+			await get_tree().create_timer(DuelEffects.REVIVAL_ZONE_DELAY * effects.playback_scale).timeout
+			depart = advance_grave_pile.bind(grave_source)
+		var show_stats := show_entry_stats.bind(caption, seat, int(event.slot), event.card, stance)
+		var face := flip_to if face_up and flip_to != null else texture
+		await effects.special_summon(face, art, monster_card_angle(seat, not sideways), sideways,
+			depart, elapsed, grave_source != null)
+		show_stats.call()
+		return
+	var hand_size := source_art.size if source_art != null else portrait_card_size(Vector2(HAND_CARD_SIZE.x, hand_art_height()))
+	var hand := Rect2(origin - hand_size * 0.5, hand_size)
+	var clicked_at := monster_placement_clicked_at if seat == 0 else -1
+	if seat == 0:
+		monster_placement_clicked_at = -1
+	if not face_up and card_back != null:
+		var art := prepare_monster_slot(tile, seat, sideways, event.card)
+		var caption := tile.find_child("CardCaption", true, false) as DuelStats
+		await get_tree().process_frame
+		await wait_until_animation_time(launch_at_usec)
+		await effects.set_monster(texture if texture != null else card_back, card_back, hand, art, clicked_at,
+			hand_departure(seat, index, 1.0), follows_tribute)
+		caption.set_stats(event.card, "DEF", event.card != null)
+		return
+	if face_up and event.card != null and (flip_to != null or texture != card_back):
+		var face := flip_to if flip_to != null else texture
+		var art := prepare_monster_slot(tile, seat, sideways, event.card)
+		var caption := tile.find_child("CardCaption", true, false) as DuelStats
+		await get_tree().process_frame
+		await wait_until_animation_time(launch_at_usec)
+		await effects.show_normal_summon(texture if texture != null else face, face, hand, art,
+			clicked_at, hand_departure(seat, index, 1.0), show_entry_stats.bind(caption, seat, int(event.slot), event.card, stance),
+			follows_tribute, animate_entry)
+		return
+	await wait_until_animation_time(launch_at_usec)
+	await effects.move_card(texture, flip_to, origin, destination, Vector2(hand_art_height(), height),
+		(0.52 if not face_up else 0.35) / effects.hand_speed, monster_card_angle(seat, not sideways),
+		monster_card_angle(seat, true), seat == 0 and not face_up, hand_departure(seat, index))
+	await effects.show_summon_ring(destination, face_up)
+
+
+func printed_stats(card):
+	if card == null:
+		return null
+	var result: Dictionary = card.duplicate()
+	result.attack = card.get("original_attack", card.attack)
+	result.defense = card.get("original_defense", card.defense)
+	return result
+
+
+func entry_stats_changed(card) -> bool:
+	return card != null and (card.attack != card.get("original_attack", card.attack)
+		or card.defense != card.get("original_defense", card.defense))
+
+
+func show_entry_stats(caption: DuelStats, seat: int, slot: int, card, stance: String) -> void:
+	var printed = printed_stats(card)
+	caption.modulate.a = 1.0
+	caption.set_stats(printed, stance, printed != null)
+	if entry_stats_changed(card):
+		start_stat_change(stat_zone_key(seat, slot), seat, card,
+			int(printed.attack), int(printed.defense))
+
+
+func prepare_monster_slot(tile: Control, seat: int, sideways: bool, card) -> TextureRect:
+	# A new monster must never inherit an outgoing monster's stat timeline.
+	for key in active_stat_changes.keys():
+		if ui_buttons.get(key) == tile:
+			active_stat_changes.erase(key)
+	var contents := tile.find_child("CardContents", true, false) as VBoxContainer
+	clear_children(contents)
+	var stance := "DEF" if sideways else "ATK"
+	var frame := card_art(contents, null, monster_card_angle(seat, not sideways), true, 1 if seat == 0 else -1)
+	add_card_stats(contents, card, stance, false, seat == 1)
+	return frame.get_node("CardArt") as TextureRect
+
+
+func animate_control_transfer(event: Dictionary, tile: Control) -> void:
+	var old_seat := int(event.old_player)
+	var old_slot := int(event.old_slot)
+	cancel_stat_change(old_seat, old_slot)
+	var source := effect_target_art([old_seat, 4, old_slot])
+	if source == null or source.texture == null or tile == null:
+		return
+	instructions.text = "Changing control…"
+	var old_tile: Control = ui_buttons["field:%d:%d" % [old_seat, old_slot]]
+	var old_caption := old_tile.find_child("CardCaption", true, false) as Control
+	var seat := int(event.player)
+	var in_attack := bool(event.attack)
+	var art := prepare_monster_slot(tile, seat, not in_attack, event.card)
+	var caption := tile.find_child("CardCaption", true, false) as DuelStats
+	var prior = printed_stats(event.card)
+	if prior != null and old_caption is DuelStats and old_caption.card_id == int(prior.id):
+		prior.attack = old_caption.attack.to_int()
+		prior.defense = old_caption.defense.to_int()
+	await get_tree().process_frame
+	if old_caption != null:
+		old_caption.modulate.a = 0.0
+	await effects.transfer_monster(source, art)
+	caption.set_stats(prior, "ATK" if in_attack else "DEF", prior != null)
+
+
+func hand_card_point(seat: int, index: int, adding := false) -> Vector2:
+	var strip := hand_strip if seat == 0 else opposing_hand_strip
+	var count := maxi(strip.get_child_count() + int(adding), 1)
+	var x := hand_card_x(seat, clampi(index, 0, count - 1), count, strip.get_parent().size.x)
+	var y := hand_tile_y(strip, seat) + (HAND_LIFT if seat == 0 else 0.0)
+	return effects.point_on(strip, Vector2(x + HAND_CARD_SIZE.x * 0.5, y + hand_art_height() * 0.5))
+
+
+func hand_art_height() -> float:
+	return HAND_CARD_SIZE.y - HAND_LIFT
+
+
+func hand_stride(count: int, viewport_width: float) -> float:
+	if count < 2 or viewport_width <= 0.0:
+		return HAND_CARD_SIZE.x + HAND_GAP
+	var row_width := minf(viewport_width, PACKED_HAND_WIDTH) if count >= 6 else viewport_width
+	var fit := (row_width - HAND_CARD_SIZE.x) / (count - 1)
+	return clampf(fit, 24.0, HAND_CARD_SIZE.x + HAND_GAP)
+
+
+func hand_card_x(seat: int, index: int, count: int, viewport_width: float) -> float:
+	var stride := hand_stride(count, viewport_width)
+	var width := HAND_CARD_SIZE.x + (count - 1) * stride
+	var visual_index := index if seat == 0 else count - 1 - index
+	return maxf(0.0, (viewport_width - width) * 0.5) + visual_index * stride
+
+
+func hand_tile_y(strip: Control, seat: int) -> float:
+	return HAND_HOVER_GUTTER if seat == 0 else strip.size.y - HAND_CARD_SIZE.y - HAND_HOVER_GUTTER
+
+
+func hand_arrival(seat: int, incoming_index: int, push_start := 0.45) -> Callable:
+	var strip := hand_strip if seat == 0 else opposing_hand_strip
+	var cards := strip.get_children()
+	var count := cards.size()
+	if count == 0:
+		return Callable()
+	return func(progress: float):
+		var push := smoothstep(push_start, 1.0, progress)
+		var viewport_width: float = strip.get_parent().size.x
+		for index in range(count):
+			var tile := cards[index] as Control
+			var before := hand_card_x(seat, index, count, viewport_width)
+			var after := hand_card_x(seat, index + int(index >= incoming_index), count + 1, viewport_width)
+			tile.position.x = lerpf(before, after, push)
+
+
+func finish_hand_arrival(seat: int, index: int, card, landed: TextureRect, reflow_existing := true) -> void:
+	if seat == 0 and card != null:
+		add_hand_card(card, index, reflow_existing)
+	elif seat == 1:
+		add_opposing_hand_card(index, reflow_existing)
+	remove_landed_card(landed)
+
+
+func remove_landed_card(landed: TextureRect) -> void:
+	if landed != null:
+		effects.landed_cards.erase(landed)
+		landed.hide()
+		landed.queue_free()
+
+
+func hand_departure(seat: int, outgoing_index: int, slide_end := 0.8, slide_curve := 0.48) -> Callable:
+	var strip := hand_strip if seat == 0 else opposing_hand_strip
+	if outgoing_index < 0 or outgoing_index >= strip.get_child_count():
+		return Callable()
+	var departing: WeakRef = weakref(strip.get_child(outgoing_index))
+	var starts: Array[float] = []
+	var key := "hand:%d" if seat == 0 else "opponent-hand:%d"
+	return func(progress: float):
+		var outgoing := departing.get_ref() as Control
+		if outgoing != null and outgoing.get_parent() == strip:
+			strip.remove_child(outgoing)
+			outgoing.queue_free()
+			for index in range(strip.get_child_count()):
+				var tile := strip.get_child(index) as Control
+				starts.append(tile.position.x)
+				ui_buttons[key % index] = tile
+			ui_buttons.erase(key % strip.get_child_count())
+		var slide := ease(minf(progress / slide_end, 1.0), slide_curve)
+		var width: float = strip.get_parent().size.x
+		for index in range(strip.get_child_count()):
+			var tile := strip.get_child(index) as Control
+			tile.position.x = lerpf(starts[index], hand_card_x(seat, index, starts.size(), width), slide)
+		if progress >= 1.0:
+			layout_hand(strip, seat)
+
+
+func layout_hand(strip: Control, seat: int, only_index := -1) -> void:
+	var count := strip.get_child_count()
+	var viewport_width: float = strip.get_parent().size.x
+	if only_index < 0:
+		strip.custom_minimum_size.x = HAND_CARD_SIZE.x + maxi(0, count - 1) * hand_stride(count, viewport_width)
+	var key := "hand:%d" if seat == 0 else "opponent-hand:%d"
+	for index in range(count) if only_index < 0 else [only_index]:
+		var tile := strip.get_child(index) as Control
+		tile.size = HAND_CARD_SIZE
+		tile.position = Vector2(hand_card_x(seat, index, count, viewport_width), hand_tile_y(strip, seat))
+		ui_buttons[key % index] = tile
+
+
+func field_card_center(tile: Control) -> Vector2:
+	var art := tile.find_child("CardArt", true, false) as Control
+	return effects.center_of(art if art != null else tile)
+
+
+func direct_attack_point(seat: int) -> Vector2:
+	var back_row: Control = find_child("SpellTrapZones%d" % seat, true, false)
+	var edge := 8.0 if seat == 1 else back_row.size.y - 8.0
+	return effects.point_on(back_row, Vector2(back_row.size.x * 0.5, edge))
+
+
+func show_options() -> void:
+	if playing_animation or pending or is_instance_valid(options_dialog):
+		return
+	clear_card_badge()
+	step_schedule += 1
+	var dialog := PopupPanel.new()
+	options_dialog = dialog
+	dialog.name = "DuelOptions"
+	add_child(dialog)
+	dialog.popup_hide.connect(func():
+		options_dialog = null
+		dialog.queue_free()
+		if not snapshot.is_empty() and snapshot.prompt == null and snapshot.result == null:
+			schedule_duel_step())
+	var content := padded_column(dialog, 20, 16, 10)
+	title(content, "Options", 28)
+	add_animation_slider(content, "Game speed", "GameSpeed", effects.game_speed, set_game_speed,
+		Vector3(1.0, 5.0, 0.05), func(multiplier: float): return "%d%%" % roundi(multiplier * 100.0))
+	label_item(content, "Monster placement", 15, GOLD)
+	var picker := OptionButton.new()
+	picker.name = "PlacementMode"
+	style_button(picker)
+	picker.add_item("Automatic")
+	picker.add_item("Manual")
+	picker.select(0 if automatic_placement else 1)
+	content.add_child(picker)
+	picker.item_selected.connect(func(mode: int): set_automatic_placement(mode == 0))
+	add_animation_slider(content, "Sword animation speed", "SwordSpeed", effects.sword_speed, func(multiplier: float):
+		effects.sword_speed = multiplier)
+	add_animation_slider(content, "Hand movement speed", "HandSpeed", effects.hand_speed, func(multiplier: float):
+		effects.hand_speed = multiplier)
+	var phase_labels := {1.0: "Normal (100%)", 1.5: "Fast (150%)", 2.0: "Very Fast (200%)"}
+	add_animation_slider(content, "Phase speed", "PhaseSpeed", effects.phase_speed,
+		func(multiplier: float): effects.phase_speed = multiplier,
+		Vector3(1.0, 2.0, 0.5), func(multiplier: float): return phase_labels[multiplier])
+	button_item(content, "Done", dialog.hide, true)
+	dialog.popup_centered(Vector2i(370, 446))
+
+
+func add_animation_slider(content: Control, caption: String, control_name: String, initial: float, apply: Callable,
+		limits := Vector3(0.5, 1.5, 0.05), format_value := Callable()) -> void:
+	var heading := row(content, 10)
+	label_item(heading, caption, 15, GOLD)
+	spacer(heading)
+	var formatter := format_value if format_value.is_valid() else func(multiplier: float): return "%.2f×" % multiplier
+	var value := label_item(heading, formatter.call(initial), 15, IVORY)
+	var speed := HSlider.new()
+	speed.name = control_name
+	speed.min_value = limits.x
+	speed.max_value = limits.y
+	speed.step = limits.z
+	speed.tick_count = 3
+	speed.ticks_on_borders = true
+	speed.value = initial
+	speed.custom_minimum_size.y = 26
+	content.add_child(speed)
+	speed.value_changed.connect(func(multiplier: float):
+		apply.call(multiplier)
+		value.text = formatter.call(multiplier)
+		save_settings())
+	if control_name == "GameSpeed":
+		game_speed_changed.connect(func(multiplier: float):
+			if is_instance_valid(speed):
+				speed.set_value_no_signal(multiplier)
+				value.text = formatter.call(multiplier))
+
+
+func set_automatic_placement(enabled: bool) -> void:
+	automatic_placement = enabled
+	save_settings()
+	try_automatic_placement()
+
+
+func set_game_speed(multiplier: float) -> void:
+	effects.game_speed = multiplier
+	duel_cursor.game_speed = multiplier
+	if tab_boost:
+		DuelAnimationClock.set_speed(5.0 / multiplier)
+	if is_instance_valid(phase_rail):
+		phase_rail.timing = effects.playback_scale
+	game_speed_changed.emit(multiplier)
+
+
+func save_settings() -> void:
+	if not smoke_mode:
+		var settings := ConfigFile.new()
+		settings.load(SETTINGS_PATH)
+		settings.set_value("duel", "automatic_placement", automatic_placement)
+		settings.set_value("duel", "sword_speed", effects.sword_speed)
+		settings.set_value("duel", "hand_speed", effects.hand_speed)
+		settings.set_value("duel", "phase_speed", effects.phase_speed)
+		settings.set_value("duel", "game_speed", effects.game_speed)
+		if settings.save(SETTINGS_PATH) != OK:
+			push_warning("Could not save the duel settings.")
+
+
+func try_preferred_summon_position() -> bool:
+	if snapshot.prompt == null or int(snapshot.prompt.kind) != 19:
+		return false
+	var preferred := find_action(preferred_summon_position)
+	preferred_summon_position = ""
+	if preferred.is_empty():
+		return false
+	act(preferred)
+	return true
+
+
+func try_automatic_placement() -> bool:
+	if not automatic_placement or pending:
+		return false
+	var first: Dictionary = {}
+	for choice in legal_actions():
+		if str(choice.action) != "place" or int(choice.location[0]) != 0:
+			continue
+		var zone := int(choice.location[1])
+		var slot := int(choice.location[2])
+		if zone not in [4, 8] or slot > (4 if zone == 4 else 5):
+			continue
+		if first.is_empty() or int(choice.location[2]) < int(first.location[2]):
+			first = choice
+	if first.is_empty():
+		return false
+	act(first)
+	return true
+
+
+func refresh_attack_markers() -> void:
+	if str(snapshot.phase[0]) != "battle" or snapshot.result != null:
+		attack_ready.clear()
+		selected_attacker = -1
+	elif int(snapshot.turn_player) == 1:
+		attack_ready.clear()
+		for slot in snapshot.get("attack_slots", []):
+			attack_ready[int(slot)] = true
+	elif snapshot.prompt != null and int(snapshot.prompt.kind) == 10:
+		attack_ready.clear()
+		selected_attacker = -1
+		for choice in legal_actions():
+			if str(choice.action) == "attack":
+				attack_ready[int(choice.location[2])] = true
+
+
+func clear_attack_markers() -> void:
+	attack_ready.clear()
+	selected_attacker = -1
+	attack_clicked_at = -1
+	battle_damage_ready_at = -1
+	battle_reveal_ready_at = -1
+	battle_flip_ready_at = -1
+	battle_flip_departure_at = -1
+	battle_flip_resolved = false
+	hidden_battle_caption = Vector3i(-1, -1, -1)
+	last_battle_reveal = Vector2i(-1, -1)
+	if field_cursor == "attack":
+		clear_field_cursor()
+	for seat in range(2):
+		for slot in range(7):
+			var tile: Control = ui_buttons.get("field:%d:%d" % [seat, slot])
+			if tile != null:
+				var marker := tile.get_node_or_null("AttackSword") as Control
+				if marker != null:
+					marker.hide()
+
+
+func add_attack_marker(tile: Control, seat: int, targeting := false) -> void:
+	if tile.get_node_or_null("AttackSword") != null:
+		return
+	var sword := effects.make_sword()
+	sword.name = "AttackSword"
+	sword.ready_angle = 0.0 if seat == 0 else PI
+	tile.add_child(sword)
+	var art := tile.find_child("CardArt", true, false) as Control
+	var align := func():
+		if not is_instance_valid(sword):
+			return
+		var center := tile.size * 0.5
+		if is_instance_valid(art):
+			var card_center := art.get_global_transform_with_canvas() * (art.size * 0.5)
+			center = tile.get_global_transform_with_canvas().affine_inverse() * card_center
+		sword.size = Vector2(tile.size.x, maxf(0.0, tile.size.y - 16.0))
+		sword.position = center - sword.size * 0.5
+	tile.resized.connect(align)
+	if art != null:
+		art.item_rect_changed.connect(align)
+	align.call()
+	sword.set_targeting(targeting)
+
+
+func render_menu() -> void:
+	active_stat_changes.clear()
+	duel_cursor.set_active(false)
+	disarm_surrender()
+	reset_body()
+	back_button.hide()
+	instructions.text = ""
+	var center := CenterContainer.new()
+	center.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	body.add_child(center)
+	var card := panel(center, PANEL, Color("#776142"), 14)
+	card.custom_minimum_size.x = 780
+	var content := padded_column(card, 34, 28, 17)
+	title(content, "Choose your deck", 48)
+	label_item(content, "Play a full offline duel against Beatdown AI.", 19, MUTED)
+	content.add_child(rule())
+	var split := row(content, 16)
+	for index in range(2):
+		var seat := panel(split, DEEP, BORDER, 8)
+		seat.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var section := padded_column(seat, 19, 18, 12)
+		label_item(section, "YOUR DECK" if index == 0 else "OPPONENT DECK", 13, GOLD)
+		var picker := OptionButton.new()
+		style_button(picker)
+		picker.custom_minimum_size.y = 46
+		for deck_index in range(deck_options.size()):
+			var deck: Dictionary = deck_options[deck_index]
+			if index == 0 or bool(deck.opponent_allowed):
+				picker.add_item(str(deck.name), deck_index)
+		picker.select(picker.get_item_index(deck_indices[index]))
+		section.add_child(picker)
+		ui_buttons["deck:%d" % index] = picker
+		var summary := label_item(section, str(deck_options[deck_indices[index]].description), 16, IVORY)
+		summary.custom_minimum_size = Vector2(285, 47)
+		summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		label_item(section, "40 cards", 14, MUTED)
+		picker.item_selected.connect(func(item: int):
+			var deck_index := picker.get_item_id(item)
+			deck_indices[index] = deck_index
+			summary.text = str(deck_options[deck_index].description))
+	var footer := row(content, 16)
+	label_item(footer, "You take the first turn.", 15, MUTED)
+	spacer(footer)
+	var launch := button_item(footer, "Start Duel", func():
+		selected_card = null
+		selected_location = []
+		send({"command": "start", "deck": deck_options[deck_indices[0]].id,
+			"opponent": deck_options[deck_indices[1]].id}), true)
+	launch.custom_minimum_size = Vector2(172, 48)
+	ui_buttons["start"] = launch
+
+
+func render_duel() -> void:
+	var tribute_picks: Array = snapshot.prompt.get("tribute_materials", []) if snapshot.prompt != null else []
+	reset_body(not tribute_picks.is_empty(), snapshot.result == null)
+	duel_cursor.set_active(snapshot.result == null)
+	if bool(snapshot.debug_mode) or snapshot.result != null:
+		disarm_surrender()
+	menu_header.hide()
+	padding(screen_margins, 0, 0)
+	displayed_lp = [int(snapshot.lp[0]), int(snapshot.lp[1])]
+	displayed_decks = [int(snapshot.deck_counts[0]), int(snapshot.deck_counts[1])]
+	displayed_extra = [int(snapshot.extra_counts[0]), int(snapshot.extra_counts[1])]
+	displayed_grave_cards = snapshot.grave.duplicate(true)
+	displayed_banished_cards = snapshot.banished.map(func(cards): return cards.map(func(entry): return entry.card))
+	back_button.show()
+	var layout := row(body, 0)
+	layout.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var field_column := Control.new()
+	field_column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	layout.add_child(field_column)
+	add_board(field_column)
+	restore_stat_presentation()
+	var opposing_scroller := ScrollContainer.new()
+	opposing_scroller.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
+	opposing_scroller.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	opposing_scroller.z_index = 1
+	board_surface.add_child(opposing_scroller)
+	anchor_to_field(opposing_scroller, OPPONENT_HAND_AREA)
+	opposing_scroller.offset_top = -HAND_CARD_SIZE.y
+	opposing_scroller.offset_bottom = HAND_HOVER_GUTTER
+	opposing_hand_strip = Control.new()
+	opposing_scroller.add_child(opposing_hand_strip)
+	opposing_hand_strip.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	opposing_hand_strip.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	opposing_scroller.resized.connect(layout_hand.bind(opposing_hand_strip, 1))
+	opposing_hand_strip.resized.connect(layout_hand.bind(opposing_hand_strip, 1))
+	for index in range(int(snapshot.opposing_hand)):
+		add_opposing_hand_card(index, true, snapshot.get("revealed_opposing_hand", {}).get(str(index)))
+	var scroller := ScrollContainer.new()
+	scroller.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroller.z_index = 1
+	board_surface.add_child(scroller)
+	anchor_to_field(scroller, PLAYER_HAND_AREA)
+	scroller.offset_top = -HAND_HOVER_GUTTER
+	hand_strip = Control.new()
+	scroller.add_child(hand_strip)
+	hand_strip.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hand_strip.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroller.resized.connect(layout_hand.bind(hand_strip, 0))
+	hand_strip.resized.connect(layout_hand.bind(hand_strip, 0))
+	for index in range(snapshot.hand.size()):
+		add_hand_card(snapshot.hand[index], index)
+
+	var sidebar := Panel.new()
+	sidebar.add_theme_stylebox_override("panel", box(Color("#0b1116"), Color.TRANSPARENT, 0, 0))
+	sidebar.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	sidebar.name = "InspectorSidebar"
+	layout.add_child(sidebar)
+	inspector.reparent(sidebar, false)
+	inspector.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	inspector.show()
+	for seat in range(2):
+		lp_meters[seat] = inspector.meters[seat]
+		effects.update_meter(displayed_lp[seat], lp_meters[seat])
+	update_inspector()
+	debug_button.show()
+	debug_button.set_pressed_no_signal(bool(snapshot.debug_mode))
+	debug_button.disabled = find_action("debug_disable" if bool(snapshot.debug_mode) else "debug_enable").is_empty()
+	for slot in reserved_button_slots:
+		slot.show()
+	# Keep the same arena rectangle while fitting the inspector and sockets into the left lane.
+	sidebar.custom_minimum_size.x = maxf(292.0, control_buttons.get_combined_minimum_size().x + 34.0) + DuelPhaseRail.RAIL_WIDTH
+	var fit_inspector := func(): inspector.fit_field_width(board_surface.size.x / FIELD_REGION.size.x)
+	board_surface.resized.connect(fit_inspector)
+	fit_inspector.call()
+	dock_duel_controls(field_column)
+	duel_details.reparent(board_surface, false)
+	anchor_to_field(duel_details, Rect2(90, 12, 390, 46))
+	add_phase_sidebar(inspector.surface)
+	layout.move_child(field_column, layout.get_child_count() - 1)
+	update_actions()
+	refresh_pile_list()
+	if snapshot.result != null:
+		show_result()
+
+
+func add_hand_card(card: Dictionary, index: int, reflow_existing := true) -> void:
+	var location := [0, 2, index]
+	var tile := card_tile(hand_strip, card, false, "", HAND_CARD_SIZE,
+		location, choose_location.bind(location, card))
+	var slot := mini(index, hand_strip.get_child_count() - 1)
+	hand_strip.move_child(tile, slot)
+	layout_hand(hand_strip, 0, -1 if reflow_existing else slot)
+
+
+func add_opposing_hand_card(index: int, reflow_existing := true, card = null) -> void:
+	var location := [1, 2, index]
+	var selectable := not offered_at(location).is_empty() or group_slot_available(location)
+	var click := choose_location.bind(location, card) if selectable else Callable()
+	var tile := card_tile(opposing_hand_strip, card, card == null, "", HAND_CARD_SIZE, location, click)
+	if card != null:
+		tile.mouse_entered.connect(inspect_card_on_hover.bind(card))
+	var slot := mini(index, opposing_hand_strip.get_child_count() - 1)
+	opposing_hand_strip.move_child(tile, slot)
+	layout_hand(opposing_hand_strip, 1, -1 if reflow_existing else slot)
+
+
+func dock_duel_controls(field_column: Control) -> void:
+	control_buttons.reparent(field_column, false)
+	control_buttons.columns = 1
+	for button in [back_button, options_button, debug_button]:
+		style_button(button, false, true)
+	for slot in reserved_button_slots:
+		slot.custom_minimum_size.x = 0.0
+	var fit := func():
+		var edge := field_column.size.x * FIELD_WIDTH_RATIO
+		var width := maxf(1.0, field_column.size.x - edge - DUEL_DOCK_MARGIN * 2.0)
+		control_buttons.position = Vector2(edge + DUEL_DOCK_MARGIN, 12.0)
+		for button: Button in [back_button, options_button, debug_button]:
+			var label: String = button.text.replace("\n", " ")
+			var font := button.get_theme_font("font")
+			var longest := 1.0
+			for word in label.split(" "):
+				longest = maxf(longest, font.get_string_size(word, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x)
+			var font_size := clampi(floori(12.0 * (width - 8.0) / longest), 8, 12)
+			button.add_theme_font_size_override("font_size", font_size)
+			var text_width := font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
+			button.text = label if text_width + 8.0 <= width else label.replace(" ", "\n")
+		control_buttons.size.x = width
+	field_column.resized.connect(fit)
+	fit.call()
+
+
+func add_board(parent: Control) -> void:
+	board_surface = TextureRect.new()
+	board_surface.name = "DuelField"
+	board_surface.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	var code := int(snapshot.get("field_scene", 0))
+	if displayed_field_code != code:
+		var scene_texture := field_texture(code, false, true)
+		displayed_field = scene_texture if scene_texture != null else board_texture
+		displayed_field_code = code
+	board_surface.texture = displayed_field
+	board_surface.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(board_surface)
+	board_surface.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	board_surface.set_anchor_and_offset(SIDE_RIGHT, FIELD_WIDTH_RATIO, 0)
+	if board_texture == null:
+		var stone := ColorRect.new()
+		stone.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var stone_material := ShaderMaterial.new()
+		stone_material.shader = StoneField
+		stone.material = stone_material
+		board_surface.add_child(stone)
+		stone.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	make_spell_trap_row(board_surface, 1)
+	make_field_row(board_surface, 1)
+	make_field_row(board_surface, 0)
+	make_spell_trap_row(board_surface, 0)
+	var opponent_field := Control.new()
+	board_surface.add_child(opponent_field)
+	add_field_spell_zone(opponent_field, 1, Rect2(505, 203, 54, 84))
+	var player_field := Control.new()
+	board_surface.add_child(player_field)
+	add_field_spell_zone(player_field, 0, Rect2(31, 324, 54, 84))
+	connect_backrow_artwork()
+	connect_card_links()
+	pile_side(board_surface, 1, "deck", Rect2(31, 101, 54, 96))
+	pile_side(board_surface, 1, "grave", Rect2(31, 200, 54, 96))
+	pile_side(board_surface, 1, "extra", Rect2(505, 101, 54, 96))
+	pile_side(board_surface, 0, "extra", Rect2(31, 420, 54, 96))
+	pile_side(board_surface, 0, "grave", Rect2(505, 316, 54, 96))
+	pile_side(board_surface, 0, "deck", Rect2(505, 420, 54, 96))
+	for seat in range(2):
+		add_banish_marker(seat, int(snapshot.get("banished_counts", [0, 0])[seat]))
+
+
+func add_banish_marker(seat: int, count: int) -> void:
+	var marker := TextureButton.new()
+	marker.name = "BanishMarker%d" % seat
+	marker.ignore_texture_size = true
+	marker.stretch_mode = TextureButton.STRETCH_SCALE
+	var stem := "card/jyogai_ji" if seat == 0 else "card/jyogai_ai"
+	marker.texture_normal = duel_art.bitmap(stem + "1")
+	marker.texture_pressed = duel_art.bitmap(stem + "3")
+	marker.mouse_entered.connect(func(): marker.self_modulate = Color(1.28, 1.28, 1.28))
+	marker.mouse_exited.connect(func(): marker.self_modulate = Color.WHITE)
+	marker.pressed.connect(show_banished_cards.bind(seat))
+	board_surface.add_child(marker)
+	anchor_to_field(marker, Rect2(BANISH_CENTERS[seat] - BANISH_MARKER_SIZE * 0.5, BANISH_MARKER_SIZE))
+	var meter := DuelPileCount.new()
+	meter.name = "PileCount"
+	marker.add_child(meter)
+	meter.setup(duel_art, count, true)
+	meter.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	banish_markers[seat] = marker
+	set_banish_count(seat, count)
+
+
+func add_field_spell_zone(zone: Control, seat: int, area: Rect2) -> void:
+	anchor_to_field(zone, area)
+	var tile := add_spell_tile(zone, seat, 5)
+	tile.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var art := tile.find_child("CardArt", true, false) as TextureRect
+	if art != null:
+		art.set_meta("WellOffset", SIDE_WELL_CENTERS.field[seat] - area.get_center())
+
+
+func anchor_to_field(control: Control, area: Rect2) -> void:
+	var start := (area.position - FIELD_REGION.position) / FIELD_REGION.size
+	var finish := (area.end - FIELD_REGION.position) / FIELD_REGION.size
+	control.set_anchor_and_offset(SIDE_RIGHT, finish.x, 0)
+	control.set_anchor_and_offset(SIDE_BOTTOM, finish.y, 0)
+	control.set_anchor_and_offset(SIDE_LEFT, start.x, 0)
+	control.set_anchor_and_offset(SIDE_TOP, start.y, 0)
+
+
+func add_phase_sidebar(parent: Control) -> void:
+	phase_rail = DuelPhaseRail.new()
+	phase_rail.setup(duel_art, effects.playback_scale)
+	parent.add_child(phase_rail)
+	for phase in PHASE_LABELS:
+		var action := str(PHASE_COMMANDS.get(phase, ""))
+		var option := {} if action.is_empty() else find_action(action)
+		var chip := phase_rail.add_phase(phase, str(ACTIONS.get(action, PHASE_LABELS[phase])),
+			act.bind(option), not option.is_empty())
+		if not action.is_empty():
+			ui_buttons["phase:" + action] = chip
+	phase_rail.set_phase(str(snapshot.phase[0]), int(snapshot.turn_player))
+
+
+func disable_phase_choices() -> void:
+	for action in PHASE_ACTIONS:
+		var button: Button = ui_buttons.get("phase:" + action)
+		if button != null:
+			button.disabled = true
+
+
+func zone_lane(parent: Control, y: float) -> HBoxContainer:
+	var zone := row(parent, 0)
+	anchor_to_field(zone, Rect2(98, y, 394, 100))
+	return zone
+
+
+func make_spell_trap_row(parent: Control, seat: int) -> void:
+	var zone := zone_lane(parent, 410 if seat == 0 else 88)
+	zone.name = "SpellTrapZones%d" % seat
+	for slot in range(5) if seat == 0 else range(4, -1, -1):
+		add_spell_tile(zone, seat, slot).size_flags_horizontal = Control.SIZE_EXPAND_FILL
+
+
+func add_spell_tile(parent: Control, seat: int, slot: int) -> Button:
+	var spell: Dictionary = {}
+	for candidate in snapshot.spells[seat]:
+		if int(candidate.slot) == slot:
+			spell = candidate
+			break
+	var location := [seat, 8, slot]
+	var card = spell.get("card")
+	var facedown := not spell.is_empty() and not bool(spell.face_up)
+	var tile := card_tile(parent, card, facedown, "", Vector2.ZERO, location, choose_location.bind(location, card))
+	var elapsed := int(spell.get("elapsed_turns", 0))
+	if elapsed > 0 and not facedown and card != null and int(card.id) == SWORDS_OF_REVEALING_LIGHT:
+		var art := tile.find_child("CardArt", true, false) as TextureRect
+		if art != null:
+			swords_timer(art, seat, elapsed)
+	ui_buttons["spell:%d:%d" % [seat, slot]] = tile
+	return tile
+
+
+func swords_timer(card: TextureRect, seat: int, elapsed: int) -> DuelTurnTimer:
+	var frame := card.get_parent()
+	var timer := frame.get_node_or_null("SwordsTimer") as DuelTurnTimer
+	if timer == null:
+		timer = DuelTurnTimer.new()
+		timer.name = "SwordsTimer"
+		frame.add_child(timer)
+		timer.setup(duel_art, card, seat, elapsed)
+	return timer
+
+
+func start_swords_tick(event: Dictionary) -> DuelTurnTimer:
+	var seat := int(event.player)
+	var art := effect_target_art([seat, 8, int(event.slot)])
+	if art == null:
+		return null
+	var elapsed := int(event.elapsed_turns)
+	var timer := swords_timer(art, seat, elapsed)
+	timer.tick(elapsed, effects.playback_scale)
+	return timer
+
+
+func make_field_row(parent: Control, seat: int) -> void:
+	var zone := zone_lane(parent, 308 if seat == 0 else 190)
+	for slot in range(5) if seat == 0 else range(4, -1, -1):
+		var monster: Dictionary = {}
+		for candidate in snapshot.board[seat]:
+			if int(candidate.slot) == slot:
+				monster = candidate
+				break
+		var location := [seat, 4, slot]
+		var card = monster.get("card")
+		var facedown: bool = not monster.is_empty() and not bool(monster.face_up)
+		var stance := "" if monster.is_empty() else ("ATK" if bool(monster.attack) else "DEF")
+		var tile := card_tile(zone, card, facedown, stance, Vector2.ZERO,
+			location, choose_location.bind(location, card))
+		tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		ui_buttons["field:%d:%d" % [seat, slot]] = tile
+
+
+func connect_backrow_artwork() -> void:
+	for seat in range(2):
+		for slot in range(6):
+			var tile: Control = ui_buttons["spell:%d:%d" % [seat, slot]]
+			var artwork := tile.find_child("CardArt", true, false) as TextureRect
+			if artwork != null:
+				var reference_slot := 0 if slot == 5 else slot
+				var monster: Control = ui_buttons["field:%d:%d" % [seat, reference_slot]]
+				artwork.set_meta("SizeReference", weakref(monster))
+				monster.resized.connect(func(): fit_card_picture(artwork))
+				fit_card_picture(artwork)
+
+
+func connect_card_links() -> void:
+	var links := {}
+	for link in snapshot.get("card_links", []):
+		for index in range(2):
+			var location: Array = link[index]
+			var stem := "field" if int(location[1]) == 4 else "spell"
+			var tile: Button = ui_buttons.get("%s:%d:%d" % [stem, int(location[0]), int(location[2])])
+			if tile != null:
+				if not links.has(tile):
+					links[tile] = []
+				links[tile].append(link[1 - index])
+	for tile in links:
+		tile.mouse_entered.connect(hover_linked_cards.bind(links[tile]))
+		tile.mouse_exited.connect(effects.hide_equip_halos)
+
+
+func pile_side(parent: Control, seat: int, kind: String, area: Rect2) -> void:
+	var lane := column(parent, 1)
+	anchor_to_field(lane, area)
+
+	var is_deck := kind == "deck"
+	var is_grave := kind == "grave"
+	var is_extra := kind == "extra"
+	var grave: Array = snapshot.grave[seat]
+	var extra: Array = snapshot.get("extra", [[], []])[seat] if is_extra else []
+	var count := grave.size() if is_grave else int(snapshot["%s_counts" % kind][seat])
+	var pile := Button.new()
+	clear_board_button_styles(pile)
+	pile.custom_minimum_size.y = 32
+	pile.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var debug_deck := is_deck and seat == 0 and not find_action("debug_deck").is_empty()
+	lane.add_child(pile)
+	if is_grave:
+		pile.pressed.connect(show_grave.bind(seat))
+	elif is_deck and seat == 0:
+		pile.pressed.connect(click_player_deck)
+	elif is_extra:
+		pile.pressed.connect(show_extra_deck.bind(seat))
+	if is_deck:
+		pile.disabled = seat == 1 or snapshot.result != null or (bool(snapshot.debug_mode) and not debug_deck)
+	else:
+		pile.disabled = extra.is_empty() if is_extra else count == 0
+	var art := TextureRect.new()
+	art.name = "PileArt"
+	art.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	art.stretch_mode = TextureRect.STRETCH_SCALE
+	if count > 0:
+		if is_grave:
+			var featured: Dictionary = displayed_grave_tops.get(seat, {})
+			var same_pile := int(featured.get("grave_count", -1)) == count and int(featured.get("grave_top_id", -1)) == int(grave.back().id)
+			if not same_pile:
+				displayed_grave_tops.erase(seat)
+			art.texture = card_texture(featured.card if same_pile else grave.back())
+		else:
+			art.texture = deck_card_texture(snapshot.deck_tops[seat]) if is_deck else card_back
+	var grave_well: TextureRect
+	if is_grave:
+		grave_well = TextureRect.new()
+		grave_well.name = "GraveWell"
+		grave_well.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		grave_well.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		var region := AtlasTexture.new()
+		region.atlas = texture_at(ProjectSettings.globalize_path("res://assets/grave_wells.png"))
+		region.region = Rect2(Vector2(GRAVE_WELL_SIZE.x * seat, 0), GRAVE_WELL_SIZE)
+		region.filter_clip = true
+		grave_well.texture = region
+		pile.add_child(grave_well)
+	if is_deck or is_grave:
+		var stack := DuelPileStack.new()
+		stack.name = "PileStack"
+		pile.add_child(stack)
+		stack.setup(effects.star_art, art, seat, is_grave)
+		stack.set_count(count)
+	pile.add_child(art)
+	var monster_zone: Control = ui_buttons["field:%d:0" % seat]
+	var well_center: Vector2 = SIDE_WELL_CENTERS[kind][seat] - area.position
+	var fit_pile_card := func():
+		art.size = field_picture_size(monster_picture_bounds(monster_zone))
+		art.pivot_offset = art.size * 0.5
+		art.position = well_center * board_surface.size / FIELD_REGION.size - pile.position - art.pivot_offset
+		if grave_well != null:
+			var well_scale := art.size / GRAVE_WELL_OPENING.size
+			grave_well.size = GRAVE_WELL_SIZE * well_scale
+			grave_well.position = art.position - GRAVE_WELL_OPENING.position * well_scale
+	monster_zone.resized.connect(fit_pile_card)
+	pile.resized.connect(fit_pile_card)
+	fit_pile_card.call()
+	art.rotation = monster_card_angle(seat, true)
+	add_hover_corners(pile, art, seat, not is_deck or not pile.disabled, not is_deck)
+	var meter := DuelPileCount.new()
+	meter.name = "PileCount"
+	meter.setup(duel_art, count, is_grave or seat == 0 or bool(snapshot.debug_mode))
+	lane.add_child(meter)
+	var key := "%s:%d" % [kind, seat]
+	ui_buttons[key] = pile
+	pile_art[key] = art
+	if is_deck:
+		deck_meters[seat] = meter
+	elif is_grave:
+		grave_meters[seat] = meter
+	else:
+		extra_meters[seat] = meter
+
+
+func disarm_surrender() -> void:
+	surrender_armed = false
+	sync_duel_cursor()
+
+
+func click_player_deck() -> void:
+	if snapshot.is_empty() or snapshot.result != null:
+		return
+	if bool(snapshot.debug_mode):
+		act(find_action("debug_deck"))
+		return
+	if is_instance_valid(prompt_window) or surrender_requested:
+		return
+	if not surrender_armed:
+		surrender_armed = true
+		sync_duel_cursor()
+		return
+	disarm_surrender()
+	var keep_playing := func():
+		if not pending and not playing_animation and snapshot.prompt == null and snapshot.result == null:
+			schedule_duel_step()
+	show_yes_no("Do you want to surrender this duel?", func(): surrender_requested = true, keep_playing)
+
+
+func grave_list_already_open(seat: int) -> bool:
+	# A Graveyard selection list (including debug mode) must not be
+	# covered by a second, read-only Graveyard browser.
+	if is_instance_valid(deck_list) and deck_list.graveyard:
+		return true
+	return is_instance_valid(pile_list) and pile_list_kind == "grave" and pile_list_seat == seat
+
+
+func show_grave(seat: int) -> void:
+	if snapshot.is_empty() or snapshot.result != null or grave_list_already_open(seat):
+		return
+	var debug_grave := find_action("debug_grave")
+	if (seat == 0 and not debug_grave.is_empty() and not pending and not playing_animation
+			and not is_instance_valid(deck_list) and not is_instance_valid(prompt_window) and not is_instance_valid(pile_list)):
+		act(debug_grave)
+		return
+	open_pile_list("grave", seat)
+
+
+func show_extra_deck(seat: int) -> void:
+	open_pile_list("extra", seat)
+
+
+func show_banished_cards(seat: int) -> void:
+	open_pile_list("banish", seat)
+
+
+func pile_cards(kind: String, seat: int) -> Array:
+	var cards: Array
+	match kind:
+		"grave":
+			cards = displayed_grave_cards[seat].duplicate()
+		"extra":
+			return snapshot.extra[seat].map(func(entry): return entry.card)
+		"banish":
+			cards = displayed_banished_cards[seat].duplicate()
+	cards.reverse()
+	return cards
+
+
+func open_pile_list(kind: String, seat: int) -> void:
+	if snapshot.is_empty() or snapshot.result != null:
+		return
+	if kind == "grave" and grave_list_already_open(seat):
+		return
+	if is_instance_valid(pile_list) and pile_list_kind == kind and pile_list_seat == seat:
+		return
+	var cards := pile_cards(kind, seat)
+	if cards.is_empty():
+		return
+	close_pile_list()
+	pile_list_kind = kind
+	pile_list_seat = seat
+	pile_list = create_card_list(cards, {"seat": seat, "graveyard": kind == "grave",
+		"extra_deck": kind == "extra", "banished": kind == "banish", "dismissible": true})
+	pile_list.z_index = 17
+	var viewer := pile_list
+	viewer.tree_exited.connect(func():
+		if pile_list == viewer:
+			pile_list = null
+			sync_pile_list_input())
+	sync_pile_list_input()
+
+
+func refresh_pile_list() -> void:
+	if is_instance_valid(pile_list):
+		pile_list.board = board_surface
+		pile_list.replace_entries(pile_cards(pile_list_kind, pile_list_seat))
+
+
+func close_pile_list() -> void:
+	if is_instance_valid(pile_list):
+		pile_list.hide()
+		pile_list.queue_free()
+	pile_list = null
+	sync_pile_list_input()
+
+
+func sync_pile_list_input() -> void:
+	var browsing := is_instance_valid(pile_list)
+	if is_instance_valid(deck_list):
+		deck_list.set_process_input(not browsing)
+	if is_instance_valid(prompt_window):
+		prompt_window.set_process_input(not browsing)
+
+
+func browse_pile_around_overlay(point: Vector2) -> bool:
+	if not (is_instance_valid(pile_list) or is_instance_valid(deck_list) or is_instance_valid(prompt_window)):
+		return false
+	if is_instance_valid(pile_list) and pile_list.contains_point(point):
+		return false
+	if not is_instance_valid(pile_list):
+		if is_instance_valid(deck_list) and deck_list.contains_point(point):
+			return false
+		if is_instance_valid(prompt_window) and prompt_window.frame.get_global_rect().has_point(point):
+			return false
+	for seat in range(2):
+		for kind in ["grave", "extra", "banish"]:
+			var button: BaseButton = banish_markers.get(seat) if kind == "banish" else ui_buttons.get("%s:%d" % [kind, seat])
+			if is_instance_valid(button) and button.visible and not button.disabled and button.get_global_rect().has_point(point):
+				open_pile_list(kind, seat)
+				return true
+	return false
+
+
+func card_tile(parent: Control, card, facedown: bool, stance: String, dimensions: Vector2,
+		location: Array, on_click: Callable) -> Button:
+	var tile := Button.new()
+	clear_board_button_styles(tile)
+	var in_hand := int(location[1]) == 2
+	if in_hand and card != null:
+		tile.set_meta("HandCardId", int(card.id))
+	var art_angle := monster_card_angle(int(location[0]), stance != "DEF")
+	var monster_zone := int(location[1]) == 4
+	var spell_zone := int(location[1]) == 8
+	var field_zone := monster_zone or spell_zone
+	var card_choices := offered_at(location)
+	var fusion := fusion_prompt()
+	var fusion_selected: bool = fusion.get("stage") == "materials" and contains_location(fusion.selected, location)
+	var tribute_picks: Array = snapshot.prompt.get("tribute_materials", []) if snapshot.prompt != null else []
+	var tribute_selected := contains_location(tribute_picks, location)
+	var group_available := group_slot_available(location)
+	tile.custom_minimum_size = dimensions
+	if not fusion_selected and card_choices.any(func(choice): return choice.action == "unselect_toggle"):
+		tile.modulate = Color(0.82, 1.14, 1.22)
+	if in_hand:
+		if contains_location(selected_group, location):
+			tile.modulate = Color(0.68, 1.12, 1.22)
+		var on_top := int(location[0]) == 1
+		tile.size_flags_vertical = Control.SIZE_SHRINK_END if on_top else Control.SIZE_SHRINK_BEGIN
+		tile.mouse_entered.connect(set_hand_hover.bind(tile, HAND_LIFT if on_top else 0.0, true))
+		tile.mouse_exited.connect(set_hand_hover.bind(tile, 0.0 if on_top else HAND_LIFT, false))
+	parent.add_child(tile)
+	if on_click.is_valid():
+		tile.pressed.connect(on_click)
+		tile.mouse_exited.connect(action_help.leave_card.bind(tile))
+	if monster_zone and card != null:
+		tile.mouse_entered.connect(inspect_card_on_hover.bind(card))
+	if int(location[0]) == 0 and (int(location[1]) in [2, 8]
+			or (monster_zone and card_choices.any(func(choice): return choice.action == "activate"))):
+		tile.mouse_entered.connect(hover_card.bind(tile, location, card))
+		tile.mouse_exited.connect(leave_card.bind(tile))
+		tile.gui_input.connect(switch_card_offer.bind(tile, location, card))
+	var margins := MarginContainer.new()
+	tile.add_child(margins)
+	margins.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	if in_hand:
+		margins.name = "HandVisual"
+		if int(location[0]) == 0:
+			margins.offset_top = HAND_LIFT
+		else:
+			margins.offset_bottom = -HAND_LIFT
+	else:
+		padding(margins, int(FIELD_CARD_PADDING.x), int(FIELD_CARD_PADDING.y))
+	margins.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var inner := column(margins, CARD_CAPTION_GAP)
+	inner.name = "CardContents"
+	inner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var caption_side := (1 if int(location[0]) == 0 else -1) if monster_zone else 0
+	if card != null and not facedown:
+		var texture := card_texture(card)
+		if texture != null:
+			card_art(inner, texture, art_angle, field_zone, caption_side)
+		else:
+			var fallback := label_item(inner, str(card.name), 12, IVORY)
+			fallback.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			fallback.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			fallback.size_flags_vertical = Control.SIZE_EXPAND_FILL
+			fallback.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		if monster_zone:
+			var caption := add_card_stats(inner, card, stance, true, int(location[0]) == 1)
+			if hidden_battle_caption == Vector3i(int(location[0]), int(location[2]), int(card.id)):
+				caption.modulate.a = 0.0
+	elif facedown:
+		if card_back != null:
+			card_art(inner, card_back, art_angle, field_zone, caption_side)
+		else:
+			var stamp := label_item(inner, "◇", 42, GOLD)
+			stamp.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			stamp.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+			stamp.size_flags_vertical = Control.SIZE_EXPAND_FILL
+			stamp.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		if monster_zone:
+			add_card_stats(inner, card, stance, card != null, int(location[0]) == 1)
+	elif spell_zone:
+		card_art(inner, null, art_angle, true)
+	else:
+		var mark := label_item(inner, "·" if board_texture == null else "", 30, MUTED)
+		mark.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		mark.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		mark.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var artwork := inner.find_child("CardArt", true, false) as TextureRect
+	var attack_slot := int(location[2])
+	if monster_zone and int(location[0]) == 0 and not stance.is_empty():
+		var cursor_shape := ""
+		if card_choices.any(func(choice): return choice.action == "attack"):
+			cursor_shape = "attack"
+		elif card_choices.any(func(choice): return choice.action == "reposition"):
+			cursor_shape = "flip_summon" if facedown else ("defense_position" if stance == "ATK" else "attack_position")
+		if not cursor_shape.is_empty():
+			tile.mouse_entered.connect(set_field_cursor.bind(cursor_shape))
+			tile.mouse_exited.connect(clear_field_cursor)
+	if artwork != null and (card != null or facedown):
+		var owner := int(card.get("owner", location[0])) if card != null else int(location[0])
+		if fusion_selected:
+			show_fusion_material_mark(artwork, location)
+		if tribute_selected:
+			effects.mark_tribute(tribute_key(location), artwork)
+		var pick_from_hand := (card_choices.any(func(choice): return choice.action == "hand_to_deck_target")
+			or (in_hand and group_available and not find_action("hand_to_deck_group").is_empty()))
+		add_hover_corners(tile, artwork, owner, not fusion_selected and not tribute_selected and
+			(pick_from_hand or (not in_hand and (not card_choices.is_empty() or group_available))))
+	if (not stance.is_empty() and int(location[0]) == int(snapshot.turn_player) and int(location[1]) == 4
+			and (attack_ready.has(attack_slot) or attack_slot == selected_attacker)):
+		add_attack_marker(tile, int(location[0]), int(location[0]) == 0 and attack_slot == selected_attacker)
+	if card_choices.any(func(choice): return choice.action == "place"):
+		show_placement_mark(tile)
+	return tile
+
+
+func clear_board_button_styles(button: Button) -> void:
+	button.focus_mode = Control.FOCUS_NONE
+	var empty := StyleBoxEmpty.new()
+	for state in BOARD_BUTTON_STATES:
+		button.add_theme_stylebox_override(state, empty)
+
+
+func show_placement_mark(tile: Button) -> void:
+	if tile.has_node("PlacementMark"):
+		return
+	var mark := label_item(tile, "+", 30, GOLD)
+	mark.name = "PlacementMark"
+	mark.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	mark.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	mark.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	mark.add_theme_color_override("font_outline_color", Color("#142626"))
+	mark.add_theme_constant_override("outline_size", 6)
+
+
+func set_field_cursor(shape: String) -> void:
+	if pending or playing_animation:
+		return
+	field_cursor = shape
+	sync_duel_cursor()
+
+
+func clear_field_cursor() -> void:
+	if is_instance_valid(hovered_action_art):
+		set_hover_glow(hovered_action_art, false)
+	hovered_action_art = null
+	field_cursor = ""
+	sync_duel_cursor()
+
+
+func clear_card_highlight(art: TextureRect) -> void:
+	if not is_instance_valid(art):
+		return
+	art.self_modulate = Color.WHITE
+	var corners := art.get_node_or_null("OwnerHoverCorners") as Control
+	if corners != null:
+		corners.hide()
+
+
+func set_hover_glow(artwork: TextureRect, enabled: bool, browsing := false) -> void:
+	if enabled:
+		if (browsing or (not pending and not playing_animation)) and snapshot.result == null:
+			hovered_action_art = artwork
+			artwork.self_modulate = CARD_HOVER_GLOW
+	elif artwork != direct_attack_art and not effects.pulsing_targets.has(artwork):
+		artwork.self_modulate = Color.WHITE
+		if artwork == hovered_action_art:
+			hovered_action_art = null
+
+
+func add_hover_corners(tile: Button, artwork: TextureRect, owner: int, interactive: bool, browsing := false) -> void:
+	var corners := create_owner_corners(artwork, owner)
+	corners.hide()
+	tile.mouse_entered.connect(func():
+		if artwork != direct_attack_art and artwork.texture != null:
+			corners.show()
+			if interactive and not tile.disabled:
+				set_hover_glow(artwork, true, browsing))
+	tile.mouse_exited.connect(func():
+		if artwork != direct_attack_art:
+			corners.hide()
+			if interactive:
+				set_hover_glow(artwork, false))
+
+
+func create_owner_corners(artwork: Control, owner: int) -> Control:
+	var corners := Control.new()
+	corners.name = "OwnerHoverCorners"
+	corners.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	artwork.add_child(corners)
+	corners.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var tone := Color("#68d5ff") if owner == 0 else Color("#ff696e")
+	corners.modulate = tone
+	corners.draw.connect(func():
+		var length := clampf(corners.size.x * 0.075, 4.0, 9.0)
+		for x in [0.0, 1.0]:
+			for y in [0.0, 1.0]:
+				var point := corners.size * Vector2(x, y) - Vector2(1.0 - 2.0 * x, 1.0 - 2.0 * y)
+				var inward := Vector2(1.0 - 2.0 * x, 1.0 - 2.0 * y) * length
+				corners.draw_polyline(PackedVector2Array([point + Vector2(0, inward.y), point,
+					point + Vector2(inward.x, 0)]), Color("#232a30"), 3.0, true)
+				corners.draw_polyline(PackedVector2Array([point + Vector2(0, inward.y), point,
+					point + Vector2(inward.x, 0)]), Color.WHITE, 1.25, true))
+	corners.resized.connect(corners.queue_redraw)
+	return corners
+
+
+func add_card_stats(parent: Control, card, stance: String, visible_stats: bool, above: bool) -> DuelStats:
+	var caption := DuelStats.new()
+	caption.name = "CardCaption"
+	caption.setup(stat_glyphs)
+	caption.set_stats(card, stance, visible_stats)
+	parent.add_child(caption)
+	if above:
+		parent.move_child(caption, 0)
+	return caption
+
+
+func set_hand_hover(tile: Button, target_y: float, active: bool) -> void:
+	var visual := tile.get_node_or_null("HandVisual") as Control
+	if visual == null:
+		return
+	if visual.has_meta("HoverTween"):
+		var previous := visual.get_meta("HoverTween") as Tween
+		if previous.is_valid():
+			previous.kill()
+	visual.z_index = 1 if active else 0
+	var lift := tile.create_tween().set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	visual.set_meta("HoverTween", lift)
+	lift.tween_property(visual, "position:y", target_y, 0.16 / effects.game_speed)
+
+
+func sync_hand_highlight() -> void:
+	if is_instance_valid(hovered_tile):
+		var visual := hovered_tile.get_node_or_null("HandVisual") as Control
+		if visual != null:
+			var interactive := not pending and not playing_animation and (
+				not offered_at(hovered_location).is_empty() or group_slot_available(hovered_location))
+			var fusion := fusion_prompt()
+			if fusion.get("stage") == "materials" and contains_location(fusion.selected, hovered_location):
+				interactive = false
+			visual.modulate = Color(1.12, 1.14, 1.17) if interactive else Color.WHITE
+
+
+func card_offers(location: Array) -> Array[Dictionary]:
+	var offers: Array[Dictionary] = []
+	var legal := offered_at(location)
+	if int(location[1]) == 4:
+		for choice in legal:
+			if choice.action == "activate":
+				offers.append(choice)
+		if not offers.is_empty():
+			for choice in legal:
+				if choice.action == "reposition":
+					offers.append(choice.merged({"badge": ""}))
+		return offers
+	for action in ["activate", "special_summon", "normal_summon", "tribute_summon"]:
+		for choice in legal:
+			if choice.action != action:
+				continue
+			if action == "special_summon":
+				for mode in ["attack", "defense"]:
+					var special: Dictionary = choice.duplicate()
+					special["badge"] = "special-" + mode
+					special["preferred_position"] = "summon_" + mode
+					offers.append(special)
+			else:
+				offers.append(choice)
+			break
+	for choice in legal:
+		if choice.action in SET_ACTIONS:
+			offers.append(choice)
+			break
+	return offers
+
+
+func hover_card(tile: Button, location: Array, card) -> void:
+	if pending or playing_animation or snapshot.is_empty() or snapshot.result != null:
+		return
+	if tile != hovered_tile:
+		clear_card_badge()
+		hovered_tile = tile
+		hovered_location = location
+		hovered_choice = 0
+	inspect_card_on_hover(card)
+	refresh_card_badge(card_offers(location))
+
+
+func inspect_card_on_hover(card) -> void:
+	if not pending and not playing_animation and card != null and selected_card != card:
+		selected_card = card
+		update_inspector()
+
+
+func leave_card(tile: Button) -> void:
+	if hovered_tile == tile:
+		clear_card_badge()
+
+
+func hover_linked_cards(locations: Array) -> void:
+	if pending or playing_animation or snapshot.result != null:
+		return
+	var cards: Array[TextureRect] = []
+	for location in locations:
+		var art := effect_target_art(location)
+		if art != null and art.texture != null:
+			cards.append(art)
+	effects.show_equip_halos(cards)
+
+
+func clear_card_badge() -> void:
+	active_badge = ""
+	effects.hide_equip_halos()
+	action_badge.hide()
+	if is_instance_valid(hovered_tile):
+		var visual := hovered_tile.get_node_or_null("HandVisual") as Control
+		if visual != null:
+			visual.modulate = Color.WHITE
+	hovered_tile = null
+	hovered_location = []
+	hovered_choice = 0
+	sync_duel_cursor()
+
+
+func switch_card_offer(event: InputEvent, tile: Button, location: Array, card) -> void:
+	if not event is InputEventMouseButton or event.button_index != MOUSE_BUTTON_RIGHT or not event.pressed:
+		return
+	if pending or playing_animation or snapshot.is_empty() or snapshot.result != null:
+		return
+	var offers := card_offers(location)
+	if offers.size() < 2:
+		return
+	hover_card(tile, location, card)
+	hovered_choice = (hovered_choice + 1) % offers.size()
+	refresh_card_badge(offers)
+	tile.accept_event()
+
+
+func refresh_card_badge(offers: Array[Dictionary]) -> void:
+	if offers.is_empty():
+		active_badge = ""
+		action_badge.hide()
+		sync_duel_cursor()
+		sync_hand_highlight()
+		return
+	var choice := offers[hovered_choice]
+	var badge := str(choice.get("badge", PRIMARY_BADGES.get(str(choice.action), "set")))
+	action_badge.texture = badge_textures.get(badge)
+	var has_cursor := duel_cursor.textures.has(badge)
+	active_badge = badge if has_cursor or action_badge.texture != null else ""
+	close_card_menu()
+	action_badge.visible = not has_cursor and action_badge.texture != null
+	if action_badge.visible:
+		var badge_scale := CLASSIC_BADGE_SCALE if badge in ["summon", "set", "activate"] else ACTION_BADGE_SCALE
+		action_badge.size = (action_badge.texture.get_size() * badge_scale).round()
+		position_card_badge(get_local_mouse_position())
+	sync_duel_cursor()
+	sync_hand_highlight()
+
+
+func position_card_badge(cursor: Vector2) -> void:
+	var point := cursor + Vector2(9.0, -action_badge.size.y * 0.44)
+	action_badge.position = point.clamp(Vector2.ZERO, (size - action_badge.size).max(Vector2.ZERO)).round()
+
+
+func choose_location(location: Array, card) -> void:
+	if pending or playing_animation:
+		return
+	selected_location = location
+	if card != null or selected_attacker < 0:
+		selected_card = card
+		update_inspector()
+	if group_slot_available(location):
+		pick_group_slot(location)
+		return
+	if int(location[0]) == 0 and int(location[1]) == 4:
+		var offers := card_offers(location)
+		if not offers.is_empty():
+			act(offers[hovered_choice if same_location(location, hovered_location) else 0])
+			return
+	for choice in offered_at(location):
+		if str(choice.action) in SLOT_ACTIONS or str(choice.action) == "attack":
+			act(choice)
+			return
+	if int(location[0]) == 0 and int(location[1]) in [2, 8]:
+		var offers := card_offers(location)
+		if not offers.is_empty():
+			var index := hovered_choice if same_location(location, hovered_location) else 0
+			act(offers[index])
+			return
+	var message := DuelActionHelp.reason(snapshot, location, card)
+	if message != DuelActionHelp.Message.NONE:
+		var key := "hand:%d" % int(location[2]) if int(location[1]) == 2 else "%s:%d:%d" % [
+			"field" if int(location[1]) == 4 else "spell", int(location[0]), int(location[2])]
+		var tile: Control = ui_buttons.get(key)
+		if tile != null:
+			action_help.show_message(message, tile, effects.game_speed)
+	update_actions()
+
+
+func update_inspector() -> void:
+	var face := card_texture(selected_card) if selected_card != null else card_back
+	inspector.show_card(selected_card, face)
+
+
+func update_actions() -> void:
+	duel_details.hide()
+	close_card_menu()
+	clear_children(decision_row)
+	for key in ui_buttons.keys():
+		if str(key).begins_with("choice:"):
+			ui_buttons.erase(key)
+	if snapshot.result != null:
+		instructions.text = "Duel complete"
+		return
+	if fusion_prompt().get("stage") == "position":
+		instructions.hide()
+		return
+	instructions.text = notice
+	instructions.visible = not notice.is_empty()
+	var card_choices: Array = []
+	for choice in legal_actions():
+		var action := str(choice.action)
+		if action in SLOT_ACTIONS or action in PHASE_ACTIONS or action in GROUP_ACTIONS or action in DEBUG_ACTIONS \
+				or action in ["attack", "search_card", "cancel_selection", "coin_heads", "coin_tails",
+					"select_group"] or (action == "finish_selection" and bool(choice.get("variable_selection", false))):
+			continue
+		if choice.location == null:
+			var control := button_item(decision_row, str(ACTIONS[action]), act.bind(choice), true)
+			ui_buttons["choice:%d" % int(choice.id)] = control
+		elif same_location(choice.location, selected_location):
+			card_choices.append(choice)
+	refresh_duel_prompt_controls()
+	if card_choices.is_empty():
+		return
+	var slot := int(selected_location[2])
+	var key := ("hand:%d" % slot if int(selected_location[1]) == 2
+		else "field:%d:%d" % [int(selected_location[0]), slot])
+	var anchor: Control = ui_buttons.get(key)
+	if anchor == null:
+		return
+	card_menu = panel(self, DEEP, GOLD, 7)
+	card_menu.name = "CardActions"
+	card_menu.z_index = 4
+	var contents := padded_column(card_menu, 6, 5, 4)
+	for choice in card_choices:
+		var control := button_item(contents, str(ACTIONS[choice.action]), act.bind(choice))
+		ui_buttons["choice:%d" % int(choice.id)] = control
+	var anchor_rect := anchor.get_global_rect()
+	card_menu.size = card_menu.get_combined_minimum_size()
+	card_menu.position = Vector2(
+		clampf(anchor_rect.get_center().x - card_menu.size.x * 0.5, 12.0, size.x - card_menu.size.x - 12.0),
+		maxf(12.0, anchor_rect.position.y - card_menu.size.y - 6.0))
+
+
+func close_card_menu() -> void:
+	if is_instance_valid(card_menu):
+		remove_child(card_menu)
+		card_menu.queue_free()
+		card_menu = null
+
+
+func show_effect_prompt() -> void:
+	var debug_heads := find_action("debug_coin_heads")
+	if not debug_heads.is_empty():
+		var debug_tails := find_action("debug_coin_tails")
+		var dialog := AcceptDialog.new()
+		dialog.dialog_text = "Debug Mode\nShould the coin land on heads or tails?"
+		dialog.ok_button_text = "Heads"
+		dialog.dialog_close_on_escape = false
+		dialog.borderless = true
+		dialog.exclusive = true
+		add_child(dialog)
+		dialog.add_button("Tails", true, "tails")
+		dialog.confirmed.connect(func():
+			dialog.queue_free()
+			act(debug_heads))
+		dialog.custom_action.connect(func(_action):
+			dialog.queue_free()
+			act(debug_tails))
+		dialog.popup_centered()
+		return
+	var close_pile := find_action("debug_close_pile")
+	if not close_pile.is_empty():
+		show_debug_pile(close_pile)
+		return
+	var mandatory_choices := legal_actions().filter(func(choice): return choice.get("mandatory_chain_order", false))
+	if not mandatory_choices.is_empty():
+		var labels: Array[String] = []
+		for choice in mandatory_choices:
+			var label := str(choice.card_name)
+			var location: Array = choice.get("location", [])
+			if location.size() >= 3:
+				var zone := str({2: "Hand", 4: "Monster", 8: "Spell/Trap", 16: "Graveyard", 32: "Banished"}.get(int(location[1]), "Other"))
+				label += " (%s %d)" % [zone, int(location[2]) + 1]
+			labels.append(label)
+		# Keep identical card/zone effects selectable as separate native choices.
+		for index in range(labels.size()):
+			labels[index] = "%d. %s" % [index + 1, labels[index]]
+		open_prompt_window("Choose the next mandatory effect to activate.", DuelPrompt.Mode.PICK_CARD,
+			func(index: int): act(mandatory_choices[index]), Callable(), labels)
+		return
+	var pass_choice := find_action("pass_chain")
+	var damage_choices := legal_actions().filter(func(choice): return choice.get("damage_calculation", false))
+	if not damage_choices.is_empty():
+		if damage_choices.size() == 1:
+			var choice: Dictionary = damage_choices[0]
+			if pass_choice.is_empty():
+				act(choice)
+			else:
+				var question := "Activate [color=#75c9ef]%s[/color] during damage calculation?" % str(choice.card_name)
+				if int(choice.card_id) == 40640057:
+					question = "You’ve suffered damage from battle. Do you wish to reduce the damage to 0 by discarding [color=#75c9ef]Kuriboh[/color]?"
+				show_yes_no(question, act.bind(choice), act.bind(pass_choice))
+		else:
+			var labels: Array[String] = []
+			for choice in damage_choices:
+				labels.append(str(choice.card_name))
+			var choose := func(): open_prompt_window("Choose an effect to activate.", DuelPrompt.Mode.PICK_CARD,
+				func(index: int): act(damage_choices[index]), Callable(), labels)
+			if pass_choice.is_empty():
+				choose.call()
+			else:
+				show_yes_no("Do you want to activate an effect during damage calculation?", choose, act.bind(pass_choice))
+		return
+	if not pass_choice.is_empty():
+		show_yes_no("Do you want to chain a card or effect?", Callable(), act.bind(pass_choice))
+		return
+	if snapshot.prompt == null:
+		return
+	if legal_actions().any(func(choice): return choice.get("tribute_notice", false)):
+		open_prompt_window("Tribute one of your monsters", DuelPrompt.Mode.NOTICE)
+		return
+	var fusions := legal_actions().filter(func(choice): return choice.action == "fusion_target" and choice.has("card"))
+	if not fusions.is_empty():
+		fusion_material_notice = false
+		open_prompt_window("Select from the list a [color=#75c9ef]Fusion Monster[/color] that you wish to [color=#ef8ab5]Special Summon[/color].",
+			DuelPrompt.Mode.OK, func():
+				var cancel := find_action("cancel_selection")
+				open_deck_card_list(fusions.map(func(choice): return choice.card), {
+					"locations": fusions.map(func(choice): return choice.location), "flash_pick": true,
+					"complete": func(index: int): act(fusions[index]),
+					"cancel": act.bind(cancel) if not cancel.is_empty() else Callable()}))
+		return
+	var fusion := fusion_prompt()
+	if fusion.get("stage") == "materials" and not fusion_material_notice:
+		fusion_material_notice = true
+		var count := int(fusion.minimum)
+		var wording := "[color=#ef8ab5]%d[/color] monsters" % count if count > 1 else "monsters"
+		open_prompt_window("Select %s that you wish to use as [color=#75c9ef]Fusion material[/color]." % wording,
+			DuelPrompt.Mode.OK, show_effect_prompt)
+		return
+	if fusion.get("stage") == "position":
+		show_fusion_position(fusion.card)
+		return
+	var group := find_action("select_group")
+	if not group.is_empty():
+		var cancel := find_action("cancel_selection")
+		var options := target_list_options(group.targets)
+		options.merge({"ordering": true, "partial": true, "minimum": group.minimum,
+			"maximum": group.maximum, "locations": group.targets, "flash_grave_picks": true,
+			"complete": func(indices: Array): act(group, false, indices),
+			"cancel": act.bind(cancel) if not cancel.is_empty() else Callable()})
+		open_deck_card_list(group.cards, options)
+		return
+	var toggles := legal_actions().filter(func(choice): return choice.action in ["select_toggle", "unselect_toggle"])
+	if toggles.any(func(choice): return int(choice.location[1]) not in [2, 4, 8]):
+		var marked: Array = []
+		for i in range(toggles.size()):
+			if toggles[i].action == "unselect_toggle":
+				marked.append(i)
+		var confirm := find_action("finish_selection")
+		var cancel := find_action("cancel_selection")
+		var locations := toggles.map(func(choice): return choice.location)
+		var options := target_list_options(locations)
+		options.merge({"locations": locations, "marked": marked, "flash_grave_picks": true,
+			"complete": func(index: int): act(toggles[index]),
+			"confirm": act.bind(confirm) if not confirm.is_empty() else Callable(),
+			"cancel": act.bind(cancel) if not cancel.is_empty() else Callable()})
+		open_deck_card_list(toggles.map(func(choice): return choice.card), options)
+		return
+	var heads := find_action("coin_heads")
+	var tails := find_action("coin_tails")
+	if not heads.is_empty() and not tails.is_empty():
+		open_prompt_window("Coin-toss Selection", DuelPrompt.Mode.COIN, act.bind(heads), act.bind(tails))
+		return
+	var numbers := legal_actions().filter(func(choice): return choice.action == "announce_number")
+	if not numbers.is_empty():
+		var names: Array[String] = []
+		for choice in numbers:
+			names.append(str(int(choice.number)))
+		open_prompt_window("Choose a number.", DuelPrompt.Mode.PICK_CARD,
+			func(index: int): act(numbers[index]), Callable(), names)
+		return
+	var order := find_action("sort_deck")
+	if not order.is_empty():
+		open_prompt_window("Switch the order of the cards.", DuelPrompt.Mode.OK, func():
+			open_deck_card_list(order.cards, {"ordering": true, "partial": order.get("partial", false),
+				"complete": func(slots: Array): act(order, false, slots)}))
+		return
+	var targets := legal_actions().filter(func(choice):
+		return (choice.action in ["effect_target", "equip_target", "grave_target", "search_card"]
+			and choice.get("location") != null))
+	if targets.any(func(choice): return int(choice.location[1]) in [1, 16, 32, 64]):
+		if targets.all(func(choice): return choice.action == "search_card"):
+			show_deck_search(targets)
+		else:
+			show_pile_targets(targets)
+		return
+	var hand_target := find_action("hand_to_deck_target")
+	var hand_group := find_action("hand_to_deck_group")
+	if not hand_target.is_empty() or not hand_group.is_empty():
+		var from_opponent := not hand_target.is_empty() and int(hand_target.location[0]) == 1
+		var count := int(hand_group.get("count", 1))
+		var question := ("Select a card from your opponent’s hand." if from_opponent
+			else "Select %s from your hand to return to the Deck." % ("a card" if count == 1 else "%d cards" % count))
+		var cancel := find_action("cancel_selection")
+		open_prompt_window(question, DuelPrompt.Mode.OK, Callable(),
+			act.bind(cancel) if not cancel.is_empty() else Callable())
+		return
+	var discard_group := find_action("discard_group")
+	if not find_action("discard").is_empty() or not discard_group.is_empty():
+		open_prompt_window("Discard from your hand.", DuelPrompt.Mode.NOTICE,
+			Callable(), Callable(), [], int(discard_group.get("count", 1)))
+		return
+	var yes := find_action("yes")
+	var no := find_action("no")
+	if not yes.is_empty() and not no.is_empty():
+		var question := "Do you want to use the effect?" if selected_attacker < 0 else "Do you want to continue the attack?"
+		if yes.has("card_name"):
+			question = "Activate the effect of [color=#75c9ef]%s[/color]?" % str(yes.card_name)
+		show_yes_no(question, act.bind(yes), act.bind(no))
+	elif legal_actions().any(func(choice): return choice.action in EFFECT_TARGET_ACTIONS):
+		var cancel := find_action("cancel_selection")
+		open_prompt_window(target_prompt_text(), DuelPrompt.Mode.OK, Callable(),
+			act.bind(cancel) if not cancel.is_empty() else Callable())
+
+
+func show_debug_pile(close_choice: Dictionary) -> void:
+	var choices := legal_actions().filter(func(choice): return choice.action == "debug_take_card")
+	if choices.is_empty():
+		act(close_choice)
+		return
+	var deck := int(choices[0].location[1]) == 1
+	if deck:
+		choices.sort_custom(func(a, b): return str(a.card.name).nocasecmp_to(str(b.card.name)) < 0)
+	open_deck_card_list(choices.map(func(choice): return choice.card), {
+		"graveyard": not deck, "complete": func(index: int): act(choices[index]),
+		"cancel": act.bind(close_choice)})
+
+
+func show_yes_no(question: String, on_yes: Callable, on_no: Callable) -> void:
+	open_prompt_window(question, DuelPrompt.Mode.YES_NO, on_yes, on_no)
+
+
+func show_deck_search(choices: Array) -> void:
+	var offers: Array[Dictionary] = []
+	var seen := {}
+	for choice in choices:
+		var card = choice.get("card")
+		if card != null:
+			if seen.has(card.id):
+				continue
+			seen[card.id] = true
+		offers.append(choice)
+	show_pile_targets(offers)
+
+
+func show_pile_targets(choices: Array) -> void:
+	var locations := choices.map(func(choice): return choice.location)
+	var cancel := find_action("cancel_selection")
+	var options := target_list_options(locations)
+	options.merge({"locations": locations, "flash_grave_picks": true, "complete": func(index: int): act(choices[index]),
+		"cancel": act.bind(cancel) if not cancel.is_empty() else Callable()})
+	open_deck_card_list(choices.map(func(choice): return choice.get("card")), options)
+
+
+func target_list_options(locations: Array) -> Dictionary:
+	if locations.is_empty():
+		return {}
+	var seat := int(locations[0][0])
+	var zone := int(locations[0][1])
+	if locations.all(func(location): return int(location[0]) == seat and int(location[1]) == zone):
+		return {"seat": seat, "graveyard": zone == 16, "extra_deck": zone == 64}
+	return {}
+
+
+func open_deck_card_list(cards: Array, options: Dictionary) -> DuelDeckList:
+	deck_list = create_card_list(cards, options)
+	sync_pile_list_input()
+	return deck_list
+
+
+func create_card_list(cards: Array, options: Dictionary) -> DuelDeckList:
+	var panel := DuelDeckList.new()
+	panel.name = "DuelDeckList"
+	add_child(panel)
+	if is_instance_valid(pile_list):
+		move_child(pile_list, -1)
+	options.merge({"bounds": card_list_bounds.bind(int(options.get("seat", 0))),
+		"timing": effects.playback_scale, "pictures": card_texture,
+		"inspect": inspect_card_on_hover, "back": card_back, "owner_corners": create_owner_corners})
+	panel.setup(board_surface, duel_art, cards, options)
+	return panel
+
+
+func card_list_bounds(seat: int) -> Rect2:
+	var board_scale := board_surface.size / FIELD_REGION.size
+	var pile: Button = ui_buttons["grave:%d" % seat]
+	var well: Control = pile.get_node("GraveWell")
+	var to_board := board_surface.get_global_transform_with_canvas().affine_inverse()
+	var well_rect := (to_board * well.get_global_transform_with_canvas()) * Rect2(Vector2.ZERO, well.size)
+	var side := 1.0 if seat == 0 else -1.0
+	var field_edge: float = (SIDE_WELL_CENTERS.field[seat].x + side * FIELD_WELL_HALF_WIDTH) * board_scale.x
+	var grave_edge := well_rect.position.x if seat == 0 else well_rect.end.x
+	var deck_edge: float = (SIDE_WELL_CENTERS.deck[seat].y + side * DECK_WELL_HALF_HEIGHT) * board_scale.y
+	var top := well_rect.position.y if seat == 0 else deck_edge
+	var bottom := deck_edge if seat == 0 else well_rect.end.y
+	return Rect2(minf(field_edge, grave_edge), top, absf(grave_edge - field_edge), bottom - top)
+
+
+func fusion_prompt() -> Dictionary:
+	var prompt = snapshot.get("prompt")
+	return prompt.get("fusion", {}) if prompt != null else {}
+
+
+func fusion_mark_key(location: Array) -> Vector3i:
+	return Vector3i(int(location[0]), int(location[1]), int(location[2]))
+
+
+func show_fusion_material_mark(art: TextureRect, location: Array) -> void:
+	var key := fusion_mark_key(location)
+	if not fusion_mark_started.has(key):
+		fusion_mark_started[key] = DuelAnimationClock.now_usec()
+	effects.add_fusion_mark(art, int(fusion_mark_started[key]))
+
+
+func show_fusion_position(card) -> void:
+	var offers := legal_actions().filter(func(choice): return str(choice.action).begins_with("summon_"))
+	if offers.size() == 1:
+		act(offers[0])
+		return
+	var portraits: Array = []
+	var face := card_texture(card) if card != null else card_back
+	for offer in offers:
+		var action := str(offer.action)
+		portraits.append({"label": ACTIONS.get(action, action),
+			"texture": card_back if action.begins_with("summon_set") else face,
+			"angle": PI * 0.5 if action.ends_with("defense") else 0.0})
+	await get_tree().create_timer(DuelEffects.FIELD_VIDEO_FRAME * effects.playback_scale).timeout
+	open_prompt_window("Select display position of card.", DuelPrompt.Mode.POSITION,
+		func(index: int):
+			fusion_position_ready_at = DuelAnimationClock.now_usec() + roundi(3 * DuelEffects.FIELD_VIDEO_FRAME
+				* effects.playback_scale * 1000000.0)
+			act(offers[index]), Callable(), [], 0, portraits)
+
+
+func open_prompt_window(question: String, mode: DuelPrompt.Mode, on_yes := Callable(), on_no := Callable(),
+		entries: Array[String] = [], discard_count := 0, portraits: Array = []) -> void:
+	close_prompt_window()
+	clear_card_badge()
+	clear_field_cursor()
+	action_help.dismiss()
+	var dialog := DuelPrompt.new()
+	dialog.name = "DuelPrompt"
+	prompt_window = dialog
+	duel_details.hide()
+	add_child(dialog)
+	if is_instance_valid(pile_list):
+		move_child(pile_list, -1)
+		sync_pile_list_input()
+	dialog.setup(board_surface, duel_art, question, effects.playback_scale, mode, entries, discard_count, card_back, portraits)
+	var finish := func(accepted: bool):
+		prompt_window = null
+		refresh_duel_prompt_controls()
+		var callback := on_yes if accepted else on_no
+		if mode in [DuelPrompt.Mode.PICK_CARD, DuelPrompt.Mode.POSITION] and accepted:
+			callback.call(dialog.picked_index)
+		elif callback.is_valid():
+			callback.call()
+	dialog.answered.connect(finish, CONNECT_ONE_SHOT)
+
+
+func close_prompt_window() -> void:
+	if is_instance_valid(prompt_window):
+		prompt_window.hide()
+		prompt_window.queue_free()
+		prompt_window = null
+
+
+func refresh_duel_prompt_controls() -> void:
+	duel_details.visible = (not is_instance_valid(prompt_window)
+		and (instructions.visible or decision_row.get_child_count() > 0))
+
+
+func target_prompt_text() -> String:
+	for item in legal_actions():
+		match str(item.action):
+			"effect_target": return str(item.get("prompt_text", "Choose a target for the effect."))
+			"equip_target": return "Choose the monster you want to equip."
+			"effect_group": return "Choose %d of your monsters for the effect." % (item.targets.size() - selected_group.size())
+			"grave_target": return "Choose a card from the Graveyard."
+	return ""
+
+
+func show_result() -> void:
+	close_prompt_window()
+	surrender_requested = false
+	var winner = snapshot.result.winner
+	var headline := "Draw" if winner == null else ("Victory" if int(winner) == 0 else "Defeat")
+	var reasons := {1: "Life Points reached zero.", 2: "A player could not draw a card."}
+	var message := str(reasons.get(int(snapshot.result.reason), "The duel has ended."))
+	if bool(snapshot.result.get("surrendered", false)):
+		effects.sfx.stop_all()
+		message = "You surrendered."
+	var center := result_layer()
+	var card := panel(center, PANEL, GOLD, 12)
+	card.custom_minimum_size.x = 440
+	var content := padded_column(card, 26, 24, 14)
+	title(content, headline, 42)
+	label_item(content, message, 17, MUTED)
+	var buttons := row(content, 10)
+	ui_buttons["rematch"] = button_item(buttons, "Rematch", func():
+		selected_card = null
+		selected_location = []
+		send({"command": "rematch"}), true)
+	ui_buttons["result_menu"] = button_item(buttons, "Deck Menu", func(): send({"command": "menu"}))
+
+
+func result_layer() -> CenterContainer:
+	var shade := ColorRect.new()
+	shade.color = Color(0.019, 0.036, 0.039, 0.82)
+	add_child(shade)
+	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	shade.z_index = 2
+	overlay = shade
+	var center := CenterContainer.new()
+	shade.add_child(center)
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	return center
+
+
+func show_waiting(message: String, can_return := false) -> void:
+	active_stat_changes.clear()
+	disarm_surrender()
+	duel_cursor.set_active(false)
+	reset_body()
+	instructions.text = ""
+	back_button.visible = can_return
+	var center := CenterContainer.new()
+	center.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	body.add_child(center)
+	var card := panel(center, PANEL, BORDER, 10)
+	var content := padded_column(card, 26, 22, 12)
+	label_item(content, message, 18, IVORY)
+	if can_return:
+		button_item(content, "Deck Menu", func(): send({"command": "menu"}))
+
+
+func reset_body(preserve_tribute_markers := false, preserve_pile_list := false) -> void:
+	close_prompt_window()
+	if not preserve_pile_list:
+		close_pile_list()
+	direct_attack_art = null
+	direct_unhighlight_at = -1
+	clear_card_badge()
+	clear_field_cursor()
+	action_help.dismiss()
+	if not preserve_tribute_markers:
+		effects.clear_tribute_markers()
+	placement_tributes.clear()
+	debug_button.hide()
+	if control_buttons.get_parent() != menu_row:
+		control_buttons.reparent(menu_row, false)
+		control_buttons.columns = 3
+		for button: Button in [back_button, options_button, debug_button]:
+			button.text = button.text.replace("\n", " ")
+			style_button(button)
+	for slot in reserved_button_slots:
+		slot.custom_minimum_size.x = 70.0
+		slot.hide()
+	if is_instance_valid(phase_rail):
+		phase_rail.get_parent().remove_child(phase_rail)
+		phase_rail.queue_free()
+		phase_rail = null
+	if duel_details.get_parent() != screen_frame:
+		duel_details.reparent(screen_frame, false)
+	duel_details.hide()
+	if inspector.get_parent() != self:
+		inspector.reparent(self, false)
+	inspector.hide()
+	menu_header.show()
+	padding(screen_margins, 30, 22)
+	effects.clear_landed_cards()
+	close_card_menu()
+	clear_children(decision_row)
+	clear_children(body)
+	if is_instance_valid(overlay):
+		remove_child(overlay)
+		overlay.queue_free()
+		overlay = null
+	ui_buttons.clear()
+
+
+func legal_actions() -> Array:
+	if snapshot.is_empty() or snapshot.prompt == null:
+		return []
+	return snapshot.prompt.actions
+
+
+func same_location(first: Array, second: Array) -> bool:
+	return first.size() == 3 and second.size() == 3 and int(first[0]) == int(second[0]) and \
+		int(first[1]) == int(second[1]) and int(first[2]) == int(second[2])
+
+
+func contains_location(locations: Array, location: Array) -> bool:
+	return locations.any(func(item): return same_location(item, location))
+
+
+func group_slot_available(location: Array) -> bool:
+	if contains_location(selected_group, location):
+		return true
+	for choice in legal_actions():
+		if (str(choice.action) in GROUP_ACTIONS and contains_location(choice.targets, location)
+				and selected_group.all(func(pick): return contains_location(choice.targets, pick))):
+			return true
+	return false
+
+
+func is_tribute_selection() -> bool:
+	return not find_action("tribute_group").is_empty() or not find_action("tribute").is_empty()
+
+
+func pick_group_slot(location: Array) -> void:
+	var discard := find_action("discard_group")
+	if not discard.is_empty():
+		await pick_discard(location, discard)
+		return
+	var tribute := is_tribute_selection()
+	for index in range(selected_group.size()):
+		if same_location(selected_group[index], location):
+			selected_group.remove_at(index)
+			if tribute:
+				effects.clear_tribute_marker(tribute_key(location))
+				update_actions()
+			else:
+				render_duel()
+			return
+	selected_group.append(location)
+	if tribute:
+		effects.mark_tribute(tribute_key(location), effect_target_art(location))
+	for choice in legal_actions():
+		if (str(choice.action) in GROUP_ACTIONS and int(choice.get("count", choice.targets.size())) == selected_group.size()
+				and selected_group.all(func(pick): return contains_location(choice.targets, pick))):
+			act(choice)
+			return
+	if tribute:
+		update_actions()
+	else:
+		render_duel()
+
+
+func pick_discard(location: Array, choice: Dictionary) -> void:
+	if contains_location(selected_group, location) or not contains_location(choice.targets, location):
+		return
+	var slot := int(location[2])
+	var visible_slot := slot - selected_group.filter(func(pick): return int(pick[2]) < slot).size()
+	var card: Dictionary = snapshot.hand[slot]
+	var owner := int(card.get("owner", 0))
+	selected_group.append(location)
+	var remaining := int(choice.count) - selected_group.size()
+	if is_instance_valid(prompt_window):
+		prompt_window.set_remaining_discards(remaining)
+		if remaining == 0:
+			prompt_window.dismiss_notice()
+	playing_animation = true
+	clear_card_badge()
+	await animate_discard({"hand_index": visible_slot, "card": card, "grave_player": owner,
+		"grave_count": grave_meters[owner].text.to_int() + 1}, 0)
+	# The engine accepts the full selection together. Its moves confirm these flights.
+	previewed_discards.append(int(card.id))
+	playing_animation = false
+	if remaining == 0:
+		act(choice)
+
+
+func offered_at(location: Array) -> Array:
+	return legal_actions().filter(func(choice):
+		return choice.location != null and same_location(choice.location, location))
+
+
+func find_action(name: String) -> Dictionary:
+	for choice in legal_actions():
+		if str(choice.action) == name:
+			return choice
+	return {}
+
+
+func act(choice: Dictionary, tribute_confirmed := false, deck_order := []) -> void:
+	if choice.is_empty() or pending or playing_animation or snapshot.prompt == null:
+		return
+	var action := str(choice.action)
+	if is_instance_valid(prompt_window) and (prompt_window.mode != DuelPrompt.Mode.NOTICE
+			or (action not in ["discard", "discard_group", "cancel_selection"] and not choice.get("tribute_notice", false))):
+		return
+	if action == "place":
+		for tile in ui_buttons.values():
+			var mark := tile.get_node_or_null("PlacementMark") as Label
+			if mark != null:
+				mark.hide()
+	if action in ["tribute_summon", "tribute_set"] and not tribute_confirmed:
+		var monster: Dictionary = snapshot.hand[int(choice.location[2])]
+		var tribute_count := 2 if int(monster.level) >= 7 else 1
+		var verb := "Summoning" if action == "tribute_summon" else "Setting"
+		var action_text := "Summon" if action == "tribute_summon" else "Set"
+		var cost := "1 Tribute" if tribute_count == 1 else "2 Tributes"
+		var question := "%s this monster requires [color=#ef8ab5]%s[/color].\nDo you wish to [color=#75c9ef]%s[/color]?" \
+			% [verb, cost, action_text]
+		show_yes_no(question, act.bind(choice, true), Callable())
+		return
+	if action == "cancel_selection":
+		previewed_discards.clear()
+		effects.clear_tribute_markers()
+		special_summon_clicked_at = -1
+	elif action == "tribute":
+		var offering := effect_target_art(choice.location)
+		clear_card_highlight(offering)
+		effects.mark_tribute(tribute_key(choice.location), offering)
+	elif action == "untribute":
+		effects.clear_tribute_marker(tribute_key(choice.location))
+	if action == "activate" and choice.location != null and int(choice.location[1]) == 2:
+		spell_activation_clicked_at = DuelAnimationClock.now_usec()
+	elif action == "activate" and choice.location != null and int(choice.location[1]) == 8:
+		set_activation_clicked_at = DuelAnimationClock.now_usec()
+	elif action == "place" and not automatic_placement and spell_activation_clicked_at >= 0:
+		spell_activation_clicked_at = DuelAnimationClock.now_usec()
+	if action in ["normal_summon", "set_monster"] or (action == "place" and not automatic_placement and monster_placement_clicked_at >= 0):
+		monster_placement_clicked_at = DuelAnimationClock.now_usec()
+	if action == "reposition":
+		var art := effect_target_art(choice.location)
+		if art != null and art.texture == card_back:
+			flip_summon_clicked_at = DuelAnimationClock.now_usec()
+			clear_card_highlight(art)
+	if action in EFFECT_TARGET_ACTIONS or action in ["hand_to_deck_target", "hand_to_deck_group"]:
+		var locations: Array = selected_group if action == "hand_to_deck_group" else choice.get("targets", [choice.location])
+		for location in locations:
+			if int(location[1]) != 16:
+				effect_target_clicked_at = DuelAnimationClock.now_usec()
+				clear_card_highlight(effect_target_art(location))
+	if fusion_prompt().get("stage") == "materials" and action in ["select_toggle", "unselect_toggle"]:
+		var material := effect_target_art(choice.location)
+		if material != null:
+			clear_card_highlight(material)
+			if action == "select_toggle":
+				show_fusion_material_mark(material, choice.location)
+			else:
+				fusion_mark_started.erase(fusion_mark_key(choice.location))
+				var mark := material.get_node_or_null("FusionMaterialMark")
+				if mark != null:
+					mark.queue_free()
+	var request := {"command": "act", "prompt": int(snapshot.prompt.id), "action": int(choice.id)}
+	if action in ["discard_group", "hand_to_deck_group", "tribute_group"]:
+		request["slots"] = selected_group.map(func(location): return int(location[2]))
+	elif action in ["sort_deck", "select_group"]:
+		request["slots"] = deck_order
+	if action == "special_summon":
+		preferred_summon_position = str(choice.get("preferred_position", ""))
+		special_summon_clicked_at = DuelAnimationClock.now_usec()
+	elif action == "place" and not automatic_placement and special_summon_clicked_at >= 0 and int(choice.location[1]) == 4:
+		special_summon_clicked_at = DuelAnimationClock.now_usec()
+	if str(snapshot.phase[0]) == "battle" and action in ["main_phase_2", "end_phase"]:
+		clear_attack_markers()
+	if action == "attack":
+		selected_attacker = int(choice.location[2])
+		attack_ready.erase(selected_attacker)
+		var tile: Button = ui_buttons["field:0:%d" % selected_attacker]
+		var marker = tile.get_node_or_null("AttackSword")
+		attack_clicked_at = DuelAnimationClock.now_usec()
+		if snapshot.board[1].is_empty():
+			direct_attack_art = tile.find_child("CardArt", true, false) as TextureRect
+			direct_unhighlight_at = attack_clicked_at + roundi(DuelEffects.DIRECT_UNHIGHLIGHT * effects.attack_time_scale() * 1000000.0)
+		elif marker != null:
+			marker.set_targeting(true)
+	elif selected_attacker >= 0 and action in ["attack_target", "cancel_selection", "yes", "no"]:
+		var tile: Button = ui_buttons["field:0:%d" % selected_attacker]
+		var marker := tile.get_node_or_null("AttackSword")
+		attack_clicked_at = DuelAnimationClock.now_usec() if action in ["attack_target", "yes"] else -1
+		if marker != null:
+			marker.set_process(false)
+			if attack_clicked_at < 0:
+				marker.hide()
+		if action == "attack_target":
+			var defender: Control = ui_buttons.get("field:%d:%d" % [int(choice.location[0]), int(choice.location[2])])
+			if defender != null:
+				clear_card_highlight(defender.find_child("CardArt", true, false) as TextureRect)
+		selected_attacker = -1
+	selected_location = []
+	selected_group.clear()
+	close_card_menu()
+	if is_instance_valid(instructions):
+		instructions.text = "Resolving…"
+	send(request)
+
+
+func texture_at(path: String) -> Texture2D:
+	if not path.is_empty() and not images.has(path):
+		var picture := Image.load_from_file(path)
+		images[path] = ImageTexture.create_from_image(picture) if picture != null and not picture.is_empty() else null
+	return images.get(path, null)
+
+
+func card_texture(card: Dictionary) -> Texture2D:
+	var frame := texture_at(str(card.get("image", "")))
+	if int(card.id) != 70781052:
+		return frame
+	const key := "summoned-skull-original"
+	if not images.has(key):
+		var artwork := Image.load_from_file(ProjectSettings.globalize_path("res://assets/summoned_skull.png"))
+		if artwork == null or artwork.is_empty():
+			images[key] = frame
+		elif frame == null:
+			images[key] = ImageTexture.create_from_image(artwork)
+		else:
+			var face := frame.get_image()
+			# The local card scan supplies the frame, title, and printed stats.
+			var size_scale := Vector2(face.get_size()) / Vector2(813, 1185)
+			var opening := Rect2i(Vector2i(Vector2(97, 217) * size_scale),
+				Vector2i(Vector2(620, 619) * size_scale))
+			artwork.convert(face.get_format())
+			artwork.resize(opening.size.x, opening.size.y, Image.INTERPOLATE_LANCZOS)
+			face.blit_rect(artwork, Rect2i(Vector2i.ZERO, artwork.get_size()), opening.position)
+			images[key] = ImageTexture.create_from_image(face)
+	return images[key]
+
+
+func monster_card_angle(seat: int, in_attack: bool) -> float:
+	return (0.0 if seat == 0 else -PI) + (0.0 if in_attack else PI * 0.5)
+
+
+func card_art(parent: Control, texture: Texture2D, angle: float, on_field: bool, caption_side := 0) -> Control:
+	var frame := Control.new()
+	frame.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var picture := TextureRect.new()
+	picture.name = "CardArt"
+	picture.texture = texture
+	picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	picture.rotation = angle
+	picture.set_meta("OnField", on_field)
+	picture.set_meta("CaptionSide", caption_side)
+	frame.add_child(picture)
+	var fit := func(): fit_card_picture(picture)
+	frame.resized.connect(fit)
+	parent.add_child(frame)
+	fit.call()
+	return frame
+
+
+func fit_card_picture(picture: TextureRect) -> void:
+	var frame := picture.get_parent() as Control
+	var reference: WeakRef = picture.get_meta("SizeReference", null) if picture.has_meta("SizeReference") else null
+	var tile := reference.get_ref() as Control if reference != null else null
+	var bounds := monster_picture_bounds(tile) if tile != null else frame.size
+	picture.size = field_picture_size(bounds) if picture.get_meta("OnField", false) else portrait_card_size(bounds)
+	picture.pivot_offset = picture.size * 0.5
+	picture.position = fitted_card_position(picture)
+
+
+func fitted_card_position(picture: Control) -> Vector2:
+	var frame := picture.get_parent() as Control
+	var centered := (frame.size - picture.size) * 0.5
+	centered.y += monster_caption_offset(frame.size.y, picture.size.y, int(picture.get_meta("CaptionSide", 0)))
+	if picture.has_meta("WellOffset"):
+		centered += Vector2(picture.get_meta("WellOffset")) * board_surface.size / FIELD_REGION.size
+	return centered
+
+
+func monster_caption_offset(frame_height: float, visual_height: float, side: int) -> float:
+	return side * maxf(0.0, frame_height - visual_height) * 0.325
+
+
+func monster_picture_bounds(tile: Control) -> Vector2:
+	return tile.size - FIELD_CARD_PADDING * 2.0 - Vector2(0, DuelStats.CAPTION_HEIGHT + CARD_CAPTION_GAP)
+
+
+func field_picture_size(bounds: Vector2) -> Vector2:
+	return portrait_card_size(bounds) * FIELD_CARD_SCALE * Vector2(FIELD_CARD_WIDTH_SCALE, 1.0)
+
+
+func portrait_card_size(bounds: Vector2) -> Vector2:
+	var height := maxf(0.0, minf(bounds.y, bounds.x / CARD_ASPECT))
+	return Vector2(height * CARD_ASPECT, height)
+
+
+func padded_column(parent: Node, horizontal: int, vertical: int, separation: int) -> VBoxContainer:
+	var margins := MarginContainer.new()
+	parent.add_child(margins)
+	if parent is Window:
+		margins.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	padding(margins, horizontal, vertical)
+	return column(margins, separation)
+
+
+func padding(margins: MarginContainer, horizontal: int, vertical: int) -> void:
+	margins.add_theme_constant_override("margin_left", horizontal)
+	margins.add_theme_constant_override("margin_right", horizontal)
+	margins.add_theme_constant_override("margin_top", vertical)
+	margins.add_theme_constant_override("margin_bottom", vertical)
+
+
+func column(parent: Control, separation: int) -> VBoxContainer:
+	var layout := VBoxContainer.new()
+	layout.add_theme_constant_override("separation", separation)
+	parent.add_child(layout)
+	return layout
+
+
+func row(parent: Control, separation: int) -> HBoxContainer:
+	var layout := HBoxContainer.new()
+	layout.add_theme_constant_override("separation", separation)
+	parent.add_child(layout)
+	return layout
+
+
+func title(parent: Control, text: String, points: int) -> Label:
+	var result := label_item(parent, text, points, IVORY)
+	var font := SystemFont.new()
+	font.font_names = PackedStringArray(["Georgia", "Cambria"])
+	result.add_theme_font_override("font", font)
+	return result
+
+
+func label_item(parent: Control, text: String, points: int, color: Color) -> Label:
+	var item := Label.new()
+	item.text = text
+	item.add_theme_font_size_override("font_size", points)
+	item.add_theme_color_override("font_color", color)
+	parent.add_child(item)
+	return item
+
+
+func button_item(parent: Control, text: String, on_click: Callable, primary := false) -> Button:
+	var item := Button.new()
+	item.text = text
+	style_button(item, primary)
+	item.pressed.connect(on_click)
+	parent.add_child(item)
+	return item
+
+
+func style_button(item: Button, primary := false, compact := false) -> void:
+	item.custom_minimum_size.y = 42 if compact else 32
+	item.clip_text = compact
+	item.add_theme_font_size_override("font_size", 12 if compact else 15)
+	item.add_theme_color_override("font_color", Color("#152322") if primary else IVORY)
+	item.add_theme_color_override("font_hover_color", Color("#152322") if primary else IVORY)
+	item.add_theme_color_override("font_pressed_color", Color("#152322") if primary else IVORY)
+	item.add_theme_color_override("font_disabled_color", Color("#687b73"))
+	var inset := 4 if compact else 12
+	item.add_theme_stylebox_override("normal", box(Color("#d5ad70") if primary else DEEP, BORDER, 5, 1, inset))
+	item.add_theme_stylebox_override("hover", box(GOLD if primary else Color("#1f3f3a"), GOLD, 5, 1, inset))
+	item.add_theme_stylebox_override("pressed", box(Color("#f2d096") if primary else Color("#2a5549"), GOLD, 5, 1, inset))
+	item.add_theme_stylebox_override("disabled", box(Color("#0e1c1c"), Color("#263c36"), 5, 1, inset))
+	var focus := box(Color.TRANSPARENT, GREEN, 5, 1)
+	item.add_theme_stylebox_override("focus", focus)
+
+
+func panel(parent: Control, fill: Color, outline: Color, radius: int) -> PanelContainer:
+	var card := PanelContainer.new()
+	card.add_theme_stylebox_override("panel", box(fill, outline, radius, 1))
+	parent.add_child(card)
+	return card
+
+
+func box(fill: Color, outline: Color, radius: int, border: int, inset := 0) -> StyleBoxFlat:
+	var style := StyleBoxFlat.new()
+	style.bg_color = fill
+	style.border_color = outline
+	style.set_border_width_all(border)
+	style.set_corner_radius_all(radius)
+	style.content_margin_left = inset
+	style.content_margin_right = inset
+	return style
+
+
+func rule() -> HSeparator:
+	var line := HSeparator.new()
+	var color := StyleBoxLine.new()
+	color.color = BORDER
+	color.thickness = 1
+	line.add_theme_stylebox_override("separator", color)
+	return line
+
+
+func spacer(parent: Control) -> void:
+	var item := Control.new()
+	item.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	parent.add_child(item)
+
+
+func clear_children(parent: Node) -> void:
+	for item in parent.get_children():
+		parent.remove_child(item)
+		item.queue_free()

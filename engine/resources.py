@@ -1,0 +1,133 @@
+"""Read-only EDOPro card catalog and script lookup for the pinned core."""
+
+from contextlib import closing
+from dataclasses import dataclass, replace
+from pathlib import Path
+import re
+import sqlite3
+
+
+DEFAULT_INSTALL = Path(r"C:\Games\ProjectIgnis")
+UPDATE_PATH = Path("repositories/delta-bagooska")
+TCG_PICTURES = Path(__file__).resolve().parent.parent / ".reference" / "tcg_cards"
+RING_OF_DESTRUCTION = 83555666
+PRE_ERRATA_RING_OF_DESTRUCTION = 511000824
+RING_PRE_ERRATA_PRINTS = (PRE_ERRATA_RING_OF_DESTRUCTION, 511000825)
+TCG_ARTWORK_CODES = dict.fromkeys((RING_OF_DESTRUCTION, *RING_PRE_ERRATA_PRINTS), 83555667)
+TYPE_NORMAL = 0x10
+TYPE_PENDULUM = 0x1000000
+TYPE_LINK = 0x4000000
+TYPE_FIELD = 0x80000
+BASE_DATABASES = (
+    "cards.cdb", "cards-unofficial.cdb", "cards-unofficial-new.cdb",
+    "cards-skills.cdb", "cards-skills-unofficial.cdb", "cards-rush.cdb",
+    "goat-entries.cdb",
+)
+
+
+@dataclass(frozen=True)
+class Card:
+    code: int
+    ot: int
+    alias: int
+    setcode: int
+    type: int
+    attack: int
+    defense: int
+    level: int
+    race: int
+    attribute: int
+    name: str
+    description: str
+
+    @property
+    def script_name(self):
+        code = self.alias if self.alias and abs(self.alias - self.code) < 10 else self.code
+        return f"c{code}.lua"
+
+
+class Resources:
+    def __init__(self, install):
+        self.install = install.resolve(strict=True)
+        self.update = self.install / UPDATE_PATH
+        self.cards = {}
+        self.databases = {}
+        self.overwritten = 0
+        self.scripts = {}
+        self.script_roots = []
+        expansions = self.install / "expansions"
+        databases = [self.install / "cards.cdb"]
+        databases.extend(expansions / name for name in BASE_DATABASES)
+        databases.extend(sorted(self.update.glob("*.cdb")))
+        for database in databases:
+            if not database.is_file():
+                continue
+            with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
+                rows = db.execute(
+                    """SELECT d.id, d.ot, d.alias, d.setcode, d.type, d.atk, d.def,
+                              d.level, d.race, d.attribute, t.name, t.desc
+                       FROM datas AS d JOIN texts AS t ON d.id = t.id"""
+                )
+                count = 0
+                for row in rows:
+                    card = Card(*row)
+                    self.overwritten += card.code in self.cards
+                    self.cards[card.code] = card
+                    count += 1
+                self.databases[database.relative_to(self.install).as_posix()] = count
+        if not self.cards:
+            raise RuntimeError(f"No standard card metadata found under {self.install}")
+        for code in RING_PRE_ERRATA_PRINTS:
+            if code in self.cards:
+                self.cards[code] = replace(self.cards[code], name="Ring of Destruction")
+
+        # Repository updates take priority over bundled scripts. Archive and
+        # user expansion scripts can be added once custom-card precedence is defined.
+        for root in (self.update / "script", self.install / "script"):
+            self.script_roots.append(root.resolve())
+            paths = sorted(root.rglob("*.lua"),
+                           key=lambda path: (len(path.relative_to(root).parts), path))
+            for path in paths:
+                name = path.relative_to(root).as_posix()
+                self.scripts.setdefault(name, path)
+                self.scripts.setdefault(path.name, path)
+
+    def script_bytes(self, name):
+        path = self.scripts.get(name)
+        if path is None:
+            return None
+        path = path.resolve(strict=True)
+        if not any(path.is_relative_to(root) for root in self.script_roots):
+            raise RuntimeError(f"Script resolves outside the configured roots: {path}")
+        return path.read_bytes().removeprefix(b"\xef\xbb\xbf")
+
+    def card_image(self, code):
+        artwork = TCG_ARTWORK_CODES.get(code, code)
+        for code in dict.fromkeys((artwork, code)):
+            for pictures in (TCG_PICTURES, self.install / "pics"):
+                root = pictures.resolve()
+                for extension in (".jpg", ".png", ".webp"):
+                    candidate = root / f"{code}{extension}"
+                    if candidate.is_file() and candidate.resolve().is_relative_to(root):
+                        return str(candidate)
+        return ""
+
+    def field_asset_card(self, code):
+        return {"id": code, "name": self.cards[code].name, "image": self.card_image(code)}
+
+    def missing_scripts(self):
+        return [card for card in self.cards.values()
+                if (not card.type & TYPE_NORMAL or card.type & TYPE_PENDULUM)
+                and card.script_name not in self.scripts]
+
+    def report(self):
+        return {
+            "databases": self.databases,
+            "cards": len(self.cards),
+            "overwritten_rows": self.overwritten,
+            "script_files": len(set(self.scripts.values())),
+        }
+
+
+def is_card_script(name):
+    return re.fullmatch(r"c\d+\.lua", name) is not None

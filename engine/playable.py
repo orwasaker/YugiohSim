@@ -1,0 +1,1472 @@
+"""One human seat and one Beatdown seat, backed by the authoritative duel."""
+
+from collections import deque
+from pathlib import Path
+from random import Random
+from struct import iter_unpack, unpack, unpack_from
+
+from ai.decks.beatdown import BARREL_DRAGON, FLIP_MONSTERS, score_choices
+from ai.observation import Card
+
+from .beatdown_match import (
+    BIG_EYE, DECK_LISTS, DRAW, FACE_UP, FLIP_SUMMONING, HINT, IN_ATTACK, MOVE, POS_CHANGE, SHUFFLE_HAND, NormalMonsterState,
+    FUSION_MATERIAL_HINT, RELEASE_SELECTION_HINT, SHARE_THE_PAIN, TYPE_FUSION, make_decks, scoped_choices,
+)
+from .core import (
+    AWAITING, CONTINUE, Duel, LOCATION_DECK, LOCATION_EXTRA, LOCATION_GRAVE, LOCATION_HAND,
+    LOCATION_MZONE, LOCATION_REMOVED, LOCATION_SZONE,
+)
+from .smoke_duel import (
+    ANNOUNCE_NUMBER, BATTLE, CHAIN, DAMAGE, IDLE, NEW_TURN, PAY_LPCOST, RECOVER, RETRY, WIN,
+    PLACE, SELECT_POSITION, SELECT_UNSELECT, action_response, decode_prompt, messages,
+)
+from .resources import TYPE_FIELD
+from .hand_presentation import HumanHandOrder
+from .yugi_deck import YUGI_DECK_ID
+
+
+CONFIRM_DECK_TOP, CONFIRM_CARDS, SHUFFLE_DECK, REVERSE_DECK, DECK_TOP = 30, 31, 32, 37, 38
+NEW_PHASE = 41
+CHAINING, CHAIN_SOLVING, CHAIN_END, BECOME_TARGET, EQUIP = 70, 72, 74, 83, 93
+CHAIN_SOLVED, CHAIN_NEGATED, CHAIN_DISABLED = 73, 75, 76
+RANDOM_SELECTED = 81
+TOSS_COIN = 130
+CARD_HINT, HINT_TURN_COUNTER = 160, 1
+SWORDS_OF_REVEALING_LIGHT = 72302403
+FIELD_SLOT = 5
+TARGET_ACTIONS = {"effect_target", "equip_target", "effect_group", "grave_target"}
+ATTACK = 110
+BATTLE_ATTACK_DISABLED = 112
+BATTLE_RESULT, DAMAGE_STEP_START, DAMAGE_STEP_END = 111, 113, 114
+HINT_EVENT, HINT_MESSAGE, DAMAGE_CALCULATION_HINT = 1, 2, 42
+BATTLE_RESOLVED_HINT = 43
+DAMAGE_PREVIEW_TAG = 0x5953440000000000
+BATTLE_DAMAGE_TAG = 0x5953450000000000
+REASON_DESTROY = 0x1
+REASON_RELEASE = 0x2
+REASON_BATTLE = 0x20
+REASON_EFFECT = 0x40
+REASON_LOST_TARGET = 0x200
+REASON_DISCARD = 0x4000
+REASON_SPSUMMON = 0x800
+REASON_FUSION_MATERIAL = 0x40008
+TYPE_FLIP = 0x200000
+TYPE_UNION = 0x400
+COCOON_OF_EVOLUTION = 40240595
+MONSTER_RACES = (
+    "Warrior", "Spellcaster", "Fairy", "Fiend", "Zombie", "Machine", "Aqua", "Pyro",
+    "Rock", "Winged Beast", "Plant", "Insect", "Thunder", "Dragon", "Beast", "Beast-Warrior",
+    "Dinosaur", "Fish", "Sea Serpent", "Reptile", "Psychic", "Divine-Beast", "Creator God",
+    "Wyrm", "Cyberse", "Illusion", "Cyborg", "Magical Knight", "High Dragon", "Omega Psychic",
+    "Celestial Warrior", "Galaxy",
+)
+MONSTER_TYPES = (
+    (0x40, "Fusion"), (0x80, "Ritual"), (0x2000, "Synchro"), (0x800000, "Xyz"),
+    (0x1000000, "Pendulum"), (0x4000000, "Link"), (0x200, "Spirit"), (0x400, "Union"),
+    (0x800, "Gemini"), (0x400000, "Toon"), (TYPE_FLIP, "Flip"), (0x20, "Effect"),
+    (0x1000, "Tuner"), (0x4000, "Token"), (0x8000, "Maximum"),
+)
+
+
+def card_type_line(flags: int, race: int) -> str:
+    if flags & 0x1:
+        parts = [name for index, name in enumerate(MONSTER_RACES) if race & (1 << index)]
+        if race & 0x4000000000000000:
+            parts.append("Yokai")
+        parts.extend(name for mask, name in MONSTER_TYPES if flags & mask)
+        return "/".join(parts) or "Monster"
+    subtype = next((name for mask, name in ((0x10000, "Quick-Play"), (0x20000, "Continuous"),
+                                            (0x40000, "Equip"), (0x80000, "Field"), (0x80, "Ritual"),
+                                            (0x100000, "Counter")) if flags & mask), "")
+    base = "Trap" if flags & 0x4 else "Spell" if flags & 0x2 else "Card"
+    return f"{base}/{subtype}" if subtype else base
+
+
+PHASES = {
+    1: ("draw", "Draw Phase"), 2: ("standby", "Standby Phase"),
+    4: ("main", "Main Phase 1"), 8: ("battle", "Battle Phase"),
+    16: ("battle", "Battle Phase"), 32: ("battle", "Battle Phase"),
+    64: ("battle", "Damage Step"), 128: ("battle", "Battle Phase"),
+    256: ("main2", "Main Phase 2"), 512: ("end", "End Phase"),
+}
+PRESENT_ACTIONS = {
+    "normal_summon", "set_monster", "activate", "set_spell_trap", "reposition", "attack", "battle_phase", "main_phase_2",
+    "end_phase", "place", "attack_target", "effect_target", "discard", "discard_group", "tribute", "tribute_group", "untribute",
+    "finish_selection", "select_group", "select_toggle", "unselect_toggle", "fusion_target",
+    "cancel_selection", "yes", "no", "coin_heads", "coin_tails",
+    "special_summon", "summon_attack", "summon_defense", "summon_set_attack", "summon_set_defense",
+    "debug_enable", "debug_disable", "debug_deck", "debug_grave", "debug_take_card",
+    "debug_close_pile", "debug_coin_heads", "debug_coin_tails",
+    "effect_group", "grave_target", "equip_target", "search_card", "hand_to_deck_target", "hand_to_deck_group",
+    "announce_number", "sort_deck",
+}
+DECK_INFO = {
+    "attack": ("Heavy Assault", "High-ATK monsters keep the pressure on."),
+    "balanced": ("Vanguard", "Strong attackers backed by dependable defenders."),
+    "defense": ("Iron Guard", "Durable defenders buy time for a stronger attacker."),
+    YUGI_DECK_ID: ("Yugi • Set #1", "Yugi’s original 40-card CPU deck from Power of Chaos."),
+}
+
+
+def deck_menu():
+    return [{"id": key, "name": name, "description": description, "opponent_allowed": key in DECK_LISTS}
+            for key, (name, description) in DECK_INFO.items()]
+
+
+class PlayableDuel:
+    def __init__(self, core, resources, decks, seed):
+        player_deck, opposing_deck = decks
+        if player_deck not in DECK_INFO or opposing_deck not in DECK_LISTS:
+            raise ValueError("Choose an available deck for each side. Yugi’s deck is player-only.")
+        self.core = core
+        self.resources = resources
+        self.deck_labels = [DECK_INFO[key][0] for key in decks]
+        orders, extra_decks, cards = make_decks(decks, resources, Random(seed))
+        self.state = NormalMonsterState(cards)
+        self.human_hand_order = HumanHandOrder()
+        self.field_asset_queue = [resources.field_asset_card(code) for code in sorted(cards)
+                                  if resources.cards[code].type & TYPE_FIELD]
+        engine_rng = Random(seed)
+        self.duel = Duel(core, resources, tuple(engine_rng.getrandbits(64) for _ in range(4)))
+        self.turn_player = 0
+        self.phase = ("", "Duel in progress")
+        self.announced_phase = None
+        self.pending_tribute = False
+        self.activating_code = None
+        self.deferred_tribute = None
+        self.special_summon_pending = False
+        self.summon_tribute_picks = []
+        self.identifier = 0
+        self.frames_processed = 0
+        self.waiting = None
+        self.result = None
+        self.debug_mode = False
+        self.events = deque(maxlen=30)
+        self.visual_events = []
+        self.spells = ({}, {})
+        self.swords_counters = {}
+        self.backrow_set_turn = {}
+        self.normal_placements = set()
+        self.attacked_slots = set()
+        self.attack_ready = []
+        self.battle_survivors = set()
+        self.battle_defeats = set()
+        self.battle_source = None
+        self.battle_target = None
+        self.confirmed_battle_damage = {}
+        self.in_damage_step = False
+        self.defender_sweep = None
+        self.defender_sweep_index = 0
+        self.after_battle_damage = False
+        self.damage_calculation = False
+        self.pending_battle_damage = {}
+        self.previewed_battle_damage = set()
+        self.previewed_hand_activation = None
+        self.deferred_equip_activations = {}
+        self.resolving_chain_id = None
+        self.position_locks = set()
+        self.hand_activations = set()
+        self.confirmed_targets = set()
+        self.resolving_chain = False
+        self.effect_resolution = 0
+        self.chain_spell_sources = {}
+        self.chain_origins = {}
+        self.chain_visual_links = {}
+        self.chain_presented = False
+        self.resolving_origin = None
+        self.resolving_code = None
+        self.coin_calls = {}
+        self.resolving_spell = None
+        self.negated_chains = set()
+        self.activated_fields = {}
+        self.field_scene = 0
+        self.new_field = None
+        self.chain_equips = []
+        self.backrow_arrivals = {}
+        self.revived_slots = set()
+        self.decks_reversed = False
+        self.visible_deck_cards = ({}, {})
+        self.revealed_hands = ({}, {})
+        self.deck_sizes = [len(deck) for deck in orders]
+        self.banished = ([], [])
+        self.descriptions = {}
+        self.fusion = None
+        self.fusion_material_prompt = False
+        self.fusion_graves = ([], [])
+        self.duel.__enter__()
+        try:
+            for name in ("duel_debug.lua", "duel_presentation.lua"):
+                script = Path(__file__).with_name(name).read_bytes()
+                if not self.core.load_script(self.duel.handle, script, len(script), name.encode("ascii")):
+                    raise RuntimeError(f"Could not load {name}.")
+            self.duel.check_errors()
+            for player, deck in enumerate(orders):
+                for code in reversed(deck):
+                    self.duel.add(player, code)
+                for code in reversed(extra_decks[player]):
+                    self.duel.add(player, code, LOCATION_EXTRA)
+                if self.count(player, LOCATION_DECK) != len(deck):
+                    raise RuntimeError("The engine did not receive a complete deck.")
+            self.core.start(self.duel.handle)
+        except BaseException:
+            self.close()
+            raise
+
+    def close(self):
+        self.duel.close()
+
+    def count(self, player, location):
+        return self.core.count(self.duel.handle, player, location)
+
+    def stamp_hand_events(self, before, after):
+        # Keep the original dictionaries native-indexed for the engine adapter;
+        # their visible copies are translated only when publishing a snapshot.
+        for event in self.visual_events:
+            if "_human_hand_before" not in event:
+                event["_human_hand_before"] = before
+                event["_human_hand_after"] = after
+
+    def human_hand_token(self, location):
+        if location is not None and tuple(location[:2]) == (0, LOCATION_HAND):
+            return HumanHandOrder.token_at(self.human_hand_order.native, location[2])
+        return None
+
+    def record(self, kind, body):
+        before = self.human_hand_order.snapshot()
+        own_shuffle = kind == SHUFFLE_HAND and body[0] == 0
+        old_codes = [card.code for card in self.state.hands[0]] if own_shuffle else ()
+        self.record_engine_message(kind, body)
+        new_codes = [card.code for card in self.state.hands[0]] if own_shuffle else ()
+        self.human_hand_order.record(kind, body, old_codes, new_codes)
+        after = self.human_hand_order.snapshot()
+        if len(after) != len(self.state.hands[0]):
+            raise RuntimeError("Displayed hand order disagrees with the tracked native hand size.")
+        self.stamp_hand_events(before, after)
+
+    def record_engine_message(self, kind, body):
+        state = self.state
+        if kind == RETRY:
+            raise RuntimeError("The engine rejected the selected response.")
+        if kind == WIN:
+            for seat in (0, 1):
+                self.conceal_hand(seat)
+            winner, reason = unpack("<BB", body)
+            self.result = {"winner": winner if winner < 2 else None, "reason": reason}
+            return
+        grave_departure = None
+        if kind == MOVE:
+            move = unpack("<IBBIIBBIII", body)
+            code, old_player, old_location, slot, _, player, location, new_slot, _, reason = move
+            used_for_fusion = (reason & REASON_FUSION_MATERIAL) == REASON_FUSION_MATERIAL
+            if used_for_fusion and self.fusion is not None and not self.fusion.get("marks_cleared"):
+                self.fusion["marks_cleared"] = True
+                self.visual_events.append({"type": "fusion_marks_out", "player": self.fusion["player"],
+                                           "locations": [target for target, _ in self.fusion["selected"]],
+                                           "_human_hand_tokens": self.fusion.get("hand_tokens", {}).copy()})
+            was_material = self.fusion_graves[old_player].pop(slot) if old_location == LOCATION_GRAVE else False
+            if location == LOCATION_GRAVE:
+                self.fusion_graves[player].insert(new_slot, used_for_fusion or
+                                                 (old_location == LOCATION_GRAVE and was_material))
+            if old_location == LOCATION_GRAVE and (player, location, new_slot) != (old_player, old_location, slot):
+                grave_departure = self.record_grave_rise(old_player, code, slot)
+        state.record(kind, body)
+        if kind == HINT:
+            hint, player, value = unpack("<BBQ", body)
+            if hint == HINT_MESSAGE and value >> 32 == DAMAGE_PREVIEW_TAG >> 32:
+                self.pending_battle_damage[player] = value & 0xFFFFFFFF
+            elif hint == HINT_MESSAGE and value >> 32 == BATTLE_DAMAGE_TAG >> 32:
+                self.confirmed_battle_damage[player] = value & 0xFFFFFFFF
+            elif hint == HINT_EVENT and value == DAMAGE_CALCULATION_HINT:
+                self.damage_calculation = True
+            elif hint == HINT_EVENT and value == BATTLE_RESOLVED_HINT:
+                self.finish_surviving_defender()
+        elif kind == NEW_TURN:
+            for seat in (0, 1):
+                self.conceal_hand(seat)
+            self.turn_player = body[0]
+            self.normal_placements.clear()
+            self.attacked_slots.clear()
+            self.battle_source = self.battle_target = None
+            self.confirmed_battle_damage.clear()
+            self.battle_survivors.clear()
+            self.defender_sweep = None
+            self.position_locks.clear()
+            self.events.append(f"Turn {state.turn} · {'You' if self.turn_player == 0 else 'Opponent'}")
+            if state.turn > 1:
+                self.visual_events.append({"type": "turn", "player": self.turn_player, "turn": state.turn})
+        elif kind == NEW_PHASE:
+            code, = unpack("<H", body)
+            self.phase = PHASES.get(code, ("", "Duel in progress"))
+            if self.phase[0] != "battle":
+                self.attack_ready.clear()
+            phase = (state.turn, self.phase[0])
+            if phase[1] and phase != self.announced_phase:
+                self.announced_phase = phase
+                self.visual_events.append({"type": "phase", "player": self.turn_player,
+                                           "phase": phase[1], "label": self.phase[1], "turn": state.turn})
+        elif kind == CARD_HINT:
+            player, location, slot, _, hint, value = unpack("<BBIIBQ", body)
+            spell = self.spells[player].get(slot) if player in (0, 1) and location == LOCATION_SZONE else None
+            if hint == HINT_TURN_COUNTER and spell and spell[0] == SWORDS_OF_REVEALING_LIGHT:
+                key = (player, slot)
+                previous = self.swords_counters.get(key, 0)
+                self.swords_counters[key] = value
+                if value > previous:
+                    self.visual_events.append({"type": "swords_tick", "player": player, "slot": slot,
+                                               "elapsed_turns": value})
+        elif kind == CONFIRM_DECK_TOP:
+            player, count = unpack_from("<BI", body)
+            if count:
+                code, = unpack_from("<I", body, 5)
+                card = self.decks_visible_card(code)
+                if card is not None:
+                    self.visual_events.append({"type": "deck_reveal", "player": player, "card": card})
+        elif kind == CONFIRM_CARDS:
+            viewer, count = unpack_from("<BI", body)
+            revealed = ({}, {})
+            for index in range(count):
+                code, player, location, slot = unpack_from("<IBBI", body, 5 + index * 10)
+                if (location == LOCATION_HAND and (viewer == 0 or player == 0)
+                        and (card := self.decks_visible_card(code)) is not None):
+                    revealed[player][slot] = card
+            for player, cards in enumerate(revealed):
+                if not cards:
+                    continue
+                previous = self.visual_events[-1] if self.visual_events else {}
+                if (len(cards) == 1 and previous.get("type") == "add_to_hand" and previous["player"] == player
+                        and previous["start_index"] in cards):
+                    slot, card = next(iter(cards.items()))
+                    self.visual_events.append({"type": "hand_reveal", "player": player, "slot": slot, "card": card})
+                    continue
+                self.revealed_hands[player].update(cards)
+                self.visual_events.append({"type": "hand_show", "player": player,
+                                           "cards": [{"slot": slot, "card": card} for slot, card in cards.items()]})
+        elif kind == REVERSE_DECK:
+            self.decks_reversed = not self.decks_reversed
+            for player in (0, 1):
+                self.clear_deck_top(player)
+        elif kind == SHUFFLE_DECK:
+            player = body[0]
+            self.conceal_hand(player)
+            self.visible_deck_cards[player].clear()
+            self.visual_events.append({"type": "deck_shuffle", "player": player,
+                                       "count": self.deck_sizes[player]})
+        elif kind == SHUFFLE_HAND:
+            self.conceal_hand(body[0])
+        elif kind == DECK_TOP:
+            player, depth, code, position = unpack("<BIII", body)
+            cards = self.visible_deck_cards[player]
+            if code and (self.decks_reversed or position & FACE_UP):
+                cards[depth] = code
+            else:
+                cards.pop(depth, None)
+            if depth == 0:
+                self.visual_events.append({"type": "deck_top", "player": player, "card": self.deck_top(player)})
+        elif kind == DRAW:
+            player, count = unpack("<BI", body[:5])
+            if count:
+                self.deck_sizes[player] -= count
+                hand = state.hands[player]
+                cards = [self.describe(card) for card in hand[-count:]] if player == 0 else [None] * count
+                visible = self.visible_deck_cards[player]
+                flight_faces = [
+                    self.describe(card) if self.decks_reversed or visible.get(index) == card.code else None
+                    for index, card in enumerate(hand[-count:])
+                ]
+                # The core can announce the new top by depth before emitting DRAW.
+                remaining = {depth - count: code for depth, code in visible.items() if depth >= count}
+                visible.clear()
+                visible.update(remaining)
+                self.visual_events.append({"type": "draw", "player": player,
+                                           "start_index": len(hand) - count, "cards": cards,
+                                           "flight_faces": flight_faces, "deck_top": self.deck_top(player)})
+        elif kind == TOSS_COIN:
+            player, count = unpack_from("<BB", body)
+            results = unpack(f"<{count}B", body[2:])
+            choice = self.coin_calls.pop(player, None)
+            self.visual_events.append({"type": "coin_toss", "player": player, "results": results,
+                                       "call": choice, "origin": self.resolving_origin,
+                                       "_human_hand_token": self.chain_visual_links.get(
+                                           self.resolving_chain_id, {}).get("_human_hand_token"),
+                                       "success": results.count(1) >= 2 if self.resolving_code == BARREL_DRAGON else None})
+        elif kind == PAY_LPCOST:
+            player, amount = unpack("<BI", body)
+            actor = "You" if player == 0 else "Opponent"
+            self.events.append(f"{actor} paid {amount:,} LP.")
+            if amount:
+                self.visual_events.append({"type": "lp_cost", "player": player, "amount": amount,
+                                           "lp": state.life[player]})
+        elif kind in (DAMAGE, RECOVER):
+            player, amount = unpack("<BI", body)
+            actor = "You" if player == 0 else "Opponent"
+            if kind == RECOVER:
+                self.events.append(f"{actor} recovered {amount:,} LP.")
+            else:
+                self.events.append(f"{actor} took {amount:,} damage.")
+            if amount:
+                role = self.confirmed_battle_damage.pop(player, None) if kind == DAMAGE else None
+                battle_damage = kind == DAMAGE and role is not None
+                self.after_battle_damage |= battle_damage
+                event = {"type": "life_change", "player": player, "amount": amount,
+                         "battle": battle_damage, "lp": state.life[player],
+                         "resolution": self.effect_resolution if kind == DAMAGE and self.resolving_chain
+                         and not battle_damage else None}
+                if battle_damage:
+                    self.previewed_battle_damage.discard(player)
+                    damaged = self.battle_damage_location(player, role)
+                    if damaged is not None:
+                        event["damage_location"] = damaged
+                    if self.defender_sweep is not None and damaged == (
+                            self.defender_sweep["player"], self.defender_sweep["slot"]):
+                        self.defender_sweep = None
+                    if damaged in self.battle_survivors:
+                        self.battle_survivors.discard(damaged)
+                        event["shake_slot"] = damaged[1]
+                    if damaged in self.battle_defeats:
+                        event["defeat_slot"] = damaged[1]
+                self.visual_events.append(event)
+        elif kind == ATTACK:
+            player, _, slot, _, target_player, target, target_slot, _ = unpack("<BBIIBBII", body)
+            source = (player, slot)
+            destination = (target_player, target_slot) if target else None
+            redirected = self.battle_source == source and self.battle_target != destination
+            self.battle_source, self.battle_target = source, destination
+            self.attacked_slots.add((player, slot))
+            if slot in self.attack_ready:
+                self.attack_ready.remove(slot)
+            self.battle_survivors.clear()
+            self.battle_defeats.clear()
+            self.defender_sweep = None
+            self.after_battle_damage = False
+            self.pending_battle_damage.clear()
+            self.confirmed_battle_damage.clear()
+            attacker = state.monsters[player][slot]
+            name = self.resources.cards[attacker.card.code].name
+            self.events.append(f"{name} attacked{' directly' if not target else ''}.")
+            self.visual_events.append({"type": "attack", "player": player, "slot": slot,
+                                       "target_player": target_player if target else 1 - player,
+                                       "target_slot": target_slot if target else None, "redirected": redirected})
+            state.attacker = None
+        elif kind == BATTLE_RESULT:
+            self.damage_calculation = False
+            attacker, defender = iter_unpack("<BBIIIIB", body)
+            if attacker[1] == defender[1] == LOCATION_MZONE:
+                self.battle_survivors = {(seat, slot) for seat, _, slot, _, _, _, destroyed in (attacker, defender)
+                                         if not destroyed}
+                self.battle_defeats = {(seat, slot) for seat, _, slot, _, _, _, destroyed in (attacker, defender)
+                                       if destroyed}
+                if not defender[-1]:
+                    # Survival alone does not tell us whether this side took battle damage.
+                    self.defender_sweep = {"type": "battle_defender_survived", "player": defender[0],
+                                           "slot": defender[2]}
+                    self.defender_sweep_index = len(self.visual_events)
+        elif kind == DAMAGE_STEP_START:
+            self.in_damage_step = True
+        elif kind == BATTLE_ATTACK_DISABLED:
+            self.battle_source = None
+            self.battle_target = None
+        elif kind == DAMAGE_STEP_END:
+            self.in_damage_step = False
+            self.battle_source = None
+            self.battle_target = None
+            self.finish_surviving_defender()
+            self.clear_prevented_damage()
+            self.pending_battle_damage.clear()
+            self.confirmed_battle_damage.clear()
+            self.damage_calculation = False
+            self.battle_survivors.clear()
+            self.battle_defeats.clear()
+            self.after_battle_damage = False
+        elif kind == CHAINING:
+            code, player, location, slot = unpack_from("<IBBI", body)
+            self.activating_code = code
+            chain_id, = unpack_from("<I", body, 28)
+            self.chain_origins[chain_id] = (player, location, slot)
+            if location == LOCATION_SZONE:
+                self.backrow_arrivals.pop((player, slot), None)
+            self.chain_visual_links[chain_id] = {"link": chain_id, "player": player,
+                                                "location": location, "slot": slot, "code": code,
+                                                "_human_hand_token": self.human_hand_token((player, location, slot))}
+            if location == LOCATION_GRAVE:
+                self.record_grave_rise(player, code, slot)
+            record = self.resources.cards.get(code)
+            if record is not None and (record.type & 0x1 or location == LOCATION_GRAVE):
+                name = record.name
+                effect = "Flip effect" if record.type & TYPE_FLIP else "effect"
+                self.events.append(f"{name} activated its {effect}.")
+                if self.previewed_hand_activation == (player, code):
+                    self.previewed_hand_activation = None
+                elif self.is_self_equip_candidate(code, location):
+                    # Wait for the authoritative move into a backrow slot. A self-equipping
+                    # monster flashes in that slot, not in the hand/monster zone.
+                    self.deferred_equip_activations[chain_id] = self.monster_activation_event(
+                        code, player, location, slot, effect)
+                else:
+                    self.record_monster_activation(code, player, location, slot, effect)
+            elif code in state.cards and record is not None and record.type & 0x6:
+                if location == LOCATION_SZONE and slot in self.spells[player]:
+                    self.chain_spell_sources[chain_id] = (player, slot, code)
+                    self.spells[player][slot] = (code, True)
+                    self.backrow_set_turn.pop((player, slot), None)
+                    name = self.resources.cards[code].name
+                    self.events.append(f"{'You' if player == 0 else 'Opponent'} activated {name}.")
+                    self.visual_events.append({"type": "spell_activate", "player": player, "slot": slot,
+                                               "card": self.describe(state.cards[code]),
+                                               "after_battle_damage": self.after_battle_damage,
+                                               "from_hand": (player, slot) in self.hand_activations})
+                    self.hand_activations.discard((player, slot))
+        elif kind == RANDOM_SELECTED:
+            selections = ([], [])
+            for seat, location, slot, _ in iter_unpack("<BBII", body[5:]):
+                if location == LOCATION_HAND:
+                    selections[seat].append(slot)
+            for seat, slots in enumerate(selections):
+                if slots:
+                    self.visual_events.append({"type": "random_hand_selection", "player": seat, "slots": slots})
+        elif kind == BECOME_TARGET:
+            targets = [(seat, zone, slot) for seat, zone, slot, _ in iter_unpack("<BBII", body[4:])]
+            fresh = [location for location in targets if location not in self.confirmed_targets]
+            self.confirmed_targets.difference_update(targets)
+            if fresh:
+                self.visual_events.append({"type": "effect_targets", "player": self.turn_player, "locations": fresh})
+        elif kind == CHAIN_SOLVING:
+            self.activating_code = None
+            if len(self.chain_visual_links) > 1 and not self.chain_presented:
+                self.visual_events.append({"type": "chain_links", "player": self.turn_player,
+                                           "links": list(self.chain_visual_links.values())})
+                self.chain_presented = True
+            if self.chain_presented:
+                self.visual_events.append({"type": "chain_link_exit", "player": self.turn_player, "link": body[0]})
+            self.resolving_chain = True
+            self.resolving_chain_id = body[0]
+            self.revived_slots.clear()
+            self.effect_resolution += 1
+            self.resolving_spell = self.chain_spell_sources.get(body[0])
+            self.resolving_origin = self.chain_origins.get(body[0])
+            self.resolving_code = self.chain_visual_links.get(body[0], {}).get("code")
+        elif kind in (CHAIN_NEGATED, CHAIN_DISABLED):
+            self.flush_equip_activation(body[0])
+            origin = self.chain_visual_links.get(body[0])
+            if origin is not None and body[0] not in self.negated_chains:
+                self.visual_events.append({"type": "chain_negate", **origin})
+            self.negated_chains.add(body[0])
+        elif kind == CHAIN_SOLVED:
+            # A failed equip or a different Union effect still receives its normal flash.
+            self.flush_equip_activation(body[0])
+            self.resolving_chain_id = None
+            for seat in (0, 1):
+                self.conceal_hand(seat)
+            source = self.chain_spell_sources.pop(body[0], None)
+            if source is not None and body[0] not in self.negated_chains:
+                seat, slot, code = source
+                if slot == FIELD_SLOT and self.resources.cards[code].type & TYPE_FIELD:
+                    # Only introduce a field on its first successful activation.
+                    # Later effects of the same face-up card still get their normal
+                    # activation flash, but must not replay its title or change
+                    # which player's field artwork is currently displayed.
+                    # MOVE / POS_CHANGE clear activated_fields when the card leaves
+                    # the field zone or becomes face-down, including same-ID replacements.
+                    if (self.spells[seat].get(slot) == (code, True)
+                            and self.activated_fields.get(seat) != code):
+                        self.activated_fields.pop(seat, None)
+                        self.activated_fields[seat] = code
+                        self.new_field = (seat, code)
+        elif kind == CHAIN_END:
+            for chain_id in tuple(self.deferred_equip_activations):
+                self.flush_equip_activation(chain_id)
+            self.resolving_chain_id = None
+            if self.chain_presented:
+                self.visual_events.append({"type": "chain_clear", "player": self.turn_player})
+            self.chain_presented = False
+            self.chain_visual_links.clear()
+            self.resolving_chain = False
+            self.effect_resolution += 1
+            self.resolving_spell = None
+            self.resolving_origin = None
+            self.resolving_code = None
+            self.revived_slots.clear()
+            self.chain_origins.clear()
+            self.coin_calls.clear()
+            self.chain_spell_sources.clear()
+            self.negated_chains.clear()
+            self.visual_events.extend(self.chain_equips)
+            self.chain_equips.clear()
+            self.confirmed_targets.clear()
+        elif kind == EQUIP:
+            player, location, slot, _, target_player, target, target_slot, _ = unpack("<BBIIBBII", body)
+            if location == LOCATION_SZONE and target == LOCATION_MZONE:
+                event = {"type": "equip", "player": player, "slot": slot,
+                         "target_player": target_player, "target_slot": target_slot,
+                         "after_revival": (target_player, target_slot) in self.revived_slots}
+                # A transfer paired with EQUIP is different from an already-activated Equip Spell.
+                arrival = self.backrow_arrivals.pop((player, slot), None)
+                if arrival is not None and not arrival.get("monster_equip_activation"):
+                    arrival.update(type="backrow_transfer", equip=event)
+                    self.hand_activations.discard((player, slot))
+                else:
+                    # Self-equipping monsters use the standard arrival, then the yellow
+                    # activation, then the normal equip-copy event, never a forced transfer.
+                    if arrival is not None:
+                        self.hand_activations.discard((player, slot))
+                    (self.chain_equips if self.resolving_chain else self.visual_events).append(event)
+        elif kind == POS_CHANGE:
+            code, player, location, slot, previous, pos = unpack("<IBBBBB", body)
+            if location == LOCATION_MZONE:
+                reveal_in_battle = (self.in_damage_step and self.battle_target == (player, slot)
+                                    and not previous & FACE_UP and bool(pos & FACE_UP))
+                self.record_position(player, slot, pos, "reveal" if reveal_in_battle else "position")
+            elif location == LOCATION_SZONE and slot in self.spells[player]:
+                code, _ = self.spells[player][slot]
+                face_up = bool(pos & FACE_UP)
+                self.spells[player][slot] = (code, face_up)
+                if slot == FIELD_SLOT and not face_up:
+                    self.activated_fields.pop(player, None)
+                if face_up != bool(previous & FACE_UP):
+                    self.visual_events.append({"type": "backrow_position", "player": player, "slot": slot,
+                                               "face_up": face_up,
+                                               "card": self.describe(state.cards[code]) if face_up else None})
+            elif location == LOCATION_REMOVED and slot < len(self.banished[player]):
+                self.banished[player][slot] = (code, bool(pos & FACE_UP))
+        elif kind == FLIP_SUMMONING:
+            code, player, location, slot, pos = unpack("<IBBII", body)
+            name = self.resources.cards[code].name
+            self.events.append(f"{'You' if player == 0 else 'Opponent'} Flip Summoned {name}.")
+            if location == LOCATION_MZONE:
+                self.position_locks.add((player, slot))
+                self.record_position(player, slot, pos, "flip_summon", opening_stats=True)
+        elif kind == MOVE:
+            code, old_player, old_location, slot, previous, player, location, new_slot, pos, reason = move
+            backrow_move = location == LOCATION_SZONE and (old_player, old_location, slot) != (player, location, new_slot)
+            # Match the actual moving monster to its own resolving chain, never just the card type.
+            activation = self.take_equip_activation(code, old_player, old_location, slot)
+            if activation is not None and (not backrow_move or not pos & FACE_UP):
+                self.visual_events.append(activation)
+                activation = None
+            visible_deck_source = (old_location == LOCATION_DECK and slot == self.deck_sizes[old_player] - 1
+                                   and self.visible_deck_cards[old_player].get(0) == code)
+            if old_location == LOCATION_DECK:
+                self.deck_sizes[old_player] -= 1
+            if location == LOCATION_DECK:
+                self.deck_sizes[player] += 1
+            if old_location == LOCATION_HAND and location != LOCATION_HAND:
+                if location == LOCATION_DECK:
+                    revealed = self.revealed_hands[old_player]
+                    revealed.pop(slot, None)
+                    remaining = {index - int(index > slot): entry for index, entry in revealed.items()}
+                    revealed.clear()
+                    revealed.update(remaining)
+                    self.visual_events.append({"type": "hand_to_deck", "player": old_player, "slot": slot,
+                                               "deck_player": player, "deck_count": self.deck_sizes[player]})
+                else:
+                    self.conceal_hand(old_player)
+            elif location == LOCATION_HAND:
+                self.conceal_hand(player)
+            for deck_player in {seat for seat, zone in ((old_player, old_location), (player, location))
+                                if zone == LOCATION_DECK}:
+                self.clear_deck_top(deck_player)
+            from_grave = None
+            if grave_departure is not None and location not in (LOCATION_HAND, LOCATION_REMOVED):
+                grave = state.graves[old_player]
+                from_grave = {
+                    "grave_player": old_player, "grave_count": len(grave),
+                    "card": self.describe(grave[-1]) if grave else None,
+                    "grave_source_slot": slot,
+                }
+            revival = from_grave is not None and location == LOCATION_MZONE and reason & REASON_SPSUMMON
+            if revival and self.resolving_chain:
+                self.revived_slots.add((player, new_slot))
+            if from_grave is not None and not revival and not backrow_move:
+                self.visual_events.append({
+                    **from_grave, "type": "grave_departure", "player": old_player, "destination": location,
+                    "destination_player": player, "slot": new_slot, "face_up": bool(pos & FACE_UP),
+                    "card": grave_departure, "grave_top": from_grave["card"],
+                    "deck_count": self.deck_sizes[player], "deck_top": new_slot == self.deck_sizes[player] - 1,
+                })
+            if old_location == LOCATION_SZONE:
+                self.backrow_arrivals.pop((old_player, slot), None)
+                if slot == FIELD_SLOT and (old_player, old_location, slot) != (player, location, new_slot):
+                    self.activated_fields.pop(old_player, None)
+                self.hand_activations.discard((old_player, slot))
+                self.chain_equips[:] = [event for event in self.chain_equips
+                                        if (event["player"], event["slot"]) != (old_player, slot)]
+                if (old_player, old_location, slot) != (player, location, new_slot):
+                    self.swords_counters.pop((old_player, slot), None)
+                    self.spells[old_player].pop(slot, None)
+                    self.backrow_set_turn.pop((old_player, slot), None)
+            if old_location == LOCATION_MZONE:
+                if (old_player, old_location, slot) != (player, location, new_slot):
+                    self.revived_slots.discard((old_player, slot))
+                    attacked = (old_player, slot) in self.attacked_slots
+                    locked = (old_player, slot) in self.position_locks
+                    self.attacked_slots.discard((old_player, slot))
+                    self.position_locks.discard((old_player, slot))
+                    if location == LOCATION_MZONE:
+                        if attacked:
+                            self.attacked_slots.add((player, new_slot))
+                        if locked:
+                            self.position_locks.add((player, new_slot))
+                self.chain_equips[:] = [event for event in self.chain_equips
+                                        if (event["target_player"], event["target_slot"]) != (old_player, slot)]
+            if old_location == LOCATION_REMOVED:
+                self.banished[old_player].pop(slot)
+                if (location, player) != (old_location, old_player) and not backrow_move:
+                    self.visual_events.append({"type": "banish_count", "player": old_player,
+                                               "count": len(self.banished[old_player]), "slot": slot})
+            if location == LOCATION_REMOVED:
+                self.banished[player].insert(new_slot, (code, bool(pos & FACE_UP)))
+                if (old_location, old_player) != (location, player):
+                    self.record_banish(code, old_player, old_location, slot, player, pos, visible_deck_source)
+            elif location == LOCATION_GRAVE and old_location == LOCATION_DECK:
+                card = self.describe(state.graves[player][new_slot])
+                self.visual_events.append({"type": "deck_to_grave", "player": old_player,
+                                           "deck_count": self.deck_sizes[old_player], "grave_player": player,
+                                           "grave_count": len(state.graves[player]), "card": card,
+                                           "source_card": card if visible_deck_source else None})
+            elif location == LOCATION_GRAVE and old_location in (LOCATION_HAND, LOCATION_MZONE) and used_for_fusion:
+                self.visual_events.append({"type": "fusion_to_grave", "player": old_player,
+                                           "location": old_location, "slot": slot, "hand_index": slot,
+                                           "grave_player": player, "grave_count": len(state.graves[player]),
+                                           "card": self.describe(state.graves[player][new_slot])})
+            elif (not backrow_move and old_location in (LOCATION_MZONE, LOCATION_SZONE) and reason & REASON_DESTROY
+                    and not reason & (REASON_BATTLE | REASON_RELEASE)):
+                event = {"type": "effect_destroy", "player": old_player, "slot": slot,
+                         "location": old_location, "resolution": self.effect_resolution,
+                         "source_spell": self.resolving_spell}
+                if old_location == LOCATION_SZONE and reason & REASON_LOST_TARGET:
+                    event["lost_equip_target"] = True
+                if location == LOCATION_GRAVE:
+                    card = self.describe(state.graves[player][-1])
+                    self.events.append(f"{card['name']} went to the Graveyard.")
+                    event.update(grave_player=player, grave_count=len(state.graves[player]), card=card)
+                self.visual_events.append(event)
+            elif backrow_move:
+                face_up = bool(pos & FACE_UP)
+                if face_up and old_location == LOCATION_HAND:
+                    self.hand_activations.add((player, new_slot))
+                elif not face_up:
+                    self.backrow_set_turn[player, new_slot] = state.turn
+                self.spells[player][new_slot] = (code, face_up)
+                event = {"type": "spell_arrive" if old_location == LOCATION_HAND else "backrow_transfer",
+                         "player": player, "slot": new_slot, "source": (old_player, old_location, slot),
+                         "hand_index": slot, "face_up": face_up,
+                         "card": self.describe(state.cards[code]) if face_up or player == 0 else None}
+                if old_location == LOCATION_DECK:
+                    event["deck_count"] = self.deck_sizes[old_player]
+                if old_location == LOCATION_REMOVED:
+                    event["banished_count"] = len(self.banished[old_player])
+                if visible_deck_source or (old_location == LOCATION_REMOVED and previous & FACE_UP):
+                    event["source_face"] = self.describe(state.cards[code])
+                if from_grave is not None:
+                    event.update(grave_count=from_grave["grave_count"], grave_top=from_grave["card"])
+                if activation is not None:
+                    # The UI transfers the card first, plays its yellow monster flash in
+                    # the real S/T slot, then uses the existing equip-copy animation.
+                    event["monster_equip_activation"] = {
+                        **activation, "player": player, "location": LOCATION_SZONE, "slot": new_slot}
+                    self.hand_activations.discard((player, new_slot))
+                self.visual_events.append(event)
+                self.backrow_arrivals[player, new_slot] = event
+            elif location == LOCATION_GRAVE and old_location == LOCATION_SZONE:
+                self.visual_events.append({"type": "spell_to_grave", "player": old_player, "slot": slot,
+                                           "grave_player": player, "grave_count": len(state.graves[player]),
+                                           "card": self.describe(state.cards[code])})
+            elif old_location == location == LOCATION_MZONE and old_player != player:
+                face_up = bool(pos & FACE_UP)
+                monster = state.monsters[player][new_slot]
+                card = self.describe_field_monster(player, monster) if face_up or player == 0 else None
+                self.visual_events.append({"type": "control_transfer", "player": player, "slot": new_slot,
+                                           "old_player": old_player, "old_slot": slot, "face_up": face_up,
+                                           "attack": bool(pos & IN_ATTACK), "card": card})
+            elif location == LOCATION_MZONE and (old_location == LOCATION_HAND
+                    or (old_location != LOCATION_MZONE and reason & REASON_SPSUMMON)):
+                face_up = bool(pos & FACE_UP)
+                special = bool(reason & REASON_SPSUMMON)
+                self.position_locks.add((player, new_slot))
+                if not special:
+                    self.normal_placements.add(player)
+                if player != 0 and not face_up:
+                    self.events.append("Opponent set a monster.")
+                else:
+                    name = self.resources.cards[code].name
+                    actor = "You" if player == 0 else "Opponent"
+                    verb = "Special Summoned" if special else ("summoned" if face_up else "set")
+                    self.events.append(f"{actor} {verb} {name}.")
+                monster = state.monsters[player][new_slot]
+                card = self.describe_field_monster(player, monster) if face_up or player == 0 else None
+                fusion_summon = special and old_location == LOCATION_EXTRA and self.is_fusion_result(player, code)
+                if fusion_summon:
+                    self.fusion["code"] = code
+                    self.queue_fusion_scene()
+                    self.fusion = None
+                self.visual_events.append({"type": "summon", "player": player, "slot": new_slot,
+                                           "hand_index": slot if old_location == LOCATION_HAND else -1,
+                                           "face_up": face_up, "card": card,
+                                           "attack": bool(pos & IN_ATTACK), "special": special, "fusion": fusion_summon,
+                                           "special_tribute": special and self.special_summon_pending
+                                           and self.has_field_tribute_picks(),
+                                           "grave_source": from_grave if revival else None})
+                if old_location == LOCATION_HAND and player == self.turn_player:
+                    self.pending_tribute = False
+                    self.special_summon_pending = False
+            elif location == LOCATION_GRAVE and old_location == LOCATION_MZONE:
+                name = self.resources.cards[code].name
+                self.events.append(f"{name} went to the Graveyard.")
+                tribute = bool(reason & REASON_RELEASE)
+                battle = bool(reason & REASON_BATTLE)
+                if battle:
+                    self.clear_prevented_damage()
+                if tribute or reason & REASON_DESTROY:
+                    card = self.describe(state.graves[player][-1])
+                    event = {"type": "tribute" if tribute else "destroy", "player": old_player, "slot": slot,
+                             "grave_player": player, "grave_count": len(state.graves[player]),
+                             "card": card, "attack": bool(previous & IN_ATTACK), "battle": battle}
+                    material = (old_player, old_location, slot)
+                    if tribute and material in self.summon_tribute_picks:
+                        event["tribute_order"] = self.summon_tribute_picks.index(material)
+                    self.visual_events.append(event)
+            elif location == LOCATION_HAND and old_location == LOCATION_MZONE and reason & REASON_EFFECT:
+                returned = state.hands[player][new_slot]
+                public = old_player == 0 or bool(previous & FACE_UP)
+                name = self.resources.cards[code].name if public or player == 0 else "A face-down monster"
+                self.events.append(f"{name} returned to the hand.")
+                self.visual_events.append({"type": "return_to_hand", "player": old_player, "slot": slot,
+                                           "hand_player": player, "hand_index": new_slot,
+                                           "attack": bool(previous & IN_ATTACK),
+                                           "face_up": bool(previous & FACE_UP),
+                                           "card": self.describe(returned) if public or player == 0 else None})
+            elif location == LOCATION_HAND and old_location in (LOCATION_DECK, LOCATION_GRAVE, LOCATION_EXTRA):
+                event = {"type": "add_to_hand", "player": player, "old_player": old_player,
+                         "old_location": old_location, "start_index": new_slot,
+                         "card": self.describe(state.hands[player][new_slot]) if player == 0 else None,
+                         "source_card": self.describe(state.hands[player][new_slot])
+                         if old_location == LOCATION_GRAVE else None}
+                if old_location == LOCATION_GRAVE:
+                    grave = state.graves[old_player]
+                    event.update(grave_player=old_player, grave_count=len(grave),
+                                 grave_top=self.describe(grave[-1]) if grave else None, grave_source_slot=slot)
+                self.visual_events.append(event)
+            elif location == LOCATION_GRAVE and old_location == LOCATION_HAND:
+                card = self.describe(state.graves[player][-1])
+                if reason & REASON_DISCARD:
+                    self.events.append(f"{'You' if old_player == 0 else 'Opponent'} discarded {card['name']}.")
+                self.visual_events.append({"type": "discard", "player": old_player, "hand_index": slot,
+                                           "grave_player": player, "grave_count": len(state.graves[player]),
+                                           "card": card})
+
+    def battle_damage_location(self, player, role):
+        if role == 1:
+            return self.battle_source
+        if role == 2:
+            return self.battle_target
+        return next((location for location in (self.battle_source, self.battle_target)
+                     if location is not None and location[0] == player), None)
+
+    def finish_surviving_defender(self):
+        if self.defender_sweep is None:
+            return
+        # Keep a prevented-damage popup from lingering through the sweep and its pauses.
+        event_index = self.clear_prevented_damage(self.defender_sweep_index)
+        self.visual_events.insert(event_index, self.defender_sweep)
+        if not self.after_battle_damage:
+            self.visual_events.insert(event_index + 1, {"type": "battle_no_damage", "player": self.turn_player})
+        self.defender_sweep = None
+
+    def clear_prevented_damage(self, event_index=None):
+        if event_index is None:
+            event_index = len(self.visual_events)
+        events = [{"type": "battle_damage_clear", "player": player}
+                  for player in sorted(self.previewed_battle_damage)]
+        self.visual_events[event_index:event_index] = events
+        self.previewed_battle_damage.clear()
+        return event_index + len(events)
+
+    def is_self_equip_candidate(self, code, location):
+        record = self.resources.cards.get(code)
+        return (record is not None and location in (LOCATION_HAND, LOCATION_MZONE)
+                and (code == COCOON_OF_EVOLUTION or bool(record.type & TYPE_UNION)))
+
+    def take_equip_activation(self, code, player, location, slot):
+        chain = self.resolving_chain_id
+        pending = self.deferred_equip_activations.get(chain)
+        if pending is None or self.resolving_code != code or self.resolving_origin is None:
+            return None
+        # A core hand shuffle may change the sequence before the resolving MOVE.
+        # Only the resolving self-equip card is eligible; field slots must still match.
+        origin = self.resolving_origin
+        if origin[:2] != (player, location) or (location != LOCATION_HAND and origin[2] != slot):
+            return None
+        return self.deferred_equip_activations.pop(chain)
+
+    def flush_equip_activation(self, chain):
+        pending = self.deferred_equip_activations.pop(chain, None)
+        if pending is not None:
+            self.visual_events.append(pending)
+
+    def monster_activation_event(self, code, player, location, slot, effect="effect"):
+        card = self.state.cards.get(code)
+        record = self.resources.cards[code]
+        return {"type": "monster_activate", "player": player, "name": record.name,
+                "location": location, "slot": slot, "effect": effect,
+                "monster": bool(record.type & 0x1),
+                "battle_destroyed": location == LOCATION_MZONE and (player, slot) in self.battle_defeats,
+                "after_battle_damage": self.after_battle_damage,
+                "_human_hand_token": self.human_hand_token((player, location, slot)),
+                "card": self.describe(card) if card is not None else None}
+
+    def record_monster_activation(self, code, player, location, slot, effect="effect"):
+        self.visual_events.append(self.monster_activation_event(code, player, location, slot, effect))
+
+    def record_grave_rise(self, player, code, slot):
+        grave = self.state.graves[player]
+        if not 0 <= slot < len(grave) or grave[slot].code != code:
+            return None
+        card = self.describe(grave[slot])
+        self.visual_events.append({"type": "grave_rise", "player": player, "card": card, "slot": slot,
+                                   "grave_count": len(grave), "grave_top_id": grave[-1].code})
+        return card
+
+    def record_banish(self, code, source, location, slot, owner, pos, visible_deck_source):
+        card = self.decks_visible_card(code) if pos & FACE_UP else None
+        self.events.append(f"{card['name'] if card else 'A card'} was banished.")
+        event = {"type": "banish", "player": source, "location": location, "slot": slot,
+                 "owner": owner, "count": len(self.banished[owner]), "card": card}
+        if location == LOCATION_GRAVE:
+            grave = self.state.graves[source]
+            event.update(grave_count=len(grave), grave_top=self.describe(grave[-1]) if grave else None)
+        elif location == LOCATION_DECK:
+            event["deck_count"] = self.deck_sizes[source]
+            if visible_deck_source:
+                event["source_card"] = self.decks_visible_card(code)
+        self.visual_events.append(event)
+
+    def decks_visible_card(self, code):
+        card = self.state.cards.get(code)
+        return self.describe(card) if card is not None else None
+
+    def conceal_hand(self, player):
+        revealed = self.revealed_hands[player]
+        if revealed:
+            self.visual_events.append({"type": "hand_conceal", "player": player, "slots": list(revealed)})
+            revealed.clear()
+
+    def deck_top(self, player):
+        return self.decks_visible_card(self.visible_deck_cards[player].get(0))
+
+    def clear_deck_top(self, player):
+        visible = self.visible_deck_cards[player]
+        if 0 in visible:
+            self.visual_events.append({"type": "deck_top", "player": player, "card": None})
+        visible.clear()
+
+    def record_position(self, player, slot, pos, kind, opening_stats=False):
+        face_up = bool(pos & FACE_UP)
+        monster = self.state.monsters[player][slot]
+        card = None
+        if face_up or player == 0:
+            card = self.describe_field_monster(player, monster) if opening_stats else self.describe(monster.card)
+        self.visual_events.append({"type": kind, "player": player, "slot": slot,
+                                   "battle_flip": kind == "reveal" and bool(
+                                       self.resources.cards[monster.card.code].type & TYPE_FLIP),
+                                   "card": card, "face_up": face_up, "attack": bool(pos & IN_ATTACK)})
+
+    def has_field_tribute_picks(self):
+        return bool(self.summon_tribute_picks) and all(
+            location == LOCATION_MZONE for _, location, _ in self.summon_tribute_picks)
+
+    def advance(self):
+        """Process to a human decision, an AI animation beat, or the result."""
+        if self.result or self.waiting:
+            return self.snapshot()
+        if self.deferred_tribute is not None:
+            player, choice, action = self.deferred_tribute
+            self.deferred_tribute = None
+            self.respond(player, choice, action)
+        if self.frames_processed == 0:
+            self.visual_events.append({"type": "duel_start", "player": self.turn_player})
+        while self.frames_processed < 12000:
+            self.frames_processed += 1
+            status, data = self.duel.process()
+            batch = list(messages(data))
+            for kind, body in batch:
+                self.record(kind, body)
+                if self.result:
+                    return self.snapshot()
+            if status != AWAITING:
+                if status == CONTINUE:
+                    continue
+                raise RuntimeError(f"The duel stopped without a result (status {status}).")
+            if not batch:
+                raise RuntimeError("The engine requested a response without a prompt.")
+            kind, body = batch[-1]
+            player, actions = decode_prompt(kind, body, include_cancel=True)
+            if kind == PLACE and self.has_field_tribute_picks():
+                index = -1 if self.special_summon_pending else 0
+                seat, _, slot = self.summon_tribute_picks[index]
+                if (self.pending_tribute or self.special_summon_pending) and seat == player:
+                    preferred = bytes((player, LOCATION_MZONE, slot))
+                    if any(action.response == preferred for action in actions):
+                        self.core.respond(self.duel.handle, preferred, len(preferred))
+                        continue
+            if kind == BATTLE:
+                self.state.attacker = None
+                self.attack_ready = [action.origin[2] for action in actions if action.label == "attack"]
+                for event in reversed(self.visual_events):
+                    if event["type"] == "phase" and event["phase"] == "battle":
+                        event["attack_slots"] = self.attack_ready.copy()
+                        break
+            if kind == ANNOUNCE_NUMBER and self.resolving_code == BIG_EYE:
+                # The imported script asks for a count but always sorts the whole group.
+                choice = max(actions, key=lambda action: action.code)
+                self.core.respond(self.duel.handle, choice.response, len(choice.response))
+                continue
+            if kind in (IDLE, BATTLE):
+                self.pending_tribute = False
+                self.activating_code = None
+                self.special_summon_pending = False
+                self.summon_tribute_picks.clear()
+                self.confirmed_targets.clear()
+                self.fusion = None
+            view = self.state.observe(player)
+            if kind != CHAIN and len(view.hand) != self.count(player, LOCATION_HAND):
+                raise RuntimeError("Tracked hand size differs from the engine.")
+            hint = self.state.selection_hints.pop(player, None)
+            summon_tribute = (self.special_summon_pending and kind == SELECT_UNSELECT
+                              and hint == RELEASE_SELECTION_HINT)
+            choices = scoped_choices(view, player, actions, self.pending_tribute, hint, self.state.cards,
+                                     self.resources.cards, summon_tribute=summon_tribute)
+            self.fusion_material_prompt = hint == FUSION_MATERIAL_HINT
+            if self.fusion_material_prompt:
+                if self.fusion is None or self.fusion["player"] != player:
+                    self.start_fusion(player, 0)
+                self.fusion["minimum"] = unpack_from("<I", body, 3)[0] if kind == SELECT_UNSELECT else 0
+            if kind == SELECT_POSITION and self.is_fusion_result(player, actions[0].code):
+                self.fusion["code"] = actions[0].code
+                self.queue_fusion_scene()
+            if kind == CHAIN and self.damage_calculation and any(action.label == "chain" for action in actions):
+                for seat, amount in self.pending_battle_damage.items():
+                    if seat not in self.previewed_battle_damage:
+                        self.previewed_battle_damage.add(seat)
+                        self.visual_events.append({"type": "battle_damage_preview", "player": seat, "amount": amount,
+                                                   "damage_location": self.battle_damage_location(seat, None)})
+            if player == 0 and kind != CHAIN:
+                available = [self.present(choice, actions[choice.index], hint) for choice in choices
+                             if choice.action in PRESENT_ACTIONS
+                             and (not actions[choice.index].debug_reposition or self.debug_mode)]
+                if not available:
+                    raise RuntimeError(f"This build cannot present engine prompt {kind}.")
+                self.identifier += 1
+                self.waiting = (kind, actions, choices, available)
+                return self.snapshot()
+            if player == 0 and kind == CHAIN:
+                # A forced MSG_SELECT_CHAIN has no pass response. Let the core
+                # dictate legality and ordering, including off-field triggers.
+                forced_chains = [choice for choice in choices if choice.action == "chain"]
+                if forced_chains and not any(choice.action == "pass_chain" for choice in choices):
+                    if len(forced_chains) == 1:
+                        choice = forced_chains[0]
+                        self.respond(player, choice, actions[choice.index])
+                        continue
+                    available = []
+                    for choice in forced_chains:
+                        action = actions[choice.index]
+                        presented = self.present(choice, action)
+                        record = self.resources.cards.get(action.code)
+                        presented["mandatory_chain_order"] = True
+                        presented["card_name"] = record.name if record is not None else str(action.code)
+                        available.append(presented)
+                    self.identifier += 1
+                    self.waiting = (kind, actions, choices, available)
+                    return self.snapshot()
+                damage_effects = [choice for choice in choices if choice.action == "chain"
+                                  and self.damage_calculation and actions[choice.index].code in self.resources.cards]
+                if damage_effects:
+                    available = [self.present(choice, actions[choice.index]) for choice in choices
+                                 if choice in damage_effects or choice.action == "pass_chain"]
+                    self.identifier += 1
+                    self.waiting = (kind, actions, choices, available)
+                    return self.snapshot()
+                player_chains = [choice for choice in choices if choice.action == "chain"
+                                 and actions[choice.index].code in self.resources.cards
+                                 and (actions[choice.index].origin[1] == LOCATION_HAND
+                                      or (actions[choice.index].origin[1] == LOCATION_SZONE
+                                          and self.resources.cards[actions[choice.index].code].type & 0x6))]
+                if player_chains:
+                    available = [self.present(choice, actions[choice.index]) for choice in player_chains]
+                    available.extend(self.present(choice, actions[choice.index]) for choice in choices
+                                     if choice.action == "pass_chain")
+                    self.identifier += 1
+                    self.waiting = (kind, actions, choices, available)
+                    return self.snapshot()
+            ranked = score_choices(view, choices)
+            if not ranked:
+                raise RuntimeError(f"Beatdown cannot answer engine prompt {kind}.")
+            best = max(ranked, key=lambda option: (option.score, -(option.choice.slot or 0))).choice
+            if (player == 1 and best.action == "tribute" and hint == RELEASE_SELECTION_HINT
+                    and self.resolving_code == SHARE_THE_PAIN
+                    and any(event["type"] == "tribute" and event["player"] == 0 for event in self.visual_events)):
+                # Let the human tribute finish playing before submitting the opponent's choice.
+                self.deferred_tribute = (player, best, actions[best.index])
+                return self.snapshot()
+            self.respond(player, best, actions[best.index])
+            if best.action in ("normal_summon", "special_summon", "set_monster", "reposition", "attack", "end_phase"):
+                return self.snapshot()
+        raise RuntimeError("The duel reached the processing limit.")
+
+    def present(self, choice, action, selection_hint=None):
+        label = choice.action
+        if label == "normal_summon" and choice.card and choice.card.level > 4:
+            label = "tribute_summon"
+        if label == "set_monster" and choice.card and choice.card.level > 4:
+            label = "tribute_set"
+        if label == "chain":
+            label = "activate"
+        location = action.target or action.origin
+        if choice.action == "place":
+            location = tuple(action.response)
+        presented = {"id": choice.index, "action": label, "location": location}
+        if (label == "tribute" and selection_hint == RELEASE_SELECTION_HINT
+                and SHARE_THE_PAIN in (self.activating_code, self.resolving_code)):
+            presented["tribute_notice"] = True
+        if choice.action == "fusion_target" and choice.card is not None:
+            presented["card"] = self.describe(choice.card)
+        if choice.action in ("tribute_group", "discard_group", "effect_group", "hand_to_deck_group"):
+            presented["targets"] = action.targets
+        if action.selection_count:
+            presented["count"] = action.selection_count
+        if choice.action == "search_card" and choice.card is not None:
+            presented["card"] = self.describe(choice.card)
+        if choice.action in ("effect_target", "grave_target", "equip_target"):
+            presented["card"] = self.selection_card(action.code, action.target)
+        if choice.action == "sort_deck":
+            presented["cards"] = [self.decks_visible_card(code) for code in action.order_cards]
+        if choice.action == "select_group":
+            presented["minimum"], presented["maximum"] = action.selection_bounds
+            presented["targets"] = action.targets
+            presented["cards"] = [self.selection_card(code, target)
+                                  for code, target in zip(action.candidate_codes, action.targets)]
+        if choice.action in ("select_toggle", "unselect_toggle"):
+            presented["card"] = self.selection_card(action.code, action.target)
+        if action.variable_selection:
+            presented["variable_selection"] = True
+        if choice.action == "announce_number":
+            presented["number"] = action.code
+        if choice.action == "sort_deck" and self.resolving_code == BIG_EYE:
+            presented["partial"] = True
+        if choice.action == "chain" and self.damage_calculation and action.code in self.resources.cards:
+            presented["damage_calculation"] = True
+            presented["card_id"] = action.code
+            presented["card_name"] = self.resources.cards[action.code].name
+        if choice.action == "yes" and action.origin is not None and action.code in self.resources.cards:
+            presented["card_name"] = self.resources.cards[action.code].name
+        if choice.action == "debug_take_card":
+            presented["card"] = (self.describe_grave_card(location[0], location[2])
+                                 if location[1] == LOCATION_GRAVE else self.describe(self.state.cards[action.code]))
+        if choice.action == "effect_target" and selection_hint == 502:
+            presented["prompt_text"] = "Designate a monster that you wish to destroy."
+        return presented
+
+    def selection_card(self, code, target):
+        seat, location, slot = target
+        if location == LOCATION_GRAVE:
+            return self.describe_grave_card(seat, slot)
+        if location == LOCATION_HAND and seat == 1:
+            return self.revealed_hands[seat].get(slot)
+        if location == LOCATION_REMOVED:
+            if 0 <= slot < len(self.banished[seat]):
+                code, face_up = self.banished[seat][slot]
+                if seat == 0 or face_up:
+                    return self.decks_visible_card(code)
+            return None
+        if location == LOCATION_EXTRA:
+            entry = self.duel.extra_card(seat, slot)
+            if entry is not None and (seat == 0 or entry[1] & FACE_UP):
+                record = self.resources.cards.get(entry[0])
+                if record is not None:
+                    return self.describe(Card(record.code, record.attack, record.defense, record.level & 0xFF))
+            return None
+        if location == LOCATION_MZONE:
+            monster = self.state.monsters[seat].get(slot)
+            if monster is not None and (seat == 0 or monster.face_up):
+                return self.describe(monster.card)
+        if location == LOCATION_SZONE:
+            spell_code, face_up = self.spells[seat].get(slot, (0, False))
+            if seat == 0 or face_up:
+                return self.decks_visible_card(spell_code)
+        return self.decks_visible_card(code) if seat == 0 else None
+
+    def respond(self, player, choice, raw, slots=None):
+        order = self.human_hand_order.snapshot()
+        self.respond_native(player, choice, raw, slots)
+        self.stamp_hand_events(order, order)
+
+    def respond_native(self, player, choice, raw, slots=None):
+        if self.pending_tribute or self.special_summon_pending:
+            if choice.action == "tribute":
+                self.summon_tribute_picks.append(raw.target)
+            elif choice.action == "tribute_group":
+                targets = {target[2]: target for target in raw.targets}
+                order = slots if player == 0 and slots is not None else tuple(targets)
+                if (not isinstance(order, (list, tuple)) or len(order) != len(targets)
+                        or any(type(slot) is not int for slot in order) or set(order) != targets.keys()):
+                    raise ValueError("Choose each of the required tributes exactly once.")
+                self.summon_tribute_picks[:] = [targets[slot] for slot in order]
+            elif choice.action == "untribute" and raw.target in self.summon_tribute_picks:
+                self.summon_tribute_picks.remove(raw.target)
+            elif choice.action == "cancel_selection":
+                self.summon_tribute_picks.clear()
+        if choice.action == "fusion_target":
+            self.start_fusion(player, raw.code)
+        elif self.fusion_material_prompt and choice.action in ("select_toggle", "unselect_toggle"):
+            if choice.action == "select_toggle":
+                self.fusion["selected"].append((raw.target, raw.code))
+                token = self.human_hand_token(raw.target)
+                if token is not None:
+                    self.fusion.setdefault("hand_tokens", {})[tuple(raw.target)] = token
+            else:
+                self.fusion["selected"] = [entry for entry in self.fusion["selected"] if entry[0] != raw.target]
+                self.fusion.get("hand_tokens", {}).pop(tuple(raw.target), None)
+        if choice.action == "sort_deck" and player == 0 and self.resolving_code == BIG_EYE:
+            if (not isinstance(slots, (tuple, list))
+                    or any(type(index) is not int or not 0 <= index < len(raw.order_cards) for index in slots)
+                    or len(slots) != len(set(slots))):
+                raise ValueError("Choose different cards from the current deck list.")
+            slots = [*slots, *(index for index in range(len(raw.order_cards)) if index not in slots)]
+        response = action_response(raw, slots if player == 0 else choice.slots)
+        if choice.action in ("activate", "chain"):
+            self.activating_code = raw.code
+        if (choice.action in ("activate", "chain") and raw.origin and raw.origin[1] == LOCATION_HAND
+                and raw.code in self.resources.cards and self.resources.cards[raw.code].type & 0x1
+                and not self.is_self_equip_candidate(raw.code, LOCATION_HAND)):
+            self.record_monster_activation(raw.code, player, LOCATION_HAND, raw.origin[2])
+            self.previewed_hand_activation = (player, raw.code)
+        if choice.action == "sort_deck" and player == 1:
+            self.visual_events.append({"type": "opposing_deck_order", "player": player,
+                                       "count": len(raw.order_cards)})
+        if choice.action in ("coin_heads", "coin_tails"):
+            self.coin_calls[player] = int(choice.action == "coin_heads")
+        if choice.action in TARGET_ACTIONS or (choice.action == "select_toggle" and not self.fusion_material_prompt):
+            locations = raw.targets or (raw.target,)
+            self.confirmed_targets.update(locations)
+            on_board = [target for target in locations if player != 0 or target[1] != LOCATION_GRAVE]
+            if on_board:
+                self.visual_events.append({"type": "effect_targets", "player": player, "locations": on_board})
+        if player == 0 and choice.action == "select_group":
+            self.confirmed_targets.update(raw.targets[index] for index in slots
+                                          if raw.targets[index][1] == LOCATION_GRAVE)
+        if choice.action in ("hand_to_deck_target", "hand_to_deck_group"):
+            picked = slots if player == 0 else choice.slots
+            locations = [target for target in raw.targets if target[2] in picked] if raw.targets else [raw.target]
+            self.visual_events.append({"type": "hand_selection", "player": player, "locations": locations})
+        if choice.action in ("debug_enable", "debug_disable"):
+            self.debug_mode = choice.action == "debug_enable"
+        if choice.action == "attack":
+            self.state.attacker = (player, choice.slot)
+            self.battle_source = None
+            self.battle_target = None
+        if choice.action == "reposition":
+            self.position_locks.add((player, choice.slot))
+        if choice.action == "special_summon":
+            self.special_summon_pending = True
+        if choice.action in ("normal_summon", "set_monster") and choice.card and choice.card.level > 4:
+            self.pending_tribute = True
+        self.core.respond(self.duel.handle, response, len(response))
+
+    def act(self, prompt, index, slots=None):
+        if self.waiting is None or prompt != self.identifier:
+            raise ValueError("That choice is no longer available.")
+        _, actions, choices, available = self.waiting
+        if not any(item["id"] == index for item in available):
+            raise ValueError("Choose one of the highlighted actions.")
+        choice = choices[index]
+        # Group discard/return requests use visible hand slots; all other
+        # responses either use a choice ID or an unchanged candidate-list index.
+        if choice.action in ("discard_group", "hand_to_deck_group") and isinstance(slots, (tuple, list)):
+            slots = [self.human_hand_order.native_slot(slot) for slot in slots]
+        self.respond(0, choice, actions[index], slots)
+        self.waiting = None
+        return self.advance()
+
+    def surrender(self):
+        if self.debug_mode:
+            raise ValueError("Surrender is unavailable in Debug Mode.")
+        if self.result is None:
+            self.waiting = None
+            self.result = {"winner": 1, "reason": 0, "surrendered": True}
+        return self.snapshot()
+
+    def describe(self, card):
+        if card.code in self.descriptions:
+            return self.descriptions[card.code]
+        record = self.resources.cards[card.code]
+        details = {"id": card.code, "name": record.name, "description": record.description,
+                   "attack": card.attack, "defense": card.defense, "level": card.level,
+                   "image": self.resources.card_image(card.code),
+                   "flip": card.code in FLIP_MONSTERS, "effect_monster": bool(record.type & 0x20),
+                   "original_attack": record.attack, "original_defense": record.defense,
+                   "spell": bool(record.type & 0x2), "trap": bool(record.type & 0x4), "type_flags": record.type,
+                   "type_line": card_type_line(record.type, record.race)}
+        self.descriptions[card.code] = details
+        return details
+
+    def describe_field_monster(self, seat, monster):
+        if monster.card is None:
+            return None
+        details = self.describe_owned_card(monster.card, seat, LOCATION_MZONE, monster.slot)
+        if not monster.face_up:
+            return details
+        stats = self.duel.monster_stats(seat, monster.slot)
+        if stats is None:
+            return details
+        return {**details, "attack": stats[0], "defense": stats[1]}
+
+    def describe_owned_card(self, card, seat, location, slot):
+        owner = self.duel.card_owner(seat, location, slot)
+        return {**self.describe(card), "owner": seat if owner is None else owner}
+
+    def describe_grave_card(self, seat, slot):
+        details = self.describe(self.state.graves[seat][slot])
+        return {**details, "list_properties": ["material"]} if self.fusion_graves[seat][slot] else details
+
+    def queue_fusion_scene(self):
+        if self.fusion["shown"]:
+            return
+        self.fusion["shown"] = True
+        self.visual_events.append({
+            "type": "fusion_scene", "player": self.fusion["player"],
+            "card": self.decks_visible_card(self.fusion["code"]),
+            "materials": [self.decks_visible_card(code) for _, code in self.fusion["selected"]],
+        })
+
+    def start_fusion(self, player, code):
+        self.fusion = {"player": player, "code": code, "selected": [], "shown": False, "minimum": 0}
+
+    def is_fusion_result(self, player, code):
+        if self.fusion is None or self.fusion["player"] != player:
+            return False
+        if self.fusion["code"] == code:
+            return True
+        record = self.resources.cards.get(code)
+        return bool(self.fusion["code"] == 0 and self.fusion.get("marks_cleared")
+                    and record and record.type & TYPE_FUSION)
+
+    def visible_extra_deck(self, seat, count):
+        cards = []
+        for slot in range(count):
+            card = self.duel.extra_card(seat, slot)
+            if card is None:
+                continue
+            code, position = card
+            face_up = bool(position & FACE_UP)
+            if seat == 1 and not self.debug_mode and not face_up:
+                continue
+            record = self.resources.cards[code]
+            details = self.describe(Card(code, record.attack, record.defense, record.level & 0xFF))
+            cards.append({"face_up": face_up, "card": details})
+        return cards
+
+    def publish_field_scene(self):
+        for seat, code in list(self.activated_fields.items()):
+            if self.spells[seat].get(FIELD_SLOT) != (code, True):
+                del self.activated_fields[seat]
+        seat = next(reversed(self.activated_fields), self.turn_player)
+        code = self.activated_fields.get(seat, 0)
+        activated = code != 0 and self.new_field == (seat, code)
+        # A replacement can send the old card away before the new chain link resolves.
+        # Keep the old artwork during that window so the two fields transition directly.
+        if code != self.field_scene and not activated and any(
+                chain not in self.negated_chains and slot == FIELD_SLOT
+                and self.resources.cards[candidate].type & TYPE_FIELD
+                and self.spells[player].get(slot) == (candidate, True)
+                for chain, (player, slot, candidate) in self.chain_spell_sources.items()):
+            return
+        if code != self.field_scene or activated:
+            self.field_scene = code
+            self.visual_events.append({"type": "field_scene", "player": seat, "code": code, "activated": activated,
+                                       "card": self.resources.field_asset_card(code) if code else None})
+        self.new_field = None
+
+    def snapshot(self):
+        if self.after_battle_damage:
+            self.finish_surviving_defender()
+        self.publish_field_scene()
+        view = self.state.observe(0)
+        hand_order = self.human_hand_order.snapshot()
+        prompt = None
+        if self.waiting:
+            kind, _, _, available = self.waiting
+            prompt = {"id": self.identifier, "kind": kind,
+                      "actions": [HumanHandOrder.action(action, hand_order) for action in available]}
+            if self.special_summon_pending and any(choice["action"] == "tribute" for choice in available):
+                prompt["tribute_materials"] = self.summon_tribute_picks.copy()
+            if self.fusion is not None and self.fusion["player"] == 0:
+                if self.fusion_material_prompt:
+                    prompt["fusion"] = {"stage": "materials", "minimum": self.fusion["minimum"],
+                                        "selected": [HumanHandOrder.location(target, hand_order,
+                                            self.fusion.get("hand_tokens", {}).get(tuple(target)))
+                                            for target, _ in self.fusion["selected"]]}
+                elif kind == SELECT_POSITION and self.fusion["shown"]:
+                    prompt["fusion"] = {"stage": "position", "card": self.decks_visible_card(self.fusion["code"])}
+        equips = {}
+        links = set()
+        public_cards = set()
+        for seat, monsters in enumerate((view.own, view.opposing)):
+            public_cards.update((seat, LOCATION_MZONE, monster.slot) for monster in monsters if monster.face_up)
+        for seat, row in enumerate(self.spells):
+            for slot, (_, face_up) in row.items():
+                if not face_up:
+                    continue
+                source = (seat, LOCATION_SZONE, slot)
+                public_cards.add(source)
+                if (target := self.duel.equip_target(seat, slot)) is not None:
+                    equips.setdefault(target, []).append((seat, slot))
+                    links.add((source, (target[0], LOCATION_MZONE, target[1])))
+        for source in public_cards:
+            links.update((source, target) for target in self.duel.card_targets(*source) if target != source)
+        public_links = sorted({tuple(sorted((source, target))) for source, target in links
+                               if source in public_cards and target in public_cards})
+        board = [
+            [{"slot": monster.slot, "attack": monster.in_attack, "face_up": monster.face_up,
+              "card": self.describe_field_monster(seat, monster),
+              "attacked": (seat, monster.slot) in self.attacked_slots,
+              "position_locked": (seat, monster.slot) in self.position_locks,
+              "equips": equips.get((seat, monster.slot), []) if monster.face_up else []}
+             for monster in row]
+            for seat, row in enumerate((view.own, view.opposing))
+        ]
+        self.stamp_hand_events(hand_order, hand_order)
+        visual_events = [HumanHandOrder.event(event, event["_human_hand_before"], event["_human_hand_after"])
+                         for event in self.visual_events]
+        self.visual_events = []
+        self.defender_sweep_index = 0
+        self.backrow_arrivals.clear()
+        asset_queue, self.field_asset_queue = self.field_asset_queue, []
+        extra_counts = [self.count(seat, LOCATION_EXTRA) for seat in (0, 1)]
+        return {"type": "duel", "turn": view.turn, "turn_player": self.turn_player,
+                "phase": self.phase, "decks": self.deck_labels,
+                "attack_slots": self.attack_ready,
+                "hand": [self.describe_owned_card(view.hand[slot], 0, LOCATION_HAND, slot)
+                         for slot in self.human_hand_order.native_slots_in_display_order()],
+                "opposing_hand": view.opposing_hand_count, "board": board,
+                "revealed_opposing_hand": self.revealed_hands[1].copy(),
+                "card_links": public_links,
+                "spells": [[{"slot": slot, "face_up": face_up,
+                             "elapsed_turns": self.swords_counters.get((seat, slot), 0),
+                             "set_this_turn": self.backrow_set_turn.get((seat, slot)) == view.turn,
+                             "card": self.describe(self.state.cards[code]) if face_up or seat == 0 else None}
+                            for slot, (code, face_up) in row.items()] for seat, row in enumerate(self.spells)],
+                "lp": [view.life, view.opposing_life], "deck_counts": [self.count(p, LOCATION_DECK) for p in (0, 1)],
+                "deck_tops": [self.deck_top(p) for p in (0, 1)],
+                "field_scene": self.field_scene,
+                "field_assets": asset_queue,
+                "extra_counts": extra_counts,
+                "extra": [self.visible_extra_deck(seat, count) for seat, count in enumerate(extra_counts)],
+                "banished_counts": [len(row) for row in self.banished],
+                "banished": [[{"face_up": face_up,
+                               "card": self.decks_visible_card(code) if face_up or seat == 0 else None}
+                              for code, face_up in row] for seat, row in enumerate(self.banished)],
+                "grave": [[self.describe_grave_card(seat, slot) for slot in range(len(row))]
+                          for seat, row in enumerate(self.state.graves)],
+                "events": list(self.events), "visual_events": visual_events,
+                "prompt": prompt, "result": self.result, "debug_mode": self.debug_mode,
+                "in_damage_step": self.in_damage_step,
+                "normal_placement_used": 0 in self.normal_placements}

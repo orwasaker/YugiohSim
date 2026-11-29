@@ -1,0 +1,50 @@
+# Godot cache
+.godot/
+.import/
+**/.godot/
+
+# Original Power of Chaos assets
+.reference/
+
+# Python cache and environments
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+
+# Logs and temporary files
+logs/
+*.log
+*.tmp
+
+# Executables and compiled libraries
+*.exe
+*.dll
+*.pck
+*.so
+
+# Large graphical and audio assets
+*.bmp
+*.yga
+*.png
+*.jpg
+*.jpeg
+*.ogg
+*.wav
+*.mp3
+*.mp4
+
+# Card databases
+*.cdb
+
+# Archives and backups
+*.zip
+*.rar
+*.7z
+*.bak
+
+# Operating system files
+Thumbs.db
+.DS_Store
+desktop.ini
