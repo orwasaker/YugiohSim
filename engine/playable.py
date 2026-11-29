@@ -1127,12 +1127,10 @@ class PlayableDuel:
             if kind == SELECT_POSITION and self.is_fusion_result(player, actions[0].code):
                 self.fusion["code"] = actions[0].code
                 self.queue_fusion_scene()
-            if kind == CHAIN and self.damage_calculation and any(action.label == "chain" for action in actions):
-                for seat, amount in self.pending_battle_damage.items():
-                    if seat not in self.previewed_battle_damage:
-                        self.previewed_battle_damage.add(seat)
-                        self.visual_events.append({"type": "battle_damage_preview", "player": seat, "amount": amount,
-                                                   "damage_location": self.battle_damage_location(seat, None)})
+            # Damage-calculation chain windows precede final battle damage.
+            # ATK changes, prevention and redirection can invalidate the
+            # preliminary amount and even change which player takes damage.
+            # Only the confirmed DAMAGE message above may publish a popup.
             if player == 0 and kind != CHAIN:
                 available = [self.present(choice, actions[choice.index], hint) for choice in choices
                              if choice.action in PRESENT_ACTIONS
