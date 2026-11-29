@@ -29,6 +29,16 @@ class Observation:
     opposing_life: int
     turn: int
     attacking: Monster | None = None
+    own_grave: tuple[Card, ...] = ()
+    opposing_grave: tuple[Card, ...] = ()
+    own_backrow: tuple[int, ...] = ()
+    opposing_backrow: tuple[int | None, ...] = ()
+    effect_code: int = 0
+    normal_available: bool = False
+    battle_available: bool = False
+    deck_count: int = 40
+    races: tuple[tuple[int, int], ...] = ()
+    stolen_slots: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -40,3 +50,5 @@ class Choice:
     direct: bool = False
     slots: tuple[int, ...] = ()
     opposing_target: bool = False
+    source_code: int = 0
+    target_zone: int = 0
