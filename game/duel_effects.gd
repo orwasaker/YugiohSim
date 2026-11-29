@@ -1636,21 +1636,26 @@ func draw_destruction() -> void:
 
 
 func draw_battle_explosion(age: float) -> void:
-	if age < battle_flash_time:
-		var progress := age / battle_flash_time
-		var yellow := smoothstep(0.14, 0.97, progress)
-		if yellow > 0.0:
-			var core := battle_explosion[1]
-			var extent := core.get_size() * battle_explosion_scale * lerpf(0.15, 1.10, yellow)
-			draw_texture_rect(core, Rect2(destruction_point - extent * 0.5, extent), false,
-				Color(1.0, 1.0, 1.0, yellow * 0.94))
+	var cloud_start := battle_flash_time
+	var core_end := cloud_start + 2.0 * FIELD_VIDEO_FRAME
+	var progress := clampf(age / battle_flash_time, 0.0, 1.0)
+	var yellow := smoothstep(0.14, 0.97, progress)
+	# The yellow disc remains behind the first cloud frame; the white
+	# rays vanish exactly when that cloud appears.
+	if age < core_end and yellow > 0.0:
+		var core := battle_explosion[1]
+		var extent := core.get_size() * battle_explosion_scale * lerpf(0.15, 1.10, yellow)
+		var opacity := yellow * 0.94 * (1.0 - smoothstep(cloud_start, core_end, age))
+		draw_texture_rect(core, Rect2(destruction_point - extent * 0.5, extent), false,
+			Color(1.0, 1.0, 1.0, opacity))
+	if age < cloud_start:
 		var rays := battle_explosion[0]
 		var ray_scale := battle_explosion_scale * lerpf(0.72, 1.10, progress)
 		draw_set_transform(destruction_point, lerpf(-0.20, 0.28, progress), Vector2.ONE * ray_scale)
 		draw_texture(rays, -rays.get_size() * 0.5, Color(1.0, 1.0, 1.0, 0.86))
 		draw_set_transform(Vector2.ZERO)
 		return
-	var cloud_age := age - battle_flash_time
+	var cloud_age := age - cloud_start
 	var frame := 2
 	for frame_end in BATTLE_CLOUD_FRAME_ENDS:
 		if cloud_age < frame_end:
