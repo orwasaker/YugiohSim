@@ -101,3 +101,6 @@ Explicitly excluded for now: animated summoning cinematics, character dialogue/r
 
 ## First session handoff
 Start with the EDOPro inventory and compatibility investigation above. Do not build an imitation duel engine or a mock graphical demo as a substitute for real engine integration. Ask the user for the EDOPro folder path if needed, then inspect it read-only and proceed with the smallest real Python engine test supported by the verified files. Record findings and next actions in the workspace so subsequent Codex sessions can resume without re-explaining the project.
+
+## Vanguard regression deck
+- For every new animation or gameplay feature, inspect the Vanguard (`balanced`) test deck and ensure it contains the cards and supporting materials needed to exercise the feature. Add missing fixtures in the same update, preserve existing test cases and adjust deck-size validation and tests accordingly. Prefer easy-to-reproduce scenarios and use Debug Mode for setup. Report whether the feature was actually tested in a live duel.
