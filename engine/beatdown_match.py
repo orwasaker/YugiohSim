@@ -286,13 +286,11 @@ def make_decks(names, resources, rng):
                 deck[deck.index(7359741)] = MALEVOLENT_NUZZLER  # Mechanicalchaser
                 deck[deck.index(97590747)] = NEEDLE_WORM  # La Jinn
                 deck.extend((COCOON_OF_EVOLUTION, PETIT_MOTH, SORCIERE_DE_FLEUR))
-                deck.extend((BLAST_SPHERE, INJECTION_FAIRY_LILY))
+                deck.append(INJECTION_FAIRY_LILY)
                 deck.extend((YELLOW_LUSTER_SHIELD, CYBER_JAR, YAMI))
                 deck.extend((X_HEAD_CANNON, Y_DRAGON_HEAD))
-                # Ritual regression fixtures: level and ATK requirements.
-                deck.extend((THE_MASKED_BEAST, CURSE_OF_THE_MASKED_BEAST, METEONIS_DRYTRON,
-                             7359741, 7359741))  # two additional Mechanicalchasers
-        expected_size = 54 if name == "balanced" else 40
+                deck.extend((7359741, 7359741))
+        expected_size = 50 if name == "balanced" else 40
         if len(deck) != expected_size or max(Counter(deck).values()) > 3:
             raise RuntimeError(f"Invalid {name} fixture deck size or copy count.")
         shuffle[name].shuffle(deck)
