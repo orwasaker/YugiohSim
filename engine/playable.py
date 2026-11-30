@@ -1680,6 +1680,9 @@ class PlayableDuel:
         if self.pending_tribute or self.special_summon_pending:
             if choice.action == "tribute":
                 self.summon_tribute_picks.append(raw.target)
+            elif choice.action == "tribute_group" and player == 1:
+                # Equal zone indices on opposite fields are distinct tributes.
+                self.summon_tribute_picks[:] = list(raw.targets)
             elif choice.action == "tribute_group":
                 targets = {target[2]: target for target in raw.targets}
                 order = slots if player == 0 and slots is not None else tuple(targets)
