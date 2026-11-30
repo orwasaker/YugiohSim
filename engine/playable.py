@@ -1473,7 +1473,7 @@ class PlayableDuel:
                     self.identifier += 1
                     self.waiting = (kind, actions, choices, available)
                     return self.snapshot()
-            if player == 1 and (self.opponent_deck == YUGI_DECK_ID or self.opponent_deck in KAIBA_DECKS):
+            if player == 1:
                 view = replace(view, own_grave=tuple(self.state.graves[player]),
                                opposing_grave=tuple(self.state.graves[1-player]),
                                own_backrow=tuple(code for code, _ in self.spells[player].values()),
@@ -1493,7 +1493,7 @@ class PlayableDuel:
                                battle_active=self.phase[0] == 'battle',
                                chain_code=next(reversed(self.chain_visual_links.values()), {}).get('code', 0))
                 choices = tuple(self.yugi_choice(choice, actions[choice.index], player, view) for choice in choices)
-                ranked = score_early(view, choices, self.opponent_deck, planning=kind == IDLE)
+                ranked = score_early(view, choices, self.opponent_deck, planning=kind == IDLE and (self.opponent_deck == YUGI_DECK_ID or self.opponent_deck in KAIBA_DECKS))
             else:
                 ranked = score_choices(view, choices)
             if not ranked:
