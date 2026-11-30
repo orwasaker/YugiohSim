@@ -574,6 +574,11 @@ func receive(message: Dictionary) -> void:
 			close_prompt_window()
 			effects.sfx.stop_all()
 			deck_options = message.decks
+			if message.has("imported_id"):
+				for index in range(deck_options.size()):
+					if deck_options[index].id == message.imported_id:
+						deck_indices[0] = index
+						break
 			snapshot = {}
 			displayed_grave_tops.clear()
 			effects.clear_chain_links()
@@ -607,6 +612,14 @@ func receive(message: Dictionary) -> void:
 			show_effect_prompt()
 			if snapshot.prompt == null and snapshot.result == null:
 				schedule_duel_step()
+		"import_error":
+			var alert := AcceptDialog.new()
+			alert.title = "Deck import failed"
+			alert.dialog_text = str(message.message)
+			add_child(alert)
+			alert.confirmed.connect(alert.queue_free)
+			alert.canceled.connect(alert.queue_free)
+			alert.popup_centered(Vector2i(640, 180))
 		"error":
 			previewed_discards.clear()
 			attack_clicked_at = -1
@@ -3163,12 +3176,14 @@ func render_menu() -> void:
 		var summary := label_item(section, str(deck_options[deck_indices[index]].description), 16, IVORY)
 		summary.custom_minimum_size = Vector2(285, 47)
 		summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		label_item(section, "40 cards", 14, MUTED)
+		var count_label := label_item(section, "%d cards" % int(deck_options[deck_indices[index]].get("main_count", 40)), 14, MUTED)
 		picker.item_selected.connect(func(item: int):
 			var deck_index := picker.get_item_id(item)
 			deck_indices[index] = deck_index
-			summary.text = str(deck_options[deck_index].description))
+			summary.text = str(deck_options[deck_index].description)
+			count_label.text = "%d cards" % int(deck_options[deck_index].get("main_count", 40)))
 	var footer := row(content, 16)
+	button_item(footer, "Import Deck (YDKE)", show_ydke_import)
 	label_item(footer, "You take the first turn.", 15, MUTED)
 	spacer(footer)
 	var launch := button_item(footer, "Start Duel", func():
@@ -3178,6 +3193,34 @@ func render_menu() -> void:
 			"opponent": deck_options[deck_indices[1]].id}), true)
 	launch.custom_minimum_size = Vector2(172, 48)
 	ui_buttons["start"] = launch
+
+
+func show_ydke_import() -> void:
+	if pending:
+		return
+	var dialog := ConfirmationDialog.new()
+	dialog.title = "Import Deck (YDKE)"
+	dialog.ok_button_text = "Import"
+	var fields := VBoxContainer.new()
+	fields.custom_minimum_size = Vector2(620, 230)
+	dialog.add_child(fields)
+	label_item(fields, "Deck name", 15, IVORY)
+	var deck_name := LineEdit.new()
+	deck_name.placeholder_text = "My deck"
+	deck_name.max_length = 64
+	fields.add_child(deck_name)
+	label_item(fields, "Paste your ydke:// link", 15, IVORY)
+	var code := TextEdit.new()
+	code.custom_minimum_size.y = 145
+	code.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
+	fields.add_child(code)
+	add_child(dialog)
+	dialog.confirmed.connect(func():
+		send({"command": "import_ydke", "name": deck_name.text, "ydke": code.text})
+		dialog.queue_free())
+	dialog.canceled.connect(dialog.queue_free)
+	dialog.popup_centered(Vector2i(660, 300))
+	deck_name.grab_focus()
 
 
 func render_duel() -> void:
