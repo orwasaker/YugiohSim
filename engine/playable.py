@@ -183,6 +183,9 @@ class PlayableDuel:
         self.hand_activations = set()
         self.confirmed_targets = set()
         self.crush_initial_links = set()
+        self.crush_watches = {}
+        self.crush_draws = {}
+        self.crush_field_checked = set()
         self.resolving_chain = False
         self.effect_resolution = 0
         self.chain_spell_sources = {}
@@ -289,6 +292,8 @@ class PlayableDuel:
                                                  (old_location == LOCATION_GRAVE and was_material))
             if old_location == LOCATION_GRAVE and (player, location, new_slot) != (old_player, old_location, slot):
                 grave_departure = self.record_grave_rise(old_player, code, slot)
+        if kind == MOVE and self.resolving_chain_id in self.crush_initial_links and reason & REASON_DESTROY:
+            self.record_crush_field_checks(self.resolving_origin[0])
         state.record(kind, body)
         if kind == HINT:
             hint, player, value = unpack("<BBQ", body)
@@ -317,7 +322,15 @@ class PlayableDuel:
         elif kind == NEW_TURN:
             for seat in (0, 1):
                 self.conceal_hand(seat)
+            # Track the presentation window for native continuous draw confirmations.
+            # Never reveal a card unless the core actually confirms it.
+            for victim, watch in list(self.crush_watches.items()):
+                if victim == self.turn_player and watch["remaining"] <= 0:
+                    del self.crush_watches[victim]
             self.turn_player = body[0]
+            self.crush_draws.clear()
+            if self.turn_player in self.crush_watches:
+                self.crush_watches[self.turn_player]["remaining"] -= 1
             self.normal_placements.clear()
             self.attacked_slots.clear()
             self.battle_source = self.battle_target = None
@@ -367,15 +380,31 @@ class PlayableDuel:
         elif kind == CONFIRM_CARDS:
             viewer, count = unpack_from("<BI", body)
             revealed = ({}, {})
-            checking = self.resolving_code is not None and self.is_crush_card(self.resolving_code)
+            checking = self.resolving_chain_id is not None and self.is_crush_card(self.resolving_code)
+            initial = checking and self.resolving_chain_id in self.crush_initial_links
+            if initial:
+                self.record_crush_field_checks(self.resolving_origin[0])
             for index in range(count):
                 code, player, location, slot = unpack_from("<IBBI", body, 5 + index * 10)
-                if checking and location in (LOCATION_HAND, LOCATION_MZONE) and (viewer == 0 or player == 0):
+                draw = self.crush_draws.get(player)
+                draw_check = (not initial and location == LOCATION_HAND and draw is not None
+                              and draw["slots"].get(slot) == code and player in self.crush_watches)
+                if (checking or draw_check) and location in (LOCATION_HAND, LOCATION_MZONE) and (viewer == 0 or player == 0):
                     card = self.decks_visible_card(code)
                     if card is not None:
+                        if draw_check and not draw["shown"]:
+                            watch = self.crush_watches[player]
+                            if not checking:
+                                self.visual_events.append({"type": "center_activate", "player": 1-player,
+                                                           "card": self.decks_visible_card(watch["code"]), "monster": False})
+                            draw["shown"] = True
+                        if initial and location == LOCATION_MZONE and (player, slot) in self.crush_field_checked:
+                            continue
                         self.visual_events.append({"type": "crush_check", "player": player,
                                                    "location": location, "slot": slot, "card": card,
-                                                   "lingering": self.resolving_chain_id not in self.crush_initial_links})
+                                                   "lingering": not initial})
+                        if draw_check:
+                            draw["slots"].pop(slot, None)
                     continue
                 if (location == LOCATION_HAND and (viewer == 0 or player == 0)
                         and (card := self.decks_visible_card(code)) is not None):
@@ -424,6 +453,8 @@ class PlayableDuel:
             if count:
                 self.deck_sizes[player] -= count
                 hand = state.hands[player]
+                if player in self.crush_watches:
+                    self.crush_draws[player] = {"slots": {i: hand[i].code for i in range(len(hand)-count, len(hand))}, "shown": False}
                 cards = [self.describe(card) for card in hand[-count:]] if player == 0 or self.debug_mode else [None] * count
                 visible = self.visible_deck_cards[player]
                 flight_faces = [
@@ -625,6 +656,7 @@ class PlayableDuel:
             self.resolving_spell = self.chain_spell_sources.get(body[0])
             self.resolving_origin = self.chain_origins.get(body[0])
             self.resolving_code = self.chain_visual_links.get(body[0], {}).get("code")
+            self.crush_field_checked.clear()
         elif kind in (CHAIN_NEGATED, CHAIN_DISABLED):
             self.flush_equip_activation(body[0])
             origin = self.chain_visual_links.get(body[0])
@@ -634,6 +666,10 @@ class PlayableDuel:
         elif kind == CHAIN_SOLVED:
             # A failed equip or a different Union effect still receives its normal flash.
             self.flush_equip_activation(body[0])
+            if body[0] in self.crush_initial_links and body[0] not in self.negated_chains and self.resolving_origin is not None:
+                self.record_crush_field_checks(self.resolving_origin[0])
+                victim = 1 - self.resolving_origin[0]
+                self.crush_watches[victim] = {"code": self.resolving_code, "remaining": 3}
             self.resolving_chain_id = None
             for seat in (0, 1):
                 self.conceal_hand(seat)
@@ -1006,6 +1042,16 @@ class PlayableDuel:
         self.visual_events[event_index:event_index] = events
         self.previewed_battle_damage.clear()
         return event_index + len(events)
+
+    def record_crush_field_checks(self, activating_seat):
+        victim = 1 - activating_seat
+        for slot, monster in sorted(self.state.monsters[victim].items()):
+            if not monster.face_up or (victim, slot) in self.crush_field_checked:
+                continue
+            self.crush_field_checked.add((victim, slot))
+            self.visual_events.append({"type": "crush_check", "player": victim,
+                                       "location": LOCATION_MZONE, "slot": slot,
+                                       "card": self.describe(monster.card), "lingering": False})
 
     @staticmethod
     def order_crush_checks(events):
