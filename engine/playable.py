@@ -7,6 +7,7 @@ from struct import iter_unpack, unpack, unpack_from
 
 from ai.decks.beatdown import BARREL_DRAGON, FLIP_MONSTERS, score_choices
 from ai.observation import Card
+from ai.decision_log import DecisionLog
 from dataclasses import replace
 from ai.decks.early_era import score_choices as score_early, utility
 from ai.early_effects import hand_value
@@ -132,6 +133,7 @@ class PlayableDuel:
         self.resources = resources
         self.deck_labels = [IMPORTED[key]['name'] if key in IMPORTED else DECK_INFO[key][0] for key in decks]
         self.opponent_deck = opposing_deck
+        self.decision_log = DecisionLog(opposing_deck)
         self.ai_extra = tuple()
         self.ai_stolen_slots = set()
         orders, extra_decks, cards = make_decks(decks, resources, Random(seed))
@@ -1559,11 +1561,14 @@ class PlayableDuel:
                                position_locks=tuple(slot for seat, slot in self.position_locks if seat == player),
                                extra_tribute_slots=tuple(slot for seat, slot in self.ai_extra_tributes if seat == player))
                 choices = tuple(self.yugi_choice(choice, actions[choice.index], player, view) for choice in choices)
-                ranked = score_early(view, choices, self.opponent_deck, planning=kind == IDLE and (self.opponent_deck == YUGI_DECK_ID or self.opponent_deck in KAIBA_DECKS))
+                planning = kind == IDLE and (self.opponent_deck == YUGI_DECK_ID or self.opponent_deck in KAIBA_DECKS)
+                predictions = {}
+                ranked = score_early(view, choices, self.opponent_deck, planning=planning, diagnostics=predictions)
             else:
                 ranked = score_choices(view, choices)
             if not ranked:
                 raise RuntimeError(f"Beatdown cannot answer engine prompt {kind}.")
+            tribute_priority = None
             if player == 1 and self.pending_tribute and view.extra_tribute_slots:
                 # The native candidates, not board counts, decide what can actually
                 # be released. Prefer a legal group consuming the granted target.
@@ -1576,6 +1581,8 @@ class PlayableDuel:
                 best = max(ranked, key=lambda option: (tribute_priority(option), option.score, -(option.choice.slot or 0))).choice
             else:
                 best = max(ranked, key=lambda option: (option.score, -(option.choice.slot or 0))).choice
+            if player == 1:
+                self.decision_log.record(view, choices, ranked, best, self.phase, kind, planning, self.resources, tribute_priority, predictions)
             if (player == 1 and best.action == "tribute" and hint == RELEASE_SELECTION_HINT
                     and self.resolving_code == SHARE_THE_PAIN
                     and any(event["type"] == "tribute" and event["player"] == 0 for event in self.visual_events)):
@@ -2055,6 +2062,8 @@ class PlayableDuel:
                 "grave": [[self.describe_grave_card(seat, slot) for slot in range(len(row))]
                           for seat, row in enumerate(self.state.graves)],
                 "events": list(self.events), "visual_events": visual_events,
+                "ai_log_id": self.decision_log.id, "ai_log_path": str(self.decision_log.path),
+                "ai_log_error": self.decision_log.error, "ai_decisions": self.decision_log.drain(),
                 "prompt": prompt, "result": self.result, "debug_mode": self.debug_mode,
                 "in_damage_step": self.in_damage_step,
                 "normal_placement_used": 0 in self.normal_placements}
