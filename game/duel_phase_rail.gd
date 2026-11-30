@@ -4,7 +4,6 @@ const Art = preload("res://duel_art.gd")
 const Effects = preload("res://duel_effects.gd")
 const RAIL_WIDTH := 92.0
 const CHIP_SIZE := Vector2(29, 65)
-const CHIP_HIT_SIZE := Vector2(45, 65)
 const FIRST_SOCKET := Vector2(213, 65)
 const SOCKET_STEP := 80.0
 const RETRACT_AT := 10 * Effects.FIELD_VIDEO_FRAME
@@ -21,7 +20,7 @@ var seat := 0
 var timing := 1.0
 var phase_started := 0
 var swapping := false
-var shell_pressed: Button = null
+var phase_pressed: Button = null
 
 
 func setup(source: Art, time_scale: float) -> void:
@@ -76,26 +75,28 @@ func update_faces() -> void:
 	for phase in faces:
 		var face: TextureRect = faces[phase]
 		var chip: Button = buttons[phase]
-		var hover := not swapping and not chip.disabled and (chip.is_hovered() or shell_contains(chip, get_global_mouse_position()))
+		var hover := not swapping and not chip.disabled and phase_contains(chip, get_viewport().get_mouse_position())
 		var frame := 5 if hover else (1 + pulse if phase == active else 0)
 		face.texture = art.phase_icon(phase, seat, frame)
 
 
-func shell_contains(chip: Button, point: Vector2) -> bool:
-	var local := chip.get_global_transform().affine_inverse() * point
-	return Rect2(Vector2(CHIP_SIZE.x, 0), Vector2(CHIP_HIT_SIZE.x - CHIP_SIZE.x, CHIP_SIZE.y)).has_point(local)
+func phase_contains(chip: Button, point: Vector2) -> bool:
+	# The reference 29x65 frame includes the outer shell. Match that frame,
+	# independently of GUI clipping, hover state and inspector scaling.
+	var local := chip.get_global_transform_with_canvas().affine_inverse() * point
+	return Rect2(Vector2.ZERO, CHIP_SIZE).has_point(local)
 
 
 func _input(event: InputEvent) -> void:
 	if not is_visible_in_tree() or swapping:
-		shell_pressed = null
+		phase_pressed = null
 		return
 	if not event is InputEventMouseButton or event.button_index != MOUSE_BUTTON_LEFT:
 		return
 	if event.pressed:
 		shell_pressed = null
 		for chip: Button in buttons.values():
-			if not chip.disabled and shell_contains(chip, get_global_mouse_position()):
+			if not chip.disabled and phase_contains(chip, event.position):
 				shell_pressed = chip
 				get_viewport().set_input_as_handled()
 				return
