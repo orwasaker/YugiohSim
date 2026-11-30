@@ -3040,6 +3040,24 @@ func direct_attack_point(seat: int) -> Vector2:
 	return effects.point_on(back_row, Vector2(back_row.size.x * 0.5, edge))
 
 
+func compact_ai_log() -> String:
+	var records: Array = []
+	var previous_catalog: Dictionary = {}
+	for original in ai_log_entries:
+		var entry: Dictionary = original.duplicate(true)
+		var observation: Dictionary = entry["observation"]
+		var catalog: Dictionary = {}
+		for key in ["card_types", "races", "original_attacks"]:
+			if observation.has(key):
+				catalog[key] = observation[key]
+				observation.erase(key)
+		if catalog != previous_catalog:
+			records.append({"catalog": catalog})
+			previous_catalog = catalog
+		records.append(entry)
+	return JSON.stringify(records)
+
+
 func show_ai_log() -> void:
 	if is_instance_valid(ai_log_dialog):
 		ai_log_dialog.grab_focus()
@@ -3094,6 +3112,16 @@ func show_ai_log() -> void:
 			for key in candidate.contributions:
 				lines.append("    %s: %s" % [str(key), str(candidate.contributions[key])])
 		lines.append("")
+		lines.append("Predicted sequences (estimates, not actual engine actions):")
+		for prediction in entry.get("predictions", []):
+			lines.append("%s %s | gain %.2f" % [str(prediction.action), str(prediction.code), float(prediction.gain)])
+			for step in prediction.get("sequence", []):
+				lines.append("    " + str(step.action) + " " + str(step.code) + " | gain %.2f" % float(step.evaluation_gain))
+			if prediction.has("retain_gain"):
+				lines.append("    Alternative retaining card | gain %.2f" % float(prediction.retain_gain))
+				for step in prediction.get("retain_sequence", []):
+					lines.append("        " + str(step.action) + " " + str(step.code))
+		lines.append("")
 		lines.append("Recorded scoring input and prediction estimates:")
 		lines.append(JSON.stringify(entry, "  "))
 		details.text = "\n".join(lines)
@@ -3108,7 +3136,7 @@ func show_ai_log() -> void:
 		if selected[0] >= 0:
 			DisplayServer.clipboard_set(JSON.stringify(ai_log_entries[selected[0]], "  ")))
 	button_item(buttons, "Copy all", func():
-		DisplayServer.clipboard_set(JSON.stringify(ai_log_entries, "  ")))
+		DisplayServer.clipboard_set(compact_ai_log()))
 	button_item(buttons, "Open log folder", func():
 		if not ai_log_path.is_empty():
 			OS.shell_open(ai_log_path.get_base_dir()))
