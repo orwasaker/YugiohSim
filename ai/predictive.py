@@ -164,7 +164,8 @@ def evaluate(s,profile):
     score+=sum(stat(m,m.in_attack)/9000 for m in s.own)
     if profile=="kaiba_deck":score+=(40-s.enemy_deck)*.25
     if profile=="kaiba_j":score+=sum(c==BOARD or c in MESSAGES for c in s.back)*2.5
-    score-=sum(combat_value(m)*.65 for m in s.own if m.slot in s.temporary)
+    # A borrowed monster will leave our board AND return to the enemy.
+    score-=sum(combat_value(m)*2.0 for m in s.own if m.slot in s.temporary)
     return score
 
 def equip_transition(s,code,m,opposing=False):
@@ -188,7 +189,7 @@ def transitions(s,types):
             n=0 if c.level<=4 else 1 if c.level<=6 else 2
             if len(s.own)<n:continue
             for trib in combinations(s.own,n):
-                t=replace(s,hand=remove(s.hand,c),own=tuple(m for m in s.own if m not in trib),normal=False,grave=s.grave+tuple(m.card for m in trib if m.card))
+                t=replace(s,hand=remove(s.hand,c),own=tuple(m for m in s.own if m not in trib),normal=False,grave=s.grave+tuple(m.card for m in trib if m.card),temporary=tuple(i for i in s.temporary if all(m.slot!=i for m in trib)))
                 for atk in (True,False):
                     q=summon(t,c,atk)
                     if q:yield ("normal_summon" if atk else "set_monster",c.code),q
@@ -206,7 +207,7 @@ def transitions(s,types):
             for m in s.opp:
                 if not m.card:continue
                 t=spend(s,c); i=slot(t)
-                t=replace(t,opp=remove(t.opp,m),own=t.own+(Monster(i,m.card,True,True),),temporary=t.temporary+((i,) if code==4031928 else ()))
+                t=replace(t,opp=remove(t.opp,m),own=t.own+(Monster(i,m.card,True,True),),temporary=t.temporary+(i,))
                 yield ("activate",code),t
         elif code in EQUIPS and len(s.back)<5:
             committed=replace(s,hand=remove(s.hand,c),back=s.back+(code,))
