@@ -2214,7 +2214,7 @@ func show_coin_toss(origin: Vector2, center: Vector2, diameter: float, board_hei
 		stars.append(art_source.crop("effect/coin_kirari", Rect2(index * 14, 0, 14, 14), Color.TRANSPARENT))
 	var coins: Array[Dictionary] = []
 	var spacing := COIN_GROUP_GAP if results.size() > 1 else 1.0
-	var fade_time := 4 * FIELD_VIDEO_FRAME if results.size() > 1 else COIN_FADE
+	var fade_time := 12 * FIELD_VIDEO_FRAME if results.size() > 1 else COIN_FADE
 	for index in range(results.size()):
 		var target := center + Vector2((index - (results.size() - 1) * 0.5) * diameter * spacing, 0.0)
 		var shadow := card_sprite(shadows[0], origin, diameter) if shadows[0] != null else null
