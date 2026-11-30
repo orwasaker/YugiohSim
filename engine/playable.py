@@ -182,6 +182,7 @@ class PlayableDuel:
         self.position_locks = set()
         self.hand_activations = set()
         self.confirmed_targets = set()
+        self.crush_initial_links = set()
         self.resolving_chain = False
         self.effect_resolution = 0
         self.chain_spell_sources = {}
@@ -373,7 +374,8 @@ class PlayableDuel:
                     card = self.decks_visible_card(code)
                     if card is not None:
                         self.visual_events.append({"type": "crush_check", "player": player,
-                                                   "location": location, "slot": slot, "card": card})
+                                                   "location": location, "slot": slot, "card": card,
+                                                   "lingering": self.resolving_chain_id not in self.crush_initial_links})
                     continue
                 if (location == LOCATION_HAND and (viewer == 0 or player == 0)
                         and (card := self.decks_visible_card(code)) is not None):
@@ -561,7 +563,9 @@ class PlayableDuel:
             if location == LOCATION_GRAVE:
                 self.record_grave_rise(player, code, slot)
             record = self.resources.cards.get(code)
-            if record is not None and location == 0:
+            if record is not None and self.is_crush_card(code) and location == LOCATION_SZONE and self.spells[player].get(slot, (None,))[0] == code:
+                self.crush_initial_links.add(chain_id)
+            if record is not None and (location == 0 or (self.is_crush_card(code) and chain_id not in self.crush_initial_links)) and (location != LOCATION_SZONE or self.spells[player].get(slot, (None,))[0] != code):
                 self.visual_events.append({"type": "center_activate", "player": player,
                                            "card": self.decks_visible_card(code), "monster": bool(record.type & 1)})
             elif record is not None and (record.type & 0x1 or location == LOCATION_GRAVE):
@@ -664,6 +668,7 @@ class PlayableDuel:
                 self.visual_events.append({"type": "chain_clear", "player": self.turn_player})
             self.chain_presented = False
             self.chain_visual_links.clear()
+            self.crush_initial_links.clear()
             self.resolving_chain = False
             self.effect_resolution += 1
             self.resolving_spell = None
@@ -1681,6 +1686,8 @@ class PlayableDuel:
         # Presentation only: a returning Field Spell's painting clears before
         # hand shuffle, and the resolving Spell leaves after the shuffle.
         events = self.visual_events
+        # Within a lingering confirmation batch, pair each reveal with its own
+        # authoritative destruction. Native hand indices are translated below.
         shuffles = [i for i, event in enumerate(events) if event["type"] == "hand_shuffle"]
         if shuffles:
             field = [event for event in events if event["type"] == "field_scene" and not event["activated"]]
@@ -1765,6 +1772,46 @@ class PlayableDuel:
         self.stamp_hand_events(hand_order, hand_order)
         visual_events = [HumanHandOrder.event(event, event["_human_hand_before"], event["_human_hand_after"])
                          for event in self.visual_events]
+        # Interleave consecutive lingering checks with their matching hand moves.
+        # Convert the pre-destruction display indices to the current hand order.
+        i = 0
+        while i < len(visual_events):
+            if visual_events[i]["type"] != "crush_check" or not visual_events[i].get("lingering"):
+                i += 1
+                continue
+            j = i
+            while j < len(visual_events) and visual_events[j]["type"] == "crush_check" and visual_events[j].get("lingering"):
+                j += 1
+            k = j
+            while k < len(visual_events) and visual_events[k]["type"] == "hand_destroy":
+                k += 1
+            checks = visual_events[i:j]
+            pending = visual_events[j:k]
+            # Preserve native destruction order and grave pile counts. Match each
+            # move to its original hand position by replaying the index removals.
+            removed = {0: [], 1: []}
+            matches = {}
+            for move in pending:
+                seat = move["player"]
+                original = move["hand_index"]
+                for prior in sorted(removed[seat]):
+                    if prior <= original:
+                        original += 1
+                removed[seat].append(original)
+                matches[(seat, original)] = move
+            ordered = []
+            emitted = {0: [], 1: []}
+            # Only reorder when the confirmation order agrees with move order.
+            matched = [matches.get((c["player"], c["slot"])) for c in checks]
+            if [m for m in matched if m is not None] == pending:
+                for check, move in zip(checks, matched):
+                    seat, slot = check["player"], check["slot"]
+                    ordered.append({**check, "slot": slot - sum(p < slot for p in emitted[seat])})
+                    if move is not None:
+                        ordered.append(move)
+                        emitted[seat].append(slot)
+                visual_events[i:k] = ordered
+            i = k
         self.visual_events = []
         self.defender_sweep_index = 0
         self.backrow_arrivals.clear()
