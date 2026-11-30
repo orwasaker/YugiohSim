@@ -257,7 +257,7 @@ def transitions(s,types):
             if s.life>cost:
                 yield ("activate",code),replace(spend(s,c),enemy_hand=max(0,s.enemy_hand-(2 if code==44763025 else 1)),life=s.life-cost)
 
-def plan(view,choices,profile,width=16,depth=4):
+def plan(view,choices,profile,width=16,depth=4,diagnostics=None):
     root=initial(view); types=dict(view.card_types)
     allowed={(c.action,c.card.code if c.card else c.source_code) for c in choices}
     base=evaluate(root,profile); best={}
@@ -271,29 +271,43 @@ def plan(view,choices,profile,width=16,depth=4):
     retained={key:0.0 for key in activation_keys}
     spent_best={key:float('-inf') for key in activation_keys}
     root_counts=Counter(c.code for c in root.hand)
-    frontier=[(root,None)]
+    paths={}; spent_paths={}; retained_paths={}
+    frontier=[(root,None,())]
     for level in range(depth):
         next_nodes=[]
-        for state,first in frontier:
+        for state,first,history in frontier:
             for key,child in transitions(state,types):
                 if child is None or (first is None and key not in allowed):continue
                 origin=first or key
                 score=evaluate(child,profile)-base-.12*level
+                if diagnostics is not None:
+                    step={"action":key[0], "code":key[1], "own_after":[{"slot":m.slot,"code":m.card.code if m.card else None,"attack":m.card.attack if m.card else None,"defense":m.card.defense if m.card else None,"in_attack":m.in_attack,"face_up":m.face_up} for m in child.own], "opposing_after":[{"slot":m.slot,"code":m.card.code if m.card else None,"attack":m.card.attack if m.card else None,"in_attack":m.in_attack,"face_up":m.face_up} for m in child.opp], "life":child.life,"opposing_life":child.enemy_life,"evaluation_gain":score}
+                    history_next=history+(step,)
+                    if score>best.get(origin,-1000):paths[origin]=history_next
+                else:history_next=()
                 best[origin]=max(best.get(origin,-1000),score)
                 counts=Counter(c.code for c in child.hand)
                 for activation in activation_keys:
                     if counts[activation[1]]>=root_counts[activation[1]]:
+                        if diagnostics is not None and score>retained[activation]:retained_paths[activation]=history_next
                         retained[activation]=max(retained[activation],score)
                     elif origin==activation:
+                        if diagnostics is not None and score>spent_best[activation]:spent_paths[activation]=history_next
                         spent_best[activation]=max(spent_best[activation],score)
-                next_nodes.append((score,child,origin))
+                next_nodes.append((score,child,origin,history_next))
         next_nodes.sort(key=lambda x:x[0],reverse=True)
         seen=set();frontier=[]
-        for _,child,origin in next_nodes:
+        for _,child,origin,history in next_nodes:
             if (child,origin) in seen:continue
-            seen.add((child,origin));frontier.append((child,origin))
+            seen.add((child,origin));frontier.append((child,origin,history))
             if len(frontier)>=width:break
         if not frontier:break
     for activation in activation_keys:
         best[activation]=max(-10.0,spent_best[activation]-retained[activation])
+    if diagnostics is not None:
+        for key,gain in best.items():
+            record={"gain":gain,"sequence":spent_paths.get(key,()) if key in activation_keys else paths.get(key,())}
+            if key in activation_keys:
+                record.update(retain_sequence=retained_paths.get(key,()),retain_gain=retained[key],spend_gain=spent_best[key] if spent_best[key]!=float('-inf') else None)
+            diagnostics[key]=record
     return best
