@@ -81,6 +81,19 @@ ai_caps:SetType(EFFECT_TYPE_FIELD|EFFECT_TYPE_CONTINUOUS)
 ai_caps:SetCode(EVENT_ADJUST)
 ai_caps:SetOperation(function()
     Duel.Hint(HINT_MESSAGE,0,0x5953480000000000)
+    -- Report externally granted tribute permission without exposing card
+    -- identity, including when the publicly selected target is face-down.
+    for p=0,1 do
+        local group=Duel.GetFieldGroup(p,0,LOCATION_MZONE)
+        for c in aux.Next(group) do
+            for _,e in ipairs({c:IsHasEffect(EFFECT_EXTRA_RELEASE)}) do
+                if e:GetHandlerPlayer()==p then
+                    Duel.Hint(HINT_MESSAGE,0,0x59534c0000000000|(p<<8)|c:GetSequence())
+                    break
+                end
+            end
+        end
+    end
     local monsters=Duel.GetMatchingGroup(Card.IsFaceup,0,LOCATION_MZONE,LOCATION_MZONE,nil)
     for c in aux.Next(monsters) do
         local flags=0
