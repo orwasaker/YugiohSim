@@ -407,7 +407,7 @@ func play_timeline(duration: float, update: Callable, elapsed := 0.0) -> void:
 	var time := elapsed
 	while time < duration:
 		update.call(time)
-		await get_tree().process_frame
+		await DuelAnimationClock.next_frame(get_tree())
 		time = elapsed + (DuelAnimationClock.now_usec() - started) / 1000000.0
 	update.call(duration)
 
@@ -686,7 +686,7 @@ func show_fusion_scene(materials: Array[Texture2D], result: Texture2D, width: fl
 		return
 	var center := size * 0.5
 	var timing := playback_scale
-	await get_tree().create_timer(FUSION_SHADE_GAP * timing).timeout
+	await get_tree().create_timer(FUSION_SHADE_GAP * timing, false).timeout
 	var shade := add_duel_shade("FusionShade")
 	var mask := shade.material as ShaderMaterial
 	await play_timeline(START_SHADE_OPEN * timing, func(seconds: float):
@@ -832,7 +832,7 @@ func show_turn(seat: int, center: Vector2, on_begin := Callable()) -> void:
 	end_phase_hidden_at = -1
 	var begins := ended + roundi(TURN_DELAY * playback_scale * 1000000.0)
 	while DuelAnimationClock.now_usec() < begins:
-		await get_tree().process_frame
+		await DuelAnimationClock.next_frame(get_tree())
 	if on_begin.is_valid():
 		on_begin.call()
 
@@ -849,7 +849,7 @@ func show_turn(seat: int, center: Vector2, on_begin := Callable()) -> void:
 		add_child(label)
 		turn_banner = label
 		sfx.play(&"turn_change")
-		await get_tree().create_timer((TURN_SPIN_IN + TURN_FLASH + TURN_HOLD + TURN_SPIN_OUT) * playback_scale).timeout
+		await get_tree().create_timer((TURN_SPIN_IN + TURN_FLASH + TURN_HOLD + TURN_SPIN_OUT) * playback_scale, false).timeout
 	else:
 		await show_turn_art(frames, center)
 	turn_banner.hide()
@@ -864,7 +864,7 @@ func wait_for_draw_phase() -> void:
 	var draw_at := turn_banner_hidden_at + roundi(TURN_TO_DRAW_DELAY * playback_scale * 1000000.0)
 	turn_banner_hidden_at = -1
 	while DuelAnimationClock.now_usec() < draw_at:
-		await get_tree().process_frame
+		await DuelAnimationClock.next_frame(get_tree())
 
 
 func show_turn_art(frames: Array[Texture2D], center: Vector2) -> void:
@@ -988,7 +988,7 @@ func show_flip_summon(art: TextureRect, face: Texture2D, angle: float, caption: 
 	turning_card = null
 	if reveal_stats.is_valid():
 		reveal_stats.call()
-	await get_tree().create_timer(FLIP_SUMMON_SETTLE * timing).timeout
+	await get_tree().create_timer(FLIP_SUMMON_SETTLE * timing, false).timeout
 	await show_summon_finish(art, face)
 
 
@@ -1060,7 +1060,7 @@ func set_monster(front: Texture2D, back: Texture2D, hand: Rect2, target: Texture
 	var elapsed := (DuelAnimationClock.now_usec() - clicked_at) / 1000000.0 if clicked_at >= 0 else 0.0
 	var lead := MONSTER_SET_LEAD * timing - elapsed
 	if not from_tribute and lead > 0.0:
-		await get_tree().create_timer(lead).timeout
+		await get_tree().create_timer(lead, false).timeout
 	var flight := card_sprite(front, hand.get_center(), hand.size.y)
 	flight.name = "MonsterSetFlight"
 	flight.size = target.size
@@ -1086,7 +1086,7 @@ func set_monster(front: Texture2D, back: Texture2D, hand: Rect2, target: Texture
 	flight.hide()
 	flight.queue_free()
 	moving_card = null
-	await get_tree().create_timer(MONSTER_SET_RING_DELAY * timing).timeout
+	await get_tree().create_timer(MONSTER_SET_RING_DELAY * timing, false).timeout
 	await show_monster_set_ring(target)
 
 
@@ -1228,7 +1228,7 @@ func change_field(board: TextureRect, next_field: Texture2D, title: Texture2D) -
 		board.texture = next_field
 	if title == null:
 		return
-	await get_tree().create_timer(FIELD_VIDEO_FRAME * timing).timeout
+	await get_tree().create_timer(FIELD_VIDEO_FRAME * timing, false).timeout
 	var sprite_scale := minf(board.size.x / 570.0, board.size.y / 600.0)
 	var center := point_on(board, board.size * Vector2(295.0 / 570.0, 0.5))
 	var banner := card_sprite(title, center, title.get_height() * sprite_scale)
@@ -1250,7 +1250,7 @@ func show_card_activation(art: TextureRect, hold := SPELL_FIELD_HOLD, monster :=
 		flash_time := SPELL_FLASH_TIME, resolve_delay := SPELL_RESOLVE_DELAY, battle_flip := false,
 		backrow := false) -> void:
 	if hold > 0.0 or not battle_flip:
-		await get_tree().create_timer(hold * playback_scale).timeout
+		await get_tree().create_timer(hold * playback_scale, false).timeout
 	var original_material := art.material
 	var illumination := ShaderMaterial.new()
 	illumination.shader = SPELL_ACTIVATION_CARD
@@ -1305,7 +1305,7 @@ func show_card_activation(art: TextureRect, hold := SPELL_FIELD_HOLD, monster :=
 		flash.hide()
 		flash.queue_free()
 	art.material = original_material
-	await get_tree().create_timer(resolve_delay * playback_scale).timeout
+	await get_tree().create_timer(resolve_delay * playback_scale, false).timeout
 
 
 func send_backrow_to_grave(source: TextureRect, grave: TextureRect, face: Texture2D) -> TextureRect:
@@ -1427,7 +1427,7 @@ func show_equip(source: TextureRect, target: TextureRect, portrait_angle: float,
 		return
 	if not immediate:
 		var delay := REVIVAL_EQUIP_DELAY if after_revival else EQUIP_DELAY
-		await get_tree().create_timer(delay * playback_scale).timeout
+		await get_tree().create_timer(delay * playback_scale, false).timeout
 	var origin := center_of(source)
 	var destination := center_of(target)
 	var copy := card_sprite(source.texture, origin, source.size.y, source.size.x)
@@ -1578,7 +1578,7 @@ func show_stat_changes(changes: Array[Dictionary]) -> void:
 					var point := point_on(caption, Vector2(caption.size.x * (0.24 if arrow.stat == "attack" else 0.76), y))
 					arrow.node.texture = arrow.frames[frame]
 					arrow.node.position = point - arrow.node.pivot_offset + Vector2(0, -5.0 if lifted else 0.0))
-	await get_tree().process_frame
+	await DuelAnimationClock.next_frame(get_tree())
 	for change in changes:
 		for arrow in change.arrows:
 			if is_instance_valid(arrow.node):
@@ -1759,7 +1759,7 @@ func show_damage(amount: int, from_lp: int, to_lp: int, meter: Label, anchor: Ve
 			var lp := mini(from_lp + applied, to_lp) if gain else maxi(from_lp - applied, to_lp)
 			update_meter(lp, meter))
 		if terminal_step_needs_frame[0]:
-			await get_tree().process_frame
+			await DuelAnimationClock.next_frame(get_tree())
 	popup.hide()
 	popup.queue_free()
 	if damage_text == popup:
@@ -1818,12 +1818,12 @@ func banish_card(source: Texture2D, face: Texture2D, origin: Vector2, destinatio
 	card.name = "BanishFlight"
 	card.rotation = start_angle
 	if targeted:
-		await get_tree().create_timer(BANISH_TARGET_PAUSE * playback_scale).timeout
+		await get_tree().create_timer(BANISH_TARGET_PAUSE * playback_scale, false).timeout
 	if face != null and face != source:
 		await turn_card(card, face, start_angle, BANISH_REVEAL, Callable(), BANISH_REVEAL, reveal_face)
 		if on_reveal.is_valid():
 			on_reveal.call()
-			await get_tree().create_timer(BANISH_REVEAL_HOLD * playback_scale).timeout
+			await get_tree().create_timer(BANISH_REVEAL_HOLD * playback_scale, false).timeout
 	leave.call()
 	var end_size := start_size * (height / start_size.y)
 	var duration := BANISH_TRAVEL * playback_scale
@@ -1903,7 +1903,7 @@ func banish_transport(card: TextureRect, center: Vector2, height: float, flash_b
 func show_defense_sweep(center: Vector2, card_size: Vector2) -> void:
 	var texture := art_source.bitmap("effect/dmg_ref", Color.TRANSPARENT)
 	if texture == null:
-		await get_tree().create_timer(DEFENSE_SWEEP_DURATION * playback_scale).timeout
+		await get_tree().create_timer(DEFENSE_SWEEP_DURATION * playback_scale, false).timeout
 		return
 	var clip := Control.new()
 	clip.name = "DefenseSweep"
@@ -1963,7 +1963,7 @@ func hide_monster_stats(caption: Control, transparent := false) -> void:
 
 func react_to_face_up_damage(art: Control, caption: Control) -> void:
 	await shake_battle_card(art, FACE_UP_DAMAGE_SHAKE)
-	await get_tree().create_timer((FACE_UP_DAMAGE_STATS_AT - FACE_UP_DAMAGE_SHAKE) * playback_scale).timeout
+	await get_tree().create_timer((FACE_UP_DAMAGE_STATS_AT - FACE_UP_DAMAGE_SHAKE) * playback_scale, false).timeout
 	if caption != null:
 		hide_monster_stats(caption, true)
 
@@ -1973,10 +1973,10 @@ func destroy_card(origin: Vector2, art: Control, caption: Control, battle: bool,
 	if battle:
 		if not reacted_to_damage and not after_flip_effect:
 			await shake_battle_card(art, BATTLE_SHAKE_TIME)
-			await get_tree().create_timer(BATTLE_STATS_HOLD * playback_scale).timeout
+			await get_tree().create_timer(BATTLE_STATS_HOLD * playback_scale, false).timeout
 			if caption != null:
 				hide_monster_stats(caption, true)
-			await get_tree().create_timer(BATTLE_FLASH_DELAY * playback_scale).timeout
+			await get_tree().create_timer(BATTLE_FLASH_DELAY * playback_scale, false).timeout
 		elif caption != null:
 			hide_monster_stats(caption, true)
 		if not battle_explosion.is_empty():
@@ -2319,7 +2319,7 @@ func show_coin_toss(origin: Vector2, center: Vector2, diameter: float, board_hei
 			if node != null:
 				node.hide()
 				node.queue_free()
-	await get_tree().create_timer(COIN_RESOLUTION_GAP * timing).timeout
+	await get_tree().create_timer(COIN_RESOLUTION_GAP * timing, false).timeout
 
 
 func play_battle_explosion(origin: Vector2, art: Control, flash_time: float, show_in_grave: Callable) -> void:
