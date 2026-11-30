@@ -981,8 +981,12 @@ func play_visual_events(events: Array, next_board: Array = []) -> void:
 				attack_clicked_at = -1
 				var target_art := target.find_child("CardArt", true, false) as TextureRect
 				var target_span := maxf(target_art.size.x, target_art.size.y) if not direct and target_art != null else 0.0
+				var attack_costs: Array = event.get("attack_costs", [])
+				var pay_at_impact := Callable()
+				if not attack_costs.is_empty():
+					pay_at_impact = animate_attack_costs.bind(attack_costs)
 				await effects.strike(start, finish, direct, elapsed, initial_angle, marker, target_span,
-					seat == 1, minf(tile.size.x, maxf(1.0, tile.size.y - 16.0)), redirected)
+					seat == 1, minf(tile.size.x, maxf(1.0, tile.size.y - 16.0)), redirected, pay_at_impact)
 				var impact_end := DuelAnimationClock.now_usec()
 				battle_damage_ready_at = impact_end + roundi(DuelEffects.BATTLE_DAMAGE_DELAY * effects.playback_scale * 1000000.0)
 				battle_reveal_ready_at = -1 if direct else impact_end + roundi(DuelEffects.BATTLE_REVEAL_DELAY * effects.playback_scale * 1000000.0)
@@ -1234,6 +1238,11 @@ func animate_battle_damage_and_destruction(damage: Dictionary, defeat: Dictionar
 	await animate_life_change(damage, seat, true, on_appearance)
 	while departure_running[0]:
 		await get_tree().process_frame
+
+
+func animate_attack_costs(costs: Array) -> void:
+	for cost in costs:
+		await animate_life_change(cost, int(cost.player), false, Callable(), DuelEffects.LP_COST_HOLD)
 
 
 func animate_life_change(event: Dictionary, seat: int, battle_damage: bool,
