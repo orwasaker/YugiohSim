@@ -21,6 +21,7 @@ var seat := 0
 var timing := 1.0
 var phase_started := 0
 var swapping := false
+var shell_pressed: Button = null
 
 
 func setup(source: Art, time_scale: float) -> void:
@@ -41,7 +42,7 @@ func add_phase(phase: String, description: String, callback: Callable, enabled: 
 	chip.accessibility_name = description
 	chip.disabled = not enabled
 	chip.position = FIRST_SOCKET + Vector2(0.0, buttons.size() * SOCKET_STEP)
-	chip.size = CHIP_HIT_SIZE
+	chip.size = CHIP_SIZE
 	var blank := StyleBoxEmpty.new()
 	for state in ["normal", "hover", "pressed", "hover_pressed", "disabled"]:
 		chip.add_theme_stylebox_override(state, blank)
@@ -75,9 +76,35 @@ func update_faces() -> void:
 	for phase in faces:
 		var face: TextureRect = faces[phase]
 		var chip: Button = buttons[phase]
-		var hover := not chip.disabled and chip.is_hovered()
+		var hover := not swapping and not chip.disabled and (chip.is_hovered() or shell_contains(chip, get_global_mouse_position()))
 		var frame := 5 if hover else (1 + pulse if phase == active else 0)
 		face.texture = art.phase_icon(phase, seat, frame)
+
+
+func shell_contains(chip: Button, point: Vector2) -> bool:
+	var local := chip.get_global_transform().affine_inverse() * point
+	return Rect2(Vector2(CHIP_SIZE.x, 0), Vector2(CHIP_HIT_SIZE.x - CHIP_SIZE.x, CHIP_SIZE.y)).has_point(local)
+
+
+func _input(event: InputEvent) -> void:
+	if not is_visible_in_tree() or swapping:
+		shell_pressed = null
+		return
+	if not event is InputEventMouseButton or event.button_index != MOUSE_BUTTON_LEFT:
+		return
+	if event.pressed:
+		shell_pressed = null
+		for chip: Button in buttons.values():
+			if not chip.disabled and shell_contains(chip, get_global_mouse_position()):
+				shell_pressed = chip
+				get_viewport().set_input_as_handled()
+				return
+	elif is_instance_valid(shell_pressed):
+		var chip := shell_pressed
+		shell_pressed = null
+		get_viewport().set_input_as_handled()
+		if not chip.disabled and (shell_contains(chip, get_global_mouse_position()) or chip.get_global_rect().has_point(get_global_mouse_position())):
+			chip.pressed.emit()
 
 
 func swap_turn(player: int, effects: Effects) -> void:
@@ -85,6 +112,7 @@ func swap_turn(player: int, effects: Effects) -> void:
 		return
 	var turn_timing := effects.playback_scale
 	swapping = true
+	shell_pressed = null
 	var last := EXTEND_AT + (buttons.size() - 1) * STAGGER + SLIDE
 	await effects.play_timeline(last * turn_timing, func(seconds: float):
 		var time := seconds / turn_timing
