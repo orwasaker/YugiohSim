@@ -124,5 +124,71 @@ class BattlePlanningTests(unittest.TestCase):
         self.assertEqual(max(ranked,key=lambda x:x.score).choice,choice)
 
 
+class PolicyTests(unittest.TestCase):
+    def winner(self,view,choices):
+        return max(score_choices(view,choices,"kaiba_fusion",planning=False),key=lambda x:x.score).choice
+
+    def test_heavy_storm_precedes_draw_and_summon(self):
+        storm=Card(19613556,0,0,0)
+        pot=Card(55144522,0,0,0)
+        view=replace(position(()),opposing_backrow=(None,None))
+        choices=(Choice(0,"activate",storm),Choice(1,"activate",pot),END)
+        self.assertEqual(self.winner(view,choices),choices[0])
+        self.assertEqual(self.winner(replace(view,opposing_backrow=(None,)),choices),choices[1])
+
+    def test_probe_unknown_at_1100_but_not_1000(self):
+        hidden=Monster(0,None,False,False)
+        for atk in (1000,1100,1600):
+            card=Card(101,atk,800)
+            view=replace(position((board(card),)),opposing=(hidden,))
+            attack=Choice(0,"attack",card,slot=0)
+            phase=Choice(0,"battle_phase")
+            self.assertEqual(self.winner(view,(attack,END)),attack if atk>1000 else END)
+            self.assertEqual(self.winner(view,(phase,END)),phase if atk>1000 else END)
+
+    def test_known_set_uses_real_defense(self):
+        hidden=Monster(0,Card(102,500,2000),False,False)
+        view=replace(position((board(ATTACKER),)),opposing=(hidden,))
+        attack=Choice(0,"attack",ATTACKER,slot=0)
+        self.assertEqual(self.winner(view,(attack,END)),END)
+
+    def test_change_of_heart_deliberate_lethal_with_unknown_blocker(self):
+        spell=Card(4031928,0,0,0)
+        own=Card(103,2800,2100)
+        view=replace(position((board(own),),hand=(spell,)),opposing=(Monster(0,None,False,False),),
+                     opposing_life=2300,card_types=((spell.code,2),))
+        activate=Choice(0,"activate",spell)
+        scores=score_choices(view,(activate,END),"kaiba_fusion",planning=True)
+        chosen=max(scores,key=lambda item:item.score)
+        self.assertEqual(chosen.choice,activate)
+        self.assertIn("control_clears_path_to_lethal",chosen.contributions)
+        self.assertGreater(plan(view,(activate,END),"kaiba_fusion")[("activate",spell.code)],0)
+
+    def test_flip_safe_borrowed_monster_before_lethal_battle(self):
+        own=Card(103,2800,2100)
+        borrowed=Card(104,1300,1200)
+        view=replace(position((board(own),Monster(1,borrowed,False,False))),opposing=(),
+                     opposing_life=2300,stolen_slots=(1,))
+        flip=Choice(0,"reposition",borrowed,slot=1)
+        phase=Choice(2,"battle_phase")
+        self.assertEqual(self.winner(view,(flip,phase,END)),flip)
+        for code in (34124316,79106360):
+            jar=replace(borrowed,code=code)
+            jar_view=replace(view,own=(board(own),Monster(1,jar,False,False)))
+            self.assertEqual(self.winner(jar_view,(replace(flip,card=jar),phase,END)),phase)
+
+    def test_mesmeric_requires_strong_own_and_weak_attack_position_enemy(self):
+        spell=Card(48642904,0,0,0)
+        activate=Choice(0,"activate",spell)
+        for own,enemy,expected in (
+            ((),(board(ENEMY),),END),
+            ((board(Card(103,2200,1500)),),(board(ENEMY),),END),
+            ((board(Card(103,2300,1500)),),(board(ENEMY,attack=False),),END),
+            ((board(Card(103,2300,1500)),),(board(ENEMY),),activate),
+        ):
+            view=replace(position(own),opposing=enemy)
+            self.assertEqual(self.winner(view,(activate,END)),expected)
+
+
 if __name__ == "__main__":
     unittest.main()

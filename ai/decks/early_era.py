@@ -4,7 +4,7 @@ from ai.decks.beatdown import score_choices as combat, ScoredChoice, capability_
 from ai.decks.yugi_set1 import score_choices as yugi
 from ai.early_effects import effect_score, monster_value, hand_value
 from ai.evaluation import strongest_attack, attack_power
-from ai.predictive import plan, initial, evaluate, equip_transition, battle_choice_values, EQUIPS, REBORN, CONTROL, POLY, RITUAL, BOARD, MESSAGES, TRAPS, FLIPS, FUSIONS
+from ai.predictive import plan, initial, evaluate, equip_transition, battle_choice_values, harmful_borrowed_flip, CHANGE_OF_HEART, HEAVY_STORM, MESMERIC_CONTROL, EQUIPS, REBORN, CONTROL, POLY, RITUAL, BOARD, MESSAGES, TRAPS, FLIPS, FUSIONS
 
 SEARCHERS={26202165,78010363,83011277,83011278,95178994,23401839,57617178}
 RECOVERY={31560081,28933734}
@@ -83,7 +83,11 @@ def tactical(c,v,profile,mandatory):
             return 65+(best-opposing)/100+(25 if not v.own else 0)
         if code in REBORN|CONTROL:return 60 if len(v.own)<5 else -50
         if code in {POLY,RITUAL}:return 20
-        if code in {48642904,25880422}:return 20 if threat>strength else -10
+        if code==MESMERIC_CONTROL:
+            strong=max((m.card.attack for m in v.own if m.card and m.face_up and m.in_attack and not m.cannot_attack),default=0)
+            weak=any(m.card and m.face_up and m.in_attack and m.card.attack<=2200 and m.card.attack<strong for m in v.opposing)
+            return 45 if strong>2200 and weak else -10000
+        if code==25880422:return 20 if threat>strength else -10
         if code==SOUL_EXCHANGE:
             followups=soul_exchange_followups(v)
             if not followups:return -1000
@@ -188,6 +192,27 @@ def score_choices(view,choices,profile,planning=False,diagnostics=None):
         if c.action=="discard_group":parts={"discard":-sum(utility(view.hand[i],view,profile) for i in c.slots)}
         if c.action=="tribute_group":parts={"tribute":sum(100 if m.slot in view.stolen_slots else -utility(m.card,view,profile) for m in view.own if m.slot in c.slots)}
         if c.action=="effect_group":parts={"cost":-sum(utility(m.card,view,profile) for m in view.own if m.slot in c.slots)}
+        # Explicit PoC-style priorities. Native legality still determines
+        # which actions are offered. Do not spend Heavy Storm on one set.
+        if c.action=="activate" and key[1]==HEAVY_STORM and not view.opponent_turn and view.opposing_backrow.count(None)>=2:
+            parts={"heavy_storm_clear_two_sets_first":100000}
+        # A lone blocker need not have a known identity to be worth stealing.
+        # Count only damage from visible, attack-ready monsters for this bonus.
+        if c.action=="activate" and key[1]==CHANGE_OF_HEART and view.battle_available and len(view.opposing)==1 and len(view.own)<5:
+            direct=sum(m.card.attack for m in view.own if m.card and m.face_up and m.in_attack and not m.cannot_attack and not m.cannot_direct_attack)
+            blocker=view.opposing[0]
+            if blocker.card and not blocker.cannot_attack and not blocker.cannot_direct_attack:
+                if blocker.face_up and blocker.in_attack or not blocker.face_up and not harmful_borrowed_flip(blocker.card,(),len(view.hand)-1,view.opposing_hand_count):
+                    direct+=blocker.card.attack
+            if direct>=view.opposing_life:
+                parts={"control_clears_path_to_lethal":12000}
+        if c.action=="reposition" and c.slot in view.stolen_slots and c.card:
+            borrowed=next((m for m in view.own if m.slot==c.slot and not m.face_up),None)
+            if borrowed:
+                if harmful_borrowed_flip(c.card,view.opposing,len(view.hand),view.opposing_hand_count):
+                    parts={"avoid_harmful_borrowed_flip":-10000}
+                elif view.battle_available and not borrowed.cannot_attack:
+                    parts={"flip_borrowed_monster_for_extra_damage":15000}
         if parts:
             parts.update(capability_adjustments(c,view))
             if c.action == 'activate' and (c.card.code if c.card else c.source_code) in EQUIPS and not (key[1]==22046459 and view.life>view.opposing_life and any(m.face_up and m.card for m in view.opposing)) and not any(m.face_up and m.card and not m.cannot_attack for m in view.own):

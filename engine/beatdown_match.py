@@ -26,6 +26,7 @@ from .smoke_duel import (
 
 
 SHUFFLE_HAND, MOVE, POS_CHANGE, FLIP_SUMMONING, DRAW = 33, 50, 53, 64, 90
+CONFIRM_CARDS, SHUFFLE_SET_CARD = 31, 36
 FACE_UP = 0x5
 IN_ATTACK = 0x3
 SEED_DEFAULT = 20261125
@@ -98,6 +99,9 @@ class NormalMonsterState:
         self.turn = 0
         self.attacker = None
         self.selection_hints = {}
+        # Viewer-specific knowledge of the identity of a particular field card.
+        # Never populate this from an opponent's private hand or deck.
+        self.known_field = ({}, {})
 
     def record(self, kind, body):
         if kind == HINT:
@@ -115,11 +119,31 @@ class NormalMonsterState:
             player, count = unpack("<BI", body[:5])
             codes = unpack("<" + "I" * count, body[5:])
             self.hands[player][:] = [self.cards[code] for code in codes]
+        elif kind == CONFIRM_CARDS:
+            viewer,count=unpack("<BI",body[:5])
+            if viewer in (0,1):
+                for i in range(count):
+                    code,controller,location,slot=unpack("<IBBI",body[5+i*10:15+i*10])
+                    if location==LOCATION_MZONE and controller in (0,1):
+                        monster=self.monsters[controller].get(slot)
+                        if monster and monster.card.code==code:
+                            self.known_field[viewer][controller,slot]=code
+        elif kind == SHUFFLE_SET_CARD:
+            # Hidden permutations invalidate remembered slot identities.
+            for known in self.known_field:
+                known.clear()
         elif kind == MOVE:
             code, old_player, old_location, old_slot, _, player, location, slot, pos, _ = (
                 unpack("<IBBIIBBIII", body)
             )
+            old_monster=self.monsters[old_player].get(old_slot) if old_location==LOCATION_MZONE else None
+            informed=tuple(viewer for viewer in (0,1) if
+                (old_location==LOCATION_MZONE and (viewer==old_player or
+                    (old_monster and old_monster.face_up) or self.known_field[viewer].get((old_player,old_slot))==code))
+                or old_location==LOCATION_GRAVE)
             if old_location == LOCATION_MZONE:
+                for known in self.known_field:
+                    known.pop((old_player,old_slot),None)
                 self.monsters[old_player].pop(old_slot)
             elif old_location == LOCATION_HAND:
                 old_card = self.hands[old_player].pop(old_slot)
@@ -128,7 +152,11 @@ class NormalMonsterState:
             elif old_location == LOCATION_GRAVE:
                 self.graves[old_player].pop(old_slot)
             if location == LOCATION_MZONE:
+                for known in self.known_field:
+                    known.pop((player,slot),None)
                 self.change_monster(player, slot, code, pos)
+                for viewer in informed:
+                    self.known_field[viewer][player,slot]=code
             elif location == LOCATION_HAND:
                 self.hands[player].insert(slot, self.cards[code])
             elif location == LOCATION_GRAVE:
@@ -149,12 +177,17 @@ class NormalMonsterState:
             self.life[player] = max(0, self.life[player] + (amount if kind == RECOVER else -amount))
 
     def change_monster(self, player, slot, code, pos):
+        previous=self.monsters[player].get(slot)
+        if pos & FACE_UP or (previous and previous.face_up and previous.card.code==code):
+            for known in self.known_field:
+                known[player,slot]=code
         self.monsters[player][slot] = Monster(slot, self.cards[code], bool(pos & FACE_UP),
                                               bool(pos & IN_ATTACK))
 
     def observe(self, player):
         opposing = tuple(
-            monster if monster.face_up else Monster(monster.slot, None, False, monster.in_attack)
+            monster if monster.face_up or self.known_field[player].get((1-player,monster.slot))==monster.card.code
+            else Monster(monster.slot, None, False, monster.in_attack)
             for monster in self.monsters[1 - player].values()
         )
         attacker = None

@@ -11,6 +11,10 @@ TEMPORARY_CONTROL={4031928,87910978}
 EQUIPPED_CONTROL={45986603}
 CONTROL=TEMPORARY_CONTROL|EQUIPPED_CONTROL
 SWEEP={12580477,19613556,18144506,18144507}
+CHANGE_OF_HEART=4031928
+HEAVY_STORM=19613556
+MESMERIC_CONTROL=48642904
+PROBE_THRESHOLD=1000
 POLY=24094653
 RITUAL=41426869
 RELINQUISHED=64631466
@@ -97,7 +101,7 @@ def combat_value(m):
 
 def stat(m, attack):
     if m.card is None:
-        return 1500 if attack else 1800
+        return 1500 if attack else PROBE_THRESHOLD
     return max(0,m.card.attack if attack else m.card.defense)
 
 @dataclass(frozen=True)
@@ -116,6 +120,22 @@ def battle_reward(result, life, enemy_life):
     if result.enemy_life <= 0:
         return 100.0
     return result.gain + (enemy_life-result.enemy_life)/1800 - (life-result.life)/max(600,min(1800,life/2))
+
+
+def unknown_set(target):
+    return target is not None and not target.face_up and target.card is None
+
+
+def harmful_borrowed_flip(card, opposing, hand_count, enemy_hand):
+    if card is None:
+        return True
+    # Field resets are poor ways to exploit temporary control for an attack.
+    if card.code in {34124316,79106360,78706415}:
+        return True
+    if card.code==33508719 and hand_count>=enemy_hand:
+        return True
+    # Do not flip mandatory removal when only our own monsters are available.
+    return card.code in {54652250,7089711} and not opposing
 
 
 def attack_step(own, opp, life, enemy_life, attacker, target):
@@ -173,6 +193,8 @@ def battle_rollout(own, opp, life, enemy_life, ready):
         if attacker.slot not in ready or not attacker.face_up or not attacker.in_attack or attacker.cannot_attack:
             continue
         for target in possible_targets(attacker, opp):
+            if unknown_set(target) and stat(attacker,True)<=PROBE_THRESHOLD:
+                continue
             step = attack_step(own, opp, life, enemy_life, attacker, target)
             if step.life <= 0:
                 continue
@@ -242,7 +264,12 @@ def battle_choice_values(view, choices):
     for c in choices:
         if c.action == "battle_phase":
             result = battle_rollout(s.own,s.opp,s.life,s.enemy_life,ready_slots(s.own))
-            values[c.index] = (outcome_value(s,result)-passing)*20 if result.moves else -.5
+            value=(outcome_value(s,result)-passing)*20 if result.moves else -.5
+            if any(stat(m,True)>PROBE_THRESHOLD and
+                   any(unknown_set(target) for target in possible_targets(m,s.opp))
+                   for m in s.own if m.slot in ready_slots(s.own)):
+                value=max(1.0,value)
+            values[c.index]=value
             continue
         if c.action not in ("attack","attack_target"):
             continue
@@ -261,11 +288,17 @@ def battle_choice_values(view, choices):
                 targets += (None,)
         scores=[]
         for target in targets:
+            if unknown_set(target) and stat(attacker,True)<=PROBE_THRESHOLD:
+                scores.append(-1000.0)
+                continue
             step=attack_step(s.own,s.opp,s.life,s.enemy_life,attacker,target)
             rest=battle_rollout(step.own,step.opp,step.life,step.enemy_life,
                                 tuple(i for i in ready if i!=attacker.slot))
             result=replace(rest,gain=step.gain+rest.gain,moves=step.moves+rest.moves)
-            scores.append((outcome_value(s,result)-passing)*20)
+            value=(outcome_value(s,result)-passing)*20
+            if unknown_set(target):
+                value=max(1.0,value)
+            scores.append(value)
         if scores:
             values[c.index]=max(scores)
     return values
@@ -314,6 +347,8 @@ def transitions(s,types):
     # Every transition is a prediction, never a native response.
     for m in s.own:
         if not m.card or m.slot in s.position_locks or m.cannot_change_position:continue
+        if not m.face_up and m.slot in s.temporary and harmful_borrowed_flip(m.card,s.opp,len(s.hand),s.enemy_hand):
+            continue
         changed=replace(m,face_up=True,in_attack=not m.in_attack)
         yield ('reposition',m.card.code),replace(s,own=tuple(changed if x==m else x for x in s.own),position_locks=tuple(sorted(set(s.position_locks)|{m.slot})))
     if s.normal:
@@ -338,7 +373,7 @@ def transitions(s,types):
                 yield ("activate",code),summon(t,target)
         elif code in CONTROL and slot(s)!=None:
             for m in s.opp:
-                if not m.card:continue
+                if not m.card and code!=CHANGE_OF_HEART:continue
                 t=spend(s,c); i=slot(t)
                 if code in EQUIPPED_CONTROL:
                     if len(t.back)>=5 or not m.face_up:continue
@@ -410,7 +445,8 @@ def plan(view,choices,profile,width=16,depth=4,diagnostics=None):
                     step={"action":key[0], "code":key[1], "own_after":[{"slot":m.slot,"code":m.card.code if m.card else None,"attack":m.card.attack if m.card else None,"defense":m.card.defense if m.card else None,"in_attack":m.in_attack,"face_up":m.face_up} for m in child.own], "opposing_after":[{"slot":m.slot,"code":m.card.code if m.card else None,"attack":m.card.attack if m.card else None,"in_attack":m.in_attack,"face_up":m.face_up} for m in child.opp], "life":child.life,"opposing_life":child.enemy_life,"evaluation_gain":score}
                     if child.battle:
                         battle=battle_rollout(child.own,child.opp,child.life,child.enemy_life,ready_slots(child.own))
-                        step["battle_preview"]={"attacks":battle.moves,"life":battle.life,"opposing_life":battle.enemy_life}
+                        step["battle_preview"]={"attacks":battle.moves,"life":battle.life,"opposing_life":battle.enemy_life,
+                            "estimated_unknown_targets":any(unknown_set(m) and any(target==m.slot for _,target in battle.moves) for m in child.opp)}
                     history_next=history+(step,)
                     if score>best.get(origin,-1000):paths[origin]=history_next
                 else:history_next=()

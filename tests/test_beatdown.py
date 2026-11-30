@@ -9,6 +9,23 @@ from engine.smoke_duel import Action, TRIBUTE, decode_prompt
 
 
 class BeatdownTests(unittest.TestCase):
+    def test_confirmed_set_identity_is_viewer_scoped_and_expires_on_shuffle(self):
+        card=Card(10,500,2000)
+        state=NormalMonsterState({10:card})
+        state.change_monster(0,2,10,8)
+        self.assertIsNone(state.observe(1).opposing[0].card)
+        state.record(31,pack("<BIIBBI",1,1,10,0,4,2))
+        self.assertEqual(state.observe(1).opposing[0].card,card)
+        state.record(36,b"")
+        self.assertIsNone(state.observe(1).opposing[0].card)
+
+    def test_previously_face_up_monster_stays_known_after_being_set(self):
+        card=Card(10,500,2000)
+        state=NormalMonsterState({10:card})
+        state.change_monster(0,2,10,1)
+        state.record(POS_CHANGE,pack("<IBBBBB",10,0,4,2,1,8))
+        self.assertEqual(state.observe(1).opposing[0].card,card)
+
     def test_two_tribute_prompt_keeps_the_engine_indices_and_ranks_pairs(self):
         cards = (Card(10, 1850, 800), Card(20, 1200, 400), Card(30, 1100, 700))
         body = pack("<BBIII", 0, 1, 2, 2, 3)
