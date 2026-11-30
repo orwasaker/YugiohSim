@@ -1,6 +1,6 @@
 """Shared early-era tactical rules with bounded forward planning."""
 from dataclasses import replace
-from ai.decks.beatdown import score_choices as combat, ScoredChoice
+from ai.decks.beatdown import score_choices as combat, ScoredChoice, capability_adjustments
 from ai.decks.yugi_set1 import score_choices as yugi
 from ai.early_effects import effect_score, monster_value, hand_value
 from ai.evaluation import strongest_attack, attack_power
@@ -118,6 +118,10 @@ def score_choices(view,choices,profile,planning=False):
         if c.action=="discard_group":parts={"discard":-sum(utility(view.hand[i],view,profile) for i in c.slots)}
         if c.action=="tribute_group":parts={"tribute":sum(100 if m.slot in view.stolen_slots else -utility(m.card,view,profile) for m in view.own if m.slot in c.slots)}
         if c.action=="effect_group":parts={"cost":-sum(utility(m.card,view,profile) for m in view.own if m.slot in c.slots)}
-        if parts:result.append(ScoredChoice(c,parts))
+        if parts:
+            parts.update(capability_adjustments(c,view))
+            if c.action == 'activate' and (c.card.code if c.card else c.source_code) in EQUIPS and not any(m.face_up and m.card and not m.cannot_attack for m in view.own):
+                parts['no_usable_equip_target'] = -200
+            result.append(ScoredChoice(c,parts))
     if not result:result=[ScoredChoice(c,{"legal_fallback":-100}) for c in choices if c.action not in ("unselect_toggle","untribute")] or [ScoredChoice(c,{"legal_fallback":-100}) for c in choices]
     return result
