@@ -45,7 +45,7 @@ def effect_score(choice, view):
         if code == CHANGE:
             if not opp: return -100
             best = max((m.card.attack for m in opp if m.card), default=0)
-            tribute = view.normal_available and any(c.level > 4 and len(own)+1 >= (2 if c.level >= 7 else 1) and c.attack >= 1900 for c in view.hand)
+            tribute = view.normal_available and any(c.level > 4 and len(own)+1 >= (2 if c.level >= 7 else 1) for c in view.hand)
             if view.battle_available and best + attack_power(own) >= view.opposing_life and len(opp)==1: return 6000
             return 105 if tribute else (65 if view.battle_available and best >= 1500 else -20)
         if code == SWORDS:
