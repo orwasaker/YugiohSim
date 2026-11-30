@@ -2026,12 +2026,45 @@ func shatter_cards(targets: Array[Dictionary], send_spell: Callable, on_burn := 
 			shatter.queue_free()
 
 
+func closest_dice_pose(frames: Array[Texture2D], face: Texture2D) -> int:
+	# Compare the original atlas poses with the result texture, including alpha.
+	# This avoids assuming that each result starts at the same atlas offset.
+	if face == null:
+		return 0
+	var reference := face.get_image()
+	if reference == null or reference.is_empty():
+		return 0
+	reference.convert(Image.FORMAT_RGBA8)
+	reference.resize(32, 39, Image.INTERPOLATE_NEAREST)
+	var best := 0
+	var best_error := INF
+	for index in range(frames.size()):
+		if frames[index] == null:
+			continue
+		var candidate := frames[index].get_image()
+		if candidate == null or candidate.is_empty():
+			continue
+		candidate.convert(Image.FORMAT_RGBA8)
+		candidate.resize(32, 39, Image.INTERPOLATE_NEAREST)
+		var error := 0.0
+		for y in range(39):
+			for x in range(32):
+				var a := candidate.get_pixel(x, y)
+				var b := reference.get_pixel(x, y)
+				error += absf(a.a - b.a)
+				if a.a > 0.0 and b.a > 0.0:
+					error += absf(a.r - b.r) + absf(a.g - b.g) + absf(a.b - b.b)
+		if error < best_error:
+			best_error = error
+			best = index
+	return best
+
+
 func show_dice_toss(origin: Vector2, center: Vector2, diameter: float, board_height: float,
 		results: Array, seat: int, first_landing: Vector2, second_landing: Vector2) -> void:
 	var rolling: Array[Texture2D] = []
 	var roll_shadows: Array[Texture2D] = []
 	var settling_shadows: Array[Texture2D] = []
-	
 	for index in range(6):
 		rolling.append(art_source.crop("effect/dice_random", Rect2(index * 45, 0, 45, 46), Color("#00ff00")))
 		roll_shadows.append(art_source.crop("effect/dice_shadow", Rect2(index * 48, 0, 48, 48), Color.TRANSPARENT))
@@ -2048,9 +2081,10 @@ func show_dice_toss(origin: Vector2, center: Vector2, diameter: float, board_hei
 		var frames: Array[Texture2D] = []
 		for frame_index in range(16):
 			frames.append(art_source.crop(strip, Rect2(frame_index * 32, 0, 32, 39), Color("#00ff00")))
-		var preceding_faces: Array[Texture2D] = []
-		for offset in [2, 1]:
-			preceding_faces.append(art_source.bitmap("effect/dice_decide%d" % (posmod(result - 1 + offset, 6) + 1), Color("#00ff00")))
+		# Each strip represents four quarter-turns, four frames per turn.
+		# Find the pose closest to the actual result bitmap, then play the
+		# preceding eight frames in order (two connected quarter-turns).
+		var end_frame := closest_dice_pose(frames, face)
 		var target := center + Vector2((index - (results.size() - 1) * 0.5) * diameter * 1.45, 0)
 		var shadow: TextureRect
 		if roll_shadows[0] != null:
@@ -2062,9 +2096,9 @@ func show_dice_toss(origin: Vector2, center: Vector2, diameter: float, board_hei
 		if shadow != null:
 			shadow.hide()
 		dice.append({"die": die, "shadow": shadow, "face": face, "frames": frames, "target": target,
-			"delay": index * 0.10, "preceding_faces": preceding_faces})
+			"delay": index * 0.10, "end_frame": end_frame})
 	var timing := playback_scale
-	# Reference: die rolls in place, then takes a high arc and settles on the far side.
+	# Reference: low first arc, smaller rebound, then two connected quarter-turns.
 	var windup := 0.80
 	var appearance_time := 0.30
 	var flight_time := 1.00
@@ -2090,8 +2124,8 @@ func show_dice_toss(origin: Vector2, center: Vector2, diameter: float, board_hei
 			var fade := 1.0 - clampf((landing_age - settle_time - hold) / fade_time, 0.0, 1.0)
 			var ground := origin.lerp(contact, flight)
 			var roll_frame := posmod(floori(age * 30.0), 6)
-			var pose := ground - Vector2(0, board_height * 0.32 * arc * (1 if seat == 0 else -1))
-			var size_factor := lerpf(0.82, 0.82, flight) + arc * 1.18
+			var pose := ground - Vector2(0, board_height * 0.10 * arc * (1 if seat == 0 else -1))
+			var size_factor := 0.82 + arc * 0.48
 			die.visible = age >= 0.0
 			die.modulate.a = fade
 			var appearance := clampf(age / appearance_time, 0.0, 1.0)
@@ -2099,15 +2133,19 @@ func show_dice_toss(origin: Vector2, center: Vector2, diameter: float, board_hei
 			if landing_age >= 0.0 and landing_age < bounce_time:
 				var bounce := clampf(landing_age / bounce_time, 0.0, 1.0)
 				ground = contact.lerp(second_contact, bounce)
-				pose = ground - Vector2(0, sin(PI * bounce) * diameter * 1.2 * (1 if seat == 0 else -1))
-				die.texture = rolling[roll_frame]
+				pose = ground - Vector2(0, 4.0 * bounce * (1.0 - bounce) * diameter * 0.42 * (1 if seat == 0 else -1))
+				# Enter the starting pose of the ground roll at the second contact.
+				var bounce_frame := posmod(int(item.end_frame) - 12 + mini(4, floori(bounce * 5.0)), 16)
+				var bounce_texture: Texture2D = item.frames[bounce_frame]
+				die.texture = bounce_texture if bounce_texture != null else rolling[roll_frame]
 				size_factor = lerpf(0.82, 1.0, bounce)
 			elif landing_age >= bounce_time:
 				var roll := clampf((landing_age - bounce_time) / roll_time, 0.0, 1.0)
 				ground = second_contact.lerp(target, roll)
 				pose = ground
-				var face_step := mini(2, floori(roll * 3.0))
-				var face: Texture2D = item.preceding_faces[face_step] if face_step < 2 else item.face
+				var step := mini(8, floori(roll * 8.0))
+				var frame_index := posmod(int(item.end_frame) - 8 + step, 16)
+				var face: Texture2D = item.face if step == 8 else item.frames[frame_index]
 				die.texture = face if face != null else rolling[0]
 				size_factor = 1.0
 			else:
