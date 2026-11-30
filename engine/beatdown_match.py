@@ -246,6 +246,9 @@ def scoped_choices(view, player, actions, pending_tribute=False, selection_hint=
     return tuple(result)
 
 
+from .ydke_decks import IMPORTED, validate_deck
+
+
 def make_decks(names, resources, rng):
     decks = []
     extra_decks = []
@@ -261,6 +264,17 @@ def make_decks(names, resources, rng):
                         and resources.script_bytes(card.script_name) is not None]
     pre_errata_crush = min(crush_candidates, default=None)
     for name in names:
+        if name in IMPORTED:
+            entry = IMPORTED[name]
+            validate_deck([entry[k] for k in ('main', 'extra', 'side')], resources)
+            deck, extra = list(entry['main']), list(entry['extra'])
+            shuffle[name].shuffle(deck)
+            for code in deck + extra:
+                card = resources.cards[code]
+                cards[code] = Card(code, card.attack, card.defense, card.level & 0xFF)
+            decks.append(deck)
+            extra_decks.append(extra)
+            continue
         if name in KAIBA_DECKS:
             deck = list(KAIBA_DECKS[name][2])
         elif name == YUGI_DECK_ID:
