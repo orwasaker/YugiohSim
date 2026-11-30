@@ -100,6 +100,9 @@ var options_dialog: PopupPanel
 var step_schedule := 0
 var debug_button: Button
 var chain_button: Button
+var pause_button: Button
+var duel_paused := false
+var pause_started_at := 0
 var chain_priority := 0 # Normal, On, Off
 var chain_selecting := false
 var chain_query := false
@@ -275,7 +278,11 @@ func _ready() -> void:
 	debug_button.hide()
 	chain_button = button_item(control_buttons, "Chain: Normal", cycle_chain_priority)
 	chain_button.hide()
-	for button in [back_button, options_button, debug_button, chain_button]:
+	pause_button = button_item(control_buttons, "Pause", toggle_duel_pause)
+	pause_button.process_mode = Node.PROCESS_MODE_ALWAYS
+	pause_button.hide()
+	get_tree().process_frame.connect(inspect_while_paused)
+	for button in [back_button, options_button, debug_button, chain_button, pause_button]:
 		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	for index in range(3):
 		var slot := Control.new()
@@ -302,6 +309,7 @@ func _ready() -> void:
 	body = column(screen_frame, 14)
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	add_child(inspector)
+	inspector.process_mode = Node.PROCESS_MODE_ALWAYS
 	inspector.setup(duel_art)
 	inspector.hide()
 	show_waiting("Preparing the duel engine…")
@@ -467,6 +475,31 @@ func sync_duel_cursor() -> void:
 
 
 
+func toggle_duel_pause() -> void:
+	if snapshot.is_empty() or not pause_button.is_visible_in_tree():
+		return
+	duel_paused = not duel_paused
+	if duel_paused:
+		pause_started_at = Time.get_ticks_msec()
+	else:
+		if pending:
+			sent_at += Time.get_ticks_msec() - pause_started_at
+	DuelAnimationClock.set_paused(duel_paused)
+	get_tree().paused = duel_paused
+	pause_button.text = "Resume" if duel_paused else "Pause"
+
+
+func inspect_while_paused() -> void:
+	if duel_paused:
+		update_live_card_inspection()
+
+
+func _exit_tree() -> void:
+	if duel_paused:
+		DuelAnimationClock.set_paused(false)
+		get_tree().paused = false
+
+
 func _process(_delta: float) -> void:
 	refresh_chain_button()
 	update_list_background_hover()
@@ -491,7 +524,7 @@ func _process(_delta: float) -> void:
 
 
 func send(request: Dictionary) -> void:
-	if pending or playing_animation:
+	if duel_paused or pending or playing_animation:
 		return
 	if is_instance_valid(deck_list):
 		deck_list.hide()
@@ -512,6 +545,8 @@ func send(request: Dictionary) -> void:
 
 
 func receive(message: Dictionary) -> void:
+	while duel_paused:
+		await get_tree().process_frame
 	pending = false
 	ritual_selected.clear()
 	chain_selecting = false
@@ -542,12 +577,12 @@ func receive(message: Dictionary) -> void:
 			await play_visual_events(visual_events, message.board)
 			if visual_events.back().type == "discard" and message.prompt != null and message.prompt.actions.any(
 					func(choice): return choice.action in EFFECT_TARGET_ACTIONS):
-				await get_tree().create_timer(0.333 * effects.playback_scale).timeout
+				await get_tree().create_timer(0.333 * effects.playback_scale, false).timeout
 		previewed_discards.clear()
 		animate_stat_changes(message.board)
 		if message.prompt != null and int(message.prompt.kind) == 16 and message.prompt.actions.any(
 				func(choice): return choice.action == "pass_chain" and chain_should_prompt(choice)):
-			await get_tree().create_timer(DuelEffects.CHAIN_OFFER_DELAY * effects.playback_scale).timeout
+			await get_tree().create_timer(DuelEffects.CHAIN_OFFER_DELAY * effects.playback_scale, false).timeout
 		playing_animation = false
 		if not connection.running:
 			return
@@ -646,7 +681,7 @@ func schedule_duel_step() -> void:
 	var delay := (0.01 if smoke_mode else 0.24) / effects.game_speed
 	step_schedule += 1
 	var scheduled := step_schedule
-	get_tree().create_timer(delay).timeout.connect(func():
+	get_tree().create_timer(delay, false).timeout.connect(func():
 		if (step_schedule == scheduled and frame_number == expected_frame and not surrender_requested
 				and not is_instance_valid(prompt_window)):
 			send({"command": "step"}))
@@ -697,7 +732,7 @@ func play_visual_events(events: Array, next_board: Array = []) -> void:
 		var event: Dictionary = events[event_index]
 		if event.type != "crush_check" and not bool(event.get("crush_destruction", false)):
 			while crush_destructions[0] > 0:
-				await get_tree().process_frame
+				await DuelAnimationClock.next_frame(get_tree())
 		var seat := int(event.player)
 		var tile: Control = ui_buttons.get("field:%d:%d" % [seat, int(event.get("slot", -1))])
 		match str(event.type):
@@ -719,7 +754,7 @@ func play_visual_events(events: Array, next_board: Array = []) -> void:
 					await wait_until_animation_time(next_fusion_mark_at)
 					for source in fusion_order:
 						await effects.fade_fusion_mark(source)
-					await get_tree().create_timer(DuelEffects.FUSION_TRANSFER_LEAD * effects.playback_scale).timeout
+					await get_tree().create_timer(DuelEffects.FUSION_TRANSFER_LEAD * effects.playback_scale, false).timeout
 			"fusion_to_grave":
 				fusion_transfer_end = event_index + 1
 				while fusion_transfer_end < events.size() and events[fusion_transfer_end].type == "fusion_to_grave":
@@ -745,7 +780,7 @@ func play_visual_events(events: Array, next_board: Array = []) -> void:
 				phase_rail.set_phase("", phase_rail.seat)
 				await effects.show_turn(seat, effects.center_of(board_surface), phase_rail.swap_turn.bind(seat, effects))
 				while phase_rail.swapping:
-					await get_tree().process_frame
+					await DuelAnimationClock.next_frame(get_tree())
 			"phase":
 				var phase := str(event.phase)
 				if phase == "draw":
@@ -771,7 +806,7 @@ func play_visual_events(events: Array, next_board: Array = []) -> void:
 			"swords_tick":
 				var timer: DuelTurnTimer = started_timers[event_index] if started_timers.has(event_index) else start_swords_tick(event)
 				while is_instance_valid(timer) and timer.animating:
-					await get_tree().process_frame
+					await DuelAnimationClock.next_frame(get_tree())
 			"draw":
 				instructions.text = "Drawing cards…"
 				var next_is_draw: bool = event_index + 1 < events.size() and events[event_index + 1].type == "draw"
@@ -794,14 +829,14 @@ func play_visual_events(events: Array, next_board: Array = []) -> void:
 					play_overlapping_crush_check(event, seat, crush_reveals)
 					var next_check: Dictionary = events[event_index + 1] if event_index + 1 < events.size() else {}
 					if next_check.get("type") == "crush_check" and int(next_check.get("location", -1)) == 2:
-						await get_tree().create_timer((6 * DuelEffects.HAND_REVEAL_PULSE + DuelEffects.HAND_REVEAL_FLIP * 0.5) * effects.playback_scale).timeout
+						await get_tree().create_timer((6 * DuelEffects.HAND_REVEAL_PULSE + DuelEffects.HAND_REVEAL_FLIP * 0.5) * effects.playback_scale, false).timeout
 					else:
 						while crush_reveals[0] > 0:
-							await get_tree().process_frame
+							await DuelAnimationClock.next_frame(get_tree())
 				else:
 					await animate_crush_check(event, seat)
 					while crush_reveals[0] > 0:
-						await get_tree().process_frame
+						await DuelAnimationClock.next_frame(get_tree())
 			"center_activate":
 				await animate_center_activation(event, seat)
 			"hand_destroy":
@@ -815,7 +850,7 @@ func play_visual_events(events: Array, next_board: Array = []) -> void:
 				if event.type == "hand_show" and event_index + 1 < events.size():
 					var next: Dictionary = events[event_index + 1]
 					if next.type in ["hand_conceal", "hand_to_deck"] and int(next.player) == seat:
-						await get_tree().create_timer(0.40 * effects.playback_scale).timeout
+						await get_tree().create_timer(0.40 * effects.playback_scale, false).timeout
 			"hand_to_deck":
 				await animate_hand_to_deck(event, seat)
 			"deck_shuffle":
@@ -910,7 +945,7 @@ func play_visual_events(events: Array, next_board: Array = []) -> void:
 					dice_departures[Vector2i(int(origin[0]), int(origin[2]))] = DuelAnimationClock.now_usec() + roundi(6 * DuelEffects.FIELD_VIDEO_FRAME * effects.playback_scale * 1000000.0)
 			"lp_cost":
 				await animate_life_change(event, seat, false, Callable(), DuelEffects.LP_COST_HOLD)
-				await get_tree().create_timer(DuelEffects.LP_COST_PROMPT_GAP * effects.playback_scale).timeout
+				await get_tree().create_timer(DuelEffects.LP_COST_PROMPT_GAP * effects.playback_scale, false).timeout
 			"return_to_hand":
 				instructions.text = "Returning a card to the hand…"
 				var from_tile: Control = ui_buttons.get("spell:%d:%d" % [seat, int(event.slot)]) if int(event.get("location", 4)) == 8 else tile
@@ -995,7 +1030,7 @@ func play_visual_events(events: Array, next_board: Array = []) -> void:
 				if battle_reveal_ready_at >= 0 and bool(event.get("battle_flip", false)):
 					battle_reveal_ready_at += roundi(DuelEffects.BATTLE_FLIP_REVEAL_LEAD * effects.playback_scale * 1000000.0)
 				while DuelAnimationClock.now_usec() < battle_reveal_ready_at:
-					await get_tree().process_frame
+					await DuelAnimationClock.next_frame(get_tree())
 				battle_reveal_ready_at = -1
 				await animate_position(event, tile)
 				battle_damage_ready_at = DuelAnimationClock.now_usec() + roundi(DuelEffects.BATTLE_REVEAL_SETTLE * effects.playback_scale * 1000000.0)
@@ -1008,9 +1043,9 @@ func play_visual_events(events: Array, next_board: Array = []) -> void:
 				var defender := effect_target_art([seat, 4, event.slot])
 				if defender != null:
 					await effects.show_defense_sweep(effects.center_of(defender), effect_card_size(defender))
-				await get_tree().create_timer(DuelEffects.DEFENSE_SWEEP_SETTLE * effects.playback_scale).timeout
+				await get_tree().create_timer(DuelEffects.DEFENSE_SWEEP_SETTLE * effects.playback_scale, false).timeout
 			"battle_no_damage":
-				await get_tree().create_timer(DuelEffects.DEFENSE_NO_DAMAGE_HOLD * effects.playback_scale).timeout
+				await get_tree().create_timer(DuelEffects.DEFENSE_NO_DAMAGE_HOLD * effects.playback_scale, false).timeout
 			"battle_damage_preview":
 				await wait_for_battle_result()
 				var anchor := damage_anchor(event)
@@ -1028,7 +1063,7 @@ func play_visual_events(events: Array, next_board: Array = []) -> void:
 				if damage_cost_landed_at >= 0:
 					hold -= (DuelAnimationClock.now_usec() - damage_cost_landed_at) / 1000000.0
 				if hold > 0.0:
-					await get_tree().create_timer(hold).timeout
+					await get_tree().create_timer(hold, false).timeout
 				effects.discard_pending_damage(seat)
 			"position", "flip_summon":
 				await animate_position(event, tile)
@@ -1132,15 +1167,15 @@ func play_visual_events(events: Array, next_board: Array = []) -> void:
 									count[0] += 1
 									shake.call(combat_art)
 							while shaken[0] < count[0]:
-								await get_tree().process_frame
-							await get_tree().create_timer(DuelEffects.BATTLE_STATS_HOLD * effects.playback_scale).timeout
+								await DuelAnimationClock.next_frame(get_tree())
+							await get_tree().create_timer(DuelEffects.BATTLE_STATS_HOLD * effects.playback_scale, false).timeout
 							for combat_caption in captions:
 								if is_instance_valid(combat_caption):
 									effects.hide_monster_stats(combat_caption, true)
-							await get_tree().create_timer(DuelEffects.BATTLE_FLASH_DELAY * effects.playback_scale).timeout
+							await get_tree().create_timer(DuelEffects.BATTLE_FLASH_DELAY * effects.playback_scale, false).timeout
 						else:
 							# The original starts the next flash about three frames after the first cloud clears.
-							await get_tree().create_timer(3.0 * DuelEffects.FIELD_VIDEO_FRAME * effects.playback_scale).timeout
+							await get_tree().create_timer(3.0 * DuelEffects.FIELD_VIDEO_FRAME * effects.playback_scale, false).timeout
 						await animate_field_departure(event, tile, false, true)
 						continue
 					after_flip = battle_flip_resolved and key == last_battle_reveal
@@ -1153,12 +1188,12 @@ func play_visual_events(events: Array, next_board: Array = []) -> void:
 				await animate_field_departure(event, tile, reacted, after_flip)
 
 	while crush_destructions[0] > 0 or crush_reveals[0] > 0:
-		await get_tree().process_frame
+		await DuelAnimationClock.next_frame(get_tree())
 
 
 func wait_for_battle_result() -> void:
 	while DuelAnimationClock.now_usec() < battle_damage_ready_at:
-		await get_tree().process_frame
+		await DuelAnimationClock.next_frame(get_tree())
 	battle_damage_ready_at = -1
 
 
@@ -1212,7 +1247,7 @@ func animate_effect_destruction(events: Array, departing_spell: Dictionary, burn
 	await effects.shatter_cards(targets, send_spell if not departing_spell.is_empty() else Callable(),
 		show_burn if not burn.is_empty() else Callable())
 	while not spell_finished[0] or not burn_finished[0]:
-		await get_tree().process_frame
+		await DuelAnimationClock.next_frame(get_tree())
 
 
 func animate_battle_damage_and_destruction(damage: Dictionary, defeat: Dictionary, seat: int) -> void:
@@ -1227,7 +1262,7 @@ func animate_battle_damage_and_destruction(damage: Dictionary, defeat: Dictionar
 		var caption := tile.find_child("CardCaption", true, false) as Control
 		await animate_life_change(damage, seat, true, effects.react_to_face_up_damage.bind(art, caption),
 			DuelEffects.FACE_UP_DAMAGE_HOLD)
-		await get_tree().create_timer(DuelEffects.FACE_UP_DAMAGE_FLASH_GAP * effects.playback_scale).timeout
+		await get_tree().create_timer(DuelEffects.FACE_UP_DAMAGE_FLASH_GAP * effects.playback_scale, false).timeout
 		await animate_field_departure(defeat, tile, true)
 		return
 	var departure_running := [false]
@@ -1237,7 +1272,7 @@ func animate_battle_damage_and_destruction(damage: Dictionary, defeat: Dictionar
 		departure_running[0] = false
 	await animate_life_change(damage, seat, true, on_appearance)
 	while departure_running[0]:
-		await get_tree().process_frame
+		await DuelAnimationClock.next_frame(get_tree())
 
 
 func animate_attack_costs(costs: Array) -> void:
@@ -1344,7 +1379,7 @@ func tribute_spin_lead(index: int, count: int) -> float:
 
 func wait_until_animation_time(at_usec: int) -> void:
 	while DuelAnimationClock.now_usec() < at_usec:
-		await get_tree().process_frame
+		await DuelAnimationClock.next_frame(get_tree())
 
 
 func play_tribute_sequence(offered: Array, summon: Dictionary) -> void:
@@ -1372,11 +1407,11 @@ func play_tribute_sequence(offered: Array, summon: Dictionary) -> void:
 		tribute_finished[0] = true
 	play_offerings.call()
 	while launch_at[0] < 0:
-		await get_tree().process_frame
+		await DuelAnimationClock.next_frame(get_tree())
 	monster_placement_clicked_at = -1
 	await present_summon(summon, int(launch_at[0]))
 	while not tribute_finished[0]:
-		await get_tree().process_frame
+		await DuelAnimationClock.next_frame(get_tree())
 
 
 func animate_tributes(offerings: Array, ordered: bool, on_final_spin := Callable(), on_final_start := Callable()) -> void:
@@ -1428,9 +1463,9 @@ func animate_tributes(offerings: Array, ordered: bool, on_final_spin := Callable
 		play_tribute.call(offerings[index].event, spin_at, offerings[index].equips, on_final_spin if last else Callable())
 		if not last:
 			var gap := spin_at + DuelEffects.TRIBUTE_NEXT_GLOW_AFTER_SPIN
-			await get_tree().create_timer(gap * effects.playback_scale).timeout
+			await get_tree().create_timer(gap * effects.playback_scale, false).timeout
 	while finished[0] < offerings.size() or shattering[0] > 0:
-		await get_tree().process_frame
+		await DuelAnimationClock.next_frame(get_tree())
 
 
 func animate_hand_shuffle(seat: int) -> void:
@@ -1457,7 +1492,7 @@ func animate_hand_shuffle(seat: int) -> void:
 			cards[index].position = resting[index].lerp(convergence, progress))
 	for card in cards:
 		card.hide()
-	await get_tree().create_timer(0.300 * effects.playback_scale).timeout
+	await get_tree().create_timer(0.300 * effects.playback_scale, false).timeout
 	for card in cards:
 		card.show()
 	await effects.play_timeline(0.150 * effects.playback_scale, func(seconds: float):
@@ -1593,7 +1628,7 @@ func animate_fusion_material(event: Dictionary, arrival: Dictionary) -> int:
 	advance_grave_pile(arrival)
 	var landed_at := DuelAnimationClock.now_usec()
 	while not reflow_finished[0]:
-		await get_tree().process_frame
+		await DuelAnimationClock.next_frame(get_tree())
 	return landed_at
 
 
@@ -1740,7 +1775,7 @@ func animate_deck_sends(events: Array) -> void:
 		else:
 			advance_grave_pile(event)
 	while entries[0] > 0:
-		await get_tree().process_frame
+		await DuelAnimationClock.next_frame(get_tree())
 	if battle_flip_resolved:
 		battle_flip_departure_at = DuelAnimationClock.now_usec() + roundi(
 			DuelEffects.BATTLE_FLIP_DESTRUCTION_DELAY * effects.playback_scale * 1000000.0)
@@ -2104,7 +2139,7 @@ func animate_spell(event: Dictionary, seat: int) -> void:
 			if seat == 0 and spell_activation_clicked_at >= 0:
 				var elapsed := (DuelAnimationClock.now_usec() - spell_activation_clicked_at) / (1000000.0 * effects.playback_scale)
 				if field_spell and elapsed < 2 * DuelEffects.FIELD_VIDEO_FRAME:
-					await get_tree().create_timer((2 * DuelEffects.FIELD_VIDEO_FRAME - elapsed) * effects.playback_scale).timeout
+					await get_tree().create_timer((2 * DuelEffects.FIELD_VIDEO_FRAME - elapsed) * effects.playback_scale, false).timeout
 				elif not field_spell and elapsed < travel * 0.5:
 					travel -= elapsed
 				spell_activation_clicked_at = -1
@@ -2146,7 +2181,7 @@ func animate_field_scene(event: Dictionary, next_board: Array = []) -> void:
 	if bool(event.activated) and code != 0:
 		if event.get("card") != null:
 			prepare_field_assets(event.card)
-		await get_tree().create_timer(DuelEffects.FIELD_SCENE_PAUSE * effects.playback_scale).timeout
+		await get_tree().create_timer(DuelEffects.FIELD_SCENE_PAUSE * effects.playback_scale, false).timeout
 		title = field_texture(code, true, true)
 	var texture := field_texture(code, false, true)
 	if not next_board.is_empty():
@@ -2648,7 +2683,7 @@ func reveal_deck_top(seat: int, card: Dictionary, followed_by_draw: bool) -> voi
 		if is_instance_valid(under):
 			under.hide()
 			under.queue_free()
-	await get_tree().create_timer(0.360 * effects.playback_scale).timeout
+	await get_tree().create_timer(0.360 * effects.playback_scale, false).timeout
 	if not followed_by_draw:
 		face.texture = previous
 
@@ -2705,7 +2740,7 @@ func animate_summon(event: Dictionary, seat: int, tile: Control, launch_at_usec:
 		var art := tile.find_child("CardArt", true, false) as TextureRect if follows_tribute else null
 		if art == null:
 			art = prepare_monster_slot(tile, seat, sideways, event.card)
-			await get_tree().process_frame
+			await DuelAnimationClock.next_frame(get_tree())
 		var caption := tile.find_child("CardCaption", true, false) as DuelStats
 		await wait_until_animation_time(launch_at_usec)
 		if bool(event.get("fusion", false)):
@@ -2734,7 +2769,7 @@ func animate_summon(event: Dictionary, seat: int, tile: Control, launch_at_usec:
 				release_deck.call()
 		var grave_source = event.get("grave_source")
 		if grave_source != null:
-			await get_tree().create_timer(DuelEffects.REVIVAL_ZONE_DELAY * effects.playback_scale).timeout
+			await get_tree().create_timer(DuelEffects.REVIVAL_ZONE_DELAY * effects.playback_scale, false).timeout
 			depart = advance_grave_pile.bind(grave_source)
 		var show_stats := show_entry_stats.bind(caption, seat, int(event.slot), event.card, stance)
 		var face := flip_to if face_up and flip_to != null else texture
@@ -2757,7 +2792,7 @@ func animate_summon(event: Dictionary, seat: int, tile: Control, launch_at_usec:
 	if not face_up and card_back != null:
 		var art := prepare_monster_slot(tile, seat, sideways, event.card)
 		var caption := tile.find_child("CardCaption", true, false) as DuelStats
-		await get_tree().process_frame
+		await DuelAnimationClock.next_frame(get_tree())
 		await wait_until_animation_time(launch_at_usec)
 		await effects.set_monster(texture if texture != null else card_back, card_back, hand, art, clicked_at,
 			hand_departure(seat, index, 1.0), follows_tribute)
@@ -2767,7 +2802,7 @@ func animate_summon(event: Dictionary, seat: int, tile: Control, launch_at_usec:
 		var face := flip_to if flip_to != null else texture
 		var art := prepare_monster_slot(tile, seat, sideways, event.card)
 		var caption := tile.find_child("CardCaption", true, false) as DuelStats
-		await get_tree().process_frame
+		await DuelAnimationClock.next_frame(get_tree())
 		await wait_until_animation_time(launch_at_usec)
 		await effects.show_normal_summon(texture if texture != null else face, face, hand, art,
 			clicked_at, hand_departure(seat, index, 1.0), show_entry_stats.bind(caption, seat, int(event.slot), event.card, stance),
@@ -2834,7 +2869,7 @@ func animate_control_transfer(event: Dictionary, tile: Control) -> void:
 	if prior != null and old_caption is DuelStats and old_caption.card_id == int(prior.id):
 		prior.attack = old_caption.attack.to_int()
 		prior.defense = old_caption.defense.to_int()
-	await get_tree().process_frame
+	await DuelAnimationClock.next_frame(get_tree())
 	if old_caption != null:
 		effects.hide_monster_stats(old_caption, true)
 	await effects.transfer_monster(source, art)
@@ -3333,6 +3368,7 @@ func render_duel() -> void:
 	update_inspector()
 	debug_button.show()
 	chain_button.show()
+	pause_button.show()
 	refresh_chain_button()
 	debug_button.set_pressed_no_signal(bool(snapshot.debug_mode))
 	debug_button.disabled = find_action("debug_disable" if bool(snapshot.debug_mode) else "debug_enable").is_empty()
@@ -3347,6 +3383,8 @@ func render_duel() -> void:
 	duel_details.reparent(board_surface, false)
 	anchor_to_field(duel_details, Rect2(90, 12, 390, 46))
 	add_phase_sidebar(inspector.surface)
+	if is_instance_valid(phase_rail):
+		phase_rail.process_mode = Node.PROCESS_MODE_PAUSABLE
 	layout.move_child(field_column, layout.get_child_count() - 1)
 	update_actions()
 	refresh_pile_list()
@@ -3376,7 +3414,7 @@ func add_opposing_hand_card(index: int, reflow_existing := true, card = null) ->
 func dock_duel_controls(field_column: Control) -> void:
 	control_buttons.reparent(field_column, false)
 	control_buttons.columns = 1
-	for button in [back_button, options_button, debug_button, chain_button]:
+	for button in [back_button, options_button, debug_button, chain_button, pause_button]:
 		style_button(button, false, true)
 	for slot in reserved_button_slots:
 		slot.custom_minimum_size.x = 0.0
@@ -3384,7 +3422,7 @@ func dock_duel_controls(field_column: Control) -> void:
 		var edge := field_column.size.x * FIELD_WIDTH_RATIO
 		var width := maxf(1.0, field_column.size.x - edge - DUEL_DOCK_MARGIN * 2.0)
 		control_buttons.position = Vector2(edge + DUEL_DOCK_MARGIN, 12.0)
-		for button: Button in [back_button, options_button, debug_button, chain_button]:
+		for button: Button in [back_button, options_button, debug_button, chain_button, pause_button]:
 			var label: String = button.text.replace("\n", " ")
 			if button == chain_button:
 				label = "Chain: Normal"
@@ -4944,7 +4982,7 @@ func show_summon_position(card, fusion := false) -> void:
 			"texture": card_back if action.begins_with("summon_set") else face,
 			"angle": PI * 0.5 if action.ends_with("defense") else 0.0})
 	var prompt_id := int(snapshot.prompt.id)
-	await get_tree().create_timer(DuelEffects.FIELD_VIDEO_FRAME * effects.playback_scale).timeout
+	await get_tree().create_timer(DuelEffects.FIELD_VIDEO_FRAME * effects.playback_scale, false).timeout
 	if not is_summon_position_prompt() or int(snapshot.prompt.id) != prompt_id or pending:
 		return
 	open_prompt_window("Select display position of card.", DuelPrompt.Mode.POSITION,
@@ -5060,7 +5098,7 @@ func pick_sum_material(choice: Dictionary, index: int) -> void:
 		prompt_window.ritual_progress.set_amount(total)
 	if choice.valid_groups.any(func(group): return group.size() == ritual_selected.size() and ritual_selected.all(func(i): return sum_group_contains(group, int(i)))):
 		playing_animation = true
-		await get_tree().create_timer(0.35 * effects.playback_scale).timeout
+		await get_tree().create_timer(0.35 * effects.playback_scale, false).timeout
 		playing_animation = false
 		close_prompt_window()
 		act(choice, false, ritual_selected.duplicate())
@@ -5144,10 +5182,11 @@ func reset_body(preserve_tribute_markers := false, preserve_pile_list := false) 
 	placement_tributes.clear()
 	debug_button.hide()
 	chain_button.hide()
+	pause_button.hide()
 	if control_buttons.get_parent() != menu_row:
 		control_buttons.reparent(menu_row, false)
 		control_buttons.columns = 3
-		for button: Button in [back_button, options_button, debug_button, chain_button]:
+		for button: Button in [back_button, options_button, debug_button, chain_button, pause_button]:
 			button.text = button.text.replace("\n", " ")
 			style_button(button)
 	for slot in reserved_button_slots:
