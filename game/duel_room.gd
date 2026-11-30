@@ -867,6 +867,8 @@ func play_visual_events(events: Array, next_board: Array = []) -> void:
 				await animate_spell(event, seat)
 			"backrow_transfer":
 				await animate_backrow_transfer(event)
+				if event.has("equip"):
+					refresh_equip_stats(event.equip, next_board)
 			"race_badge":
 				var race_art := effect_target_art([seat, 8, int(event.slot)])
 				if race_art != null:
@@ -879,6 +881,7 @@ func play_visual_events(events: Array, next_board: Array = []) -> void:
 				await animate_effect_targets(event.locations, event.type == "hand_selection", banish_targets)
 			"equip":
 				await animate_equip(event)
+				refresh_equip_stats(event, next_board)
 			"monster_activate":
 				await animate_monster_activation(event, seat)
 			"chain_links":
@@ -1864,6 +1867,31 @@ func remove_banished_list_card(seat: int, slot: int) -> void:
 func set_banish_button_flash(seat: int, lit: bool) -> void:
 	var marker: TextureButton = banish_markers[seat]
 	marker.self_modulate = CARD_HOVER_GLOW if lit else Color.WHITE
+
+
+func refresh_equip_stats(event: Dictionary, board: Array) -> void:
+	# Refresh only the equipped monster here; unrelated stat effects must
+	# remain synchronized with their own animation events.
+	var seat := int(event.target_player)
+	var slot := int(event.target_slot)
+	if board.size() <= seat:
+		return
+	for monster in board[seat]:
+		if int(monster.slot) != slot or not bool(monster.face_up) or monster.card == null:
+			continue
+		var key := stat_zone_key(seat, slot)
+		var card: Dictionary = monster.card
+		var caption := stat_caption(key)
+		if not is_instance_valid(caption) or not caption.visible or caption.card_id != int(card.id):
+			return
+		var active: Dictionary = active_stat_changes.get(key, {})
+		if not active.is_empty() and int(active.card.id) == int(card.id) and int(active.card.attack) == int(card.attack) and int(active.card.defense) == int(card.defense):
+			return
+		var attack := caption.attack.to_int()
+		var defense := caption.defense.to_int()
+		if attack != int(card.attack) or defense != int(card.defense):
+			start_stat_change(key, seat, card, attack, defense)
+		return
 
 
 func animate_equip(event: Dictionary, immediate := false) -> void:
