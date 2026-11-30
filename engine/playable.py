@@ -454,7 +454,10 @@ class PlayableDuel:
                 self.deck_sizes[player] -= count
                 hand = state.hands[player]
                 if player in self.crush_watches:
-                    self.crush_draws[player] = {"slots": {i: hand[i].code for i in range(len(hand)-count, len(hand))}, "shown": False}
+                    self.crush_draws[player] = {"slots": {i: hand[i].code for i in range(len(hand)-count, len(hand))}, "shown": True}
+                    watch = self.crush_watches[player]
+                    self.visual_events.append({"type": "center_activate", "player": 1-player,
+                                               "card": self.decks_visible_card(watch["code"]), "monster": False})
                 cards = [self.describe(card) for card in hand[-count:]] if player == 0 or self.debug_mode else [None] * count
                 visible = self.visible_deck_cards[player]
                 flight_faces = [
@@ -597,8 +600,9 @@ class PlayableDuel:
             if record is not None and self.is_crush_card(code) and location == LOCATION_SZONE and self.spells[player].get(slot, (None,))[0] == code:
                 self.crush_initial_links.add(chain_id)
             if record is not None and (location == 0 or (self.is_crush_card(code) and chain_id not in self.crush_initial_links)) and (location != LOCATION_SZONE or self.spells[player].get(slot, (None,))[0] != code):
-                self.visual_events.append({"type": "center_activate", "player": player,
-                                           "card": self.decks_visible_card(code), "monster": bool(record.type & 1)})
+                if not (self.is_crush_card(code) and self.crush_draws.get(1-player, {}).get("shown")):
+                    self.visual_events.append({"type": "center_activate", "player": player,
+                                               "card": self.decks_visible_card(code), "monster": bool(record.type & 1)})
             elif record is not None and (record.type & 0x1 or location == LOCATION_GRAVE):
                 name = record.name
                 effect = "Flip effect" if record.type & TYPE_FLIP else "effect"
@@ -1110,12 +1114,17 @@ class PlayableDuel:
                     result.append({**check, "slot": current, "destroy_follows": death is not None})
                 if death is not None:
                     death = dict(death)
+                    if check is not None:
+                        death["crush_destruction"] = True
                     if zone == LOCATION_HAND:
                         death["hand_index"] = current
                         emitted[seat].append(slot)
                     if "grave_player" in death:
                         death["grave_count"] = grave_updates[death["grave_player"]].pop(0)
                     result.append(death)
+            for seat in sorted({k[0] for k in checks if k[1] == LOCATION_HAND}):
+                if j >= len(events) or events[j].get("type") != "hand_shuffle" or events[j].get("player") != seat:
+                    result.append({"type": "hand_shuffle", "player": seat})
             i = j
         return result
 
