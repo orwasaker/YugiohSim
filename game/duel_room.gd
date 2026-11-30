@@ -1099,7 +1099,12 @@ func animate_dice_toss(event: Dictionary) -> void:
 	var reference: Control = ui_buttons["field:%d:2" % seat]
 	var origin := effects.center_of(source) if source != null else effects.center_of(reference)
 	var center := effects.point_on(board_surface, board_surface.size * Vector2(295.0 / 570.0, 0.5))
-	await effects.show_dice_toss(origin, center, reference.size.x * 0.65, board_surface.size.y, event.results, seat)
+	var second_zone: Control = ui_buttons["field:%d:%d" % [seat, 1 if seat == 0 else 3]]
+	var third_zone_center := effects.center_of(reference)
+	var first_landing := Vector2((effects.center_of(second_zone).x + third_zone_center.x) * 0.5, center.y)
+	var second_landing := third_zone_center + Vector2(0, reference.size.y * (0.12 if seat == 0 else -0.12))
+	await effects.show_dice_toss(origin, center, reference.size.x * 0.65, board_surface.size.y,
+		event.results, seat, first_landing, second_landing)
 
 
 func animate_coin_toss(event: Dictionary) -> void:
