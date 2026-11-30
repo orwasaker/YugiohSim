@@ -2124,8 +2124,8 @@ func show_dice_toss(origin: Vector2, center: Vector2, diameter: float, board_hei
 			var fade := 1.0 - clampf((landing_age - settle_time - hold) / fade_time, 0.0, 1.0)
 			var ground := origin.lerp(contact, flight)
 			var roll_frame := posmod(floori(age * 30.0), 6)
-			var pose := ground - Vector2(0, board_height * 0.10 * arc * (1 if seat == 0 else -1))
-			var size_factor := 0.82 + arc * 0.48
+			var pose := ground - Vector2(0, board_height * 0.17 * arc * (1 if seat == 0 else -1))
+			var size_factor := 0.82 + arc * 0.65
 			die.visible = age >= 0.0
 			die.modulate.a = fade
 			var appearance := clampf(age / appearance_time, 0.0, 1.0)
@@ -2135,7 +2135,7 @@ func show_dice_toss(origin: Vector2, center: Vector2, diameter: float, board_hei
 				ground = contact.lerp(second_contact, bounce)
 				pose = ground - Vector2(0, 4.0 * bounce * (1.0 - bounce) * diameter * 0.42 * (1 if seat == 0 else -1))
 				# Enter the starting pose of the ground roll at the second contact.
-				var bounce_frame := posmod(int(item.end_frame) - 12 + mini(4, floori(bounce * 5.0)), 16)
+				var bounce_frame := posmod(int(item.end_frame) + 10 - mini(2, floori(bounce * 3.0)), 16)
 				var bounce_texture: Texture2D = item.frames[bounce_frame]
 				die.texture = bounce_texture if bounce_texture != null else rolling[roll_frame]
 				size_factor = lerpf(0.82, 1.0, bounce)
@@ -2144,12 +2144,14 @@ func show_dice_toss(origin: Vector2, center: Vector2, diameter: float, board_hei
 				ground = second_contact.lerp(target, roll)
 				pose = ground
 				var step := mini(8, floori(roll * 8.0))
-				var frame_index := posmod(int(item.end_frame) - 8 + step, 16)
+				var frame_index := posmod(int(item.end_frame) + 8 - step, 16)
 				var face: Texture2D = item.face if step == 8 else item.frames[frame_index]
 				die.texture = face if face != null else rolling[0]
 				size_factor = 1.0
 			else:
-				die.texture = rolling[roll_frame]
+				var impact_frame := posmod(int(item.end_frame) + 10, 16)
+				var impact: Texture2D = item.frames[impact_frame]
+				die.texture = impact if flight > 0.90 and impact != null else rolling[roll_frame]
 			die.size = die.texture.get_size() * (diameter / 46.0)
 			die.pivot_offset = die.size * 0.5
 			die.position = pose - die.pivot_offset
