@@ -4,12 +4,12 @@ from .observation import Monster, Observation
 
 
 def attack_power(board: tuple[Monster, ...]) -> int:
-    return sum(monster.card.attack for monster in board if monster.card and monster.in_attack)
+    return sum(monster.card.attack for monster in board if monster.card and monster.in_attack and not monster.cannot_attack)
 
 
 def strongest_attack(board: tuple[Monster, ...]) -> int:
     return max((monster.card.attack for monster in board
-                if monster.card and monster.in_attack), default=0)
+                if monster.card and monster.in_attack and not monster.cannot_attack), default=0)
 
 
 def board_value(board: tuple[Monster, ...]) -> float:
