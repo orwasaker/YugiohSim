@@ -64,6 +64,11 @@ def battle_score(attacker: Monster, defender: Monster | None,
         if attacker.cannot_direct_attack:
             return {'direct_attack_locked': -1000}
         return {"direct_damage": attack / 100, "lethal": 1000 if attack >= view.opposing_life else 0}
+    if defender.battle_target_restricted:
+        # A restriction may be conditional, so do not forbid native legal choices.
+        restriction = -30
+    else:
+        restriction = 0
     if defender.card is None:
         if can_probe(attacker.card, view.life):
             return {"probe_face_down": 2000, "attacker_strength": attack / 100}
@@ -88,6 +93,7 @@ def battle_score(attacker: Monster, defender: Monster | None,
     if defender.slot in attacker.protected_against:
         lose = False
     return {
+        "target_restriction": restriction,
         "opposing_monster_removed": 18 + defender.card.attack / 200 if remove else 0,
         "own_monster_lost": -(20 + attack / 180) if lose else 0,
         "battle_damage": damage / 100,
@@ -250,6 +256,27 @@ def contribution(choice: Choice, view: Observation, threat: int,
     return None
 
 
+def capability_adjustments(choice, view):
+    """Apply after deck-specific and predictive scores, not instead of legality."""
+    action = choice.action
+    row = view.opposing if choice.opposing_target else view.own
+    target = next((m for m in row if m.slot == choice.slot), None)
+    if action == "equip_target" and target and not choice.opposing_target and target.cannot_attack:
+        return {"attack_locked_equip": -120}
+    if action == "tribute" and target and target.cannot_attack and not choice.opposing_target:
+        return {"expendable_locked_monster": 35}
+    if action == "tribute_group":
+        return {"expendable_locked_monsters": 35 * sum(m.cannot_attack for m in view.own if m.slot in choice.slots)}
+    if action == "effect_target" and choice.target_zone == 8:
+        locks = sum(opposing == choice.opposing_target and slot == choice.slot
+                    for opposing, slot, victim in view.attack_lock_sources)
+        if locks:
+            return {"restore_attack_capability": 90 * locks}
+    if action == "battle_phase" and not any(m.in_attack and m.card and not m.cannot_attack for m in view.own):
+        return {"no_usable_attackers": -1000}
+    return {}
+
+
 def score_choices(view: Observation, choices: tuple[Choice, ...]) -> list[ScoredChoice]:
     threat = strongest_attack(view.opposing)
     attackers = [monster.card for monster in view.own if monster.in_attack and monster.card and not monster.cannot_attack]
@@ -268,5 +295,6 @@ def score_choices(view: Observation, choices: tuple[Choice, ...]) -> list[Scored
     for choice in choices:
         parts = contribution(choice, view, threat, defending, protect_board, attacking_summon_available)
         if parts is not None:
+            parts.update(capability_adjustments(choice, view))
             scores.append(ScoredChoice(choice, parts))
     return scores
