@@ -1112,7 +1112,7 @@ func play_visual_events(events: Array, next_board: Array = []) -> void:
 							await get_tree().create_timer(DuelEffects.BATTLE_STATS_HOLD * effects.playback_scale).timeout
 							for combat_caption in captions:
 								if is_instance_valid(combat_caption):
-									combat_caption.modulate.a = 0.0
+									effects.hide_monster_stats(combat_caption, true)
 							await get_tree().create_timer(DuelEffects.BATTLE_FLASH_DELAY * effects.playback_scale).timeout
 						else:
 							# The original starts the next flash about three frames after the first cloud clears.
@@ -1270,7 +1270,7 @@ func animate_position(event: Dictionary, tile: Control) -> void:
 	var rotate_only := str(event.type) == "position" and art != null and art.texture == texture
 	var battle_reveal := str(event.type) == "reveal"
 	if caption != null and (rotate_only or battle_reveal):
-		caption.modulate.a = 0.0
+		effects.hide_monster_stats(caption, true)
 	var duration := DuelEffects.BATTLE_REVEAL_FLIP if battle_reveal else (0.233 if rotate_only else 0.290)
 	await effects.turn_card(art, texture, angle, duration, Callable(), duration, face_up, battle_reveal)
 	if art != null and art.texture != null:
@@ -1447,7 +1447,7 @@ func animate_return_to_hand(event: Dictionary, tile: Control) -> void:
 	var caption := tile.find_child("CardCaption", true, false) as Control
 	var origin := field_card_center(tile)
 	if caption != null:
-		caption.hide()
+		effects.hide_monster_stats(caption)
 	var texture := card_back
 	if art != null:
 		texture = art.texture
@@ -1556,7 +1556,7 @@ func animate_fusion_material(event: Dictionary, arrival: Dictionary) -> int:
 		var tile: Control = ui_buttons.get("field:%d:%d" % [seat, slot])
 		var caption := tile.find_child("CardCaption", true, false) if tile != null else null
 		if caption != null:
-			caption.hide()
+			effects.hide_monster_stats(caption)
 		source.texture = null
 	await effects.move_to_pile(texture, face, origin, effects.center_of(grave), start_size, grave.size,
 		start_angle, grave.rotation, DuelEffects.FUSION_TRANSFER_TIME * travel_scale, Vector2(0.24, 0.86),
@@ -1797,7 +1797,7 @@ func animate_banish(event: Dictionary, targeted := false) -> void:
 		texture = source.texture if source != null and source.texture != null else face
 	var depart := func():
 		if caption != null:
-			caption.hide()
+			effects.hide_monster_stats(caption)
 		if sword != null:
 			sword.hide()
 		match location:
@@ -2189,7 +2189,7 @@ func animate_monster_activation(event: Dictionary, seat: int) -> void:
 				hidden_battle_caption = Vector3i(seat, slot, int(event.card.id))
 				var caption := ui_buttons["field:%d:%d" % [seat, slot]].find_child("CardCaption", true, false) as Control
 				if caption != null:
-					caption.modulate.a = 0.0
+					effects.hide_monster_stats(caption, true)
 			await wait_until_animation_time(flash_at)
 			await effects.show_card_activation(source, 0.0, true, DuelEffects.SPELL_FLASH_TIME,
 				DuelEffects.BATTLE_FLIP_RESOLVE_DELAY, true)
@@ -2782,7 +2782,7 @@ func animate_control_transfer(event: Dictionary, tile: Control) -> void:
 		prior.defense = old_caption.defense.to_int()
 	await get_tree().process_frame
 	if old_caption != null:
-		old_caption.modulate.a = 0.0
+		effects.hide_monster_stats(old_caption, true)
 	await effects.transfer_monster(source, art)
 	caption.set_stats(prior, "ATK" if in_attack else "DEF", prior != null)
 
@@ -3101,6 +3101,11 @@ func clear_attack_markers() -> void:
 
 func add_attack_marker(tile: Control, seat: int, targeting := false) -> void:
 	if tile.get_node_or_null("AttackSword") != null:
+		return
+	# A snapshot may still contain an attack-ready slot during a departure.
+	# Never recreate a field sword over a card whose stats have been hidden.
+	var caption := tile.find_child("CardCaption", true, false) as DuelStats
+	if caption == null or not caption.visible or caption.modulate.a <= 0.0 or caption.card_id == 0:
 		return
 	var sword := effects.make_sword()
 	sword.name = "AttackSword"
@@ -3914,7 +3919,7 @@ func card_tile(parent: Control, card, facedown: bool, stance: String, dimensions
 		if monster_zone:
 			var caption := add_card_stats(inner, card, stance, true, int(location[0]) == 1)
 			if hidden_battle_caption == Vector3i(int(location[0]), int(location[2]), int(card.id)):
-				caption.modulate.a = 0.0
+				effects.hide_monster_stats(caption, true)
 	elif facedown:
 		if card_back != null:
 			card_art(inner, card_back, art_angle, field_zone, caption_side)
