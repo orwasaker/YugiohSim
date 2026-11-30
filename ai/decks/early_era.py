@@ -113,9 +113,11 @@ def score_choices(view,choices,profile,planning=False):
             if c.action=="activate":
                 # A modeled optional activation must earn its cost against
                 # waiting; legacy heuristics cannot force a negative-value play.
-                parts={"predicted_sequence":max(-100,min(150,gain*24-2))}
+                parts["predicted_sequence"]=max(-30,min(100,gain*24-2))
             else:
                 parts["predicted_sequence"]=max(-30,min(80,gain*7))
+        if c.action == 'reposition' and c.card and any(m.slot==c.slot and not m.face_up for m in view.own) and view.life<view.opposing_life and any(h.code==22046459 for h in view.hand) and c.card.attack*2>strongest_attack(view.opposing):
+            parts['prepare_megamorph']=35
         if c.action in ("normal_summon","set_monster") and c.card and c.card.level>4 and view.stolen_slots:
             required=2 if c.card.level>=7 else 1
             if len(view.own)>=required:
