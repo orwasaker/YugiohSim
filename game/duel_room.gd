@@ -1482,7 +1482,7 @@ func animate_return_to_hand(event: Dictionary, tile: Control) -> void:
 	var landed := await effects.move_card(texture, flip_to, origin, destination,
 		Vector2(starting_height, hand_art_height()), 0.267,
 		monster_card_angle(owner_seat, true), starting_angle, false, hand_arrival(owner_seat, int(event.hand_index), 0.0),
-		Vector2(art.size.x if art != null else hand_size.x, hand_size.x), false, not bool(event.get("face_up", true)))
+		Vector2(art.size.x if art != null else hand_size.x, hand_size.x), false, flip_to != null)
 	finish_hand_arrival(owner_seat, int(event.hand_index), event.card, landed)
 
 
@@ -2406,7 +2406,7 @@ func animate_draw(event: Dictionary, seat: int, next_is_draw: bool) -> void:
 	var hand_size := portrait_card_size(Vector2(HAND_CARD_SIZE.x, hand_art_height()))
 	var faces: Array[Texture2D] = []
 	for card in event.cards:
-		faces.append(card_texture(card) if card != null and (seat == 0 or bool(snapshot.debug_mode)) else null)
+		faces.append(card_texture(card) if card != null and (seat == 0 or bool(snapshot.debug_mode)) else card_back)
 	var flight_faces: Array = event.flight_faces
 	for index in range(count):
 		var hand_index := int(event.start_index) + index
@@ -2427,7 +2427,7 @@ func animate_add_to_hand(event: Dictionary, seat: int) -> void:
 	var source_seat := int(event.old_player)
 	var pile: TextureRect = pile_art["%s:%d" % [source_name, source_seat]]
 	var moving_face := card_texture(event.source_card) if event.source_card != null else card_back
-	var arriving_face := card_texture(event.card) if event.card != null else (card_back if source_zone == 16 else null)
+	var arriving_face := card_texture(event.card) if event.card != null and (seat == 0 or bool(snapshot.debug_mode)) else card_back
 	if source_zone == 1:
 		displayed_decks[source_seat] -= 1
 		show_deck_count(source_seat, displayed_decks[source_seat])
@@ -2564,7 +2564,7 @@ func animate_hand_visibility(event: Dictionary, seat: int, conceal_own := false)
 		# A player already sees their own hand from this side of the board.
 		if seat == 0 and not conceal_own:
 			texture = art.texture
-		if texture != null and (showing or texture != art.texture):
+		if texture != null and texture != art.texture:
 			changes.append({"art": art, "texture": texture, "angle": monster_card_angle(seat, true),
 				"width": art.scale.x})
 	await effects.flip_hand_row(changes)
