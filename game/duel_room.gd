@@ -494,12 +494,6 @@ func inspect_while_paused() -> void:
 		update_live_card_inspection()
 
 
-func _exit_tree() -> void:
-	if duel_paused:
-		DuelAnimationClock.set_paused(false)
-		get_tree().paused = false
-
-
 func _process(_delta: float) -> void:
 	refresh_chain_button()
 	update_list_background_hover()
@@ -2199,6 +2193,9 @@ func prepare_field_assets(card: Dictionary) -> void:
 
 
 func _exit_tree() -> void:
+	if duel_paused:
+		DuelAnimationClock.set_paused(false)
+		get_tree().paused = false
 	stop_tab_boost()
 	for task in field_asset_tasks.values():
 		WorkerThreadPool.wait_for_task_completion(int(task))
