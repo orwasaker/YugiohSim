@@ -62,6 +62,7 @@ class Observation:
     extra_tribute_slots: tuple[int, ...] = ()
     original_attacks: tuple[tuple[int, int], ...] = ()
     attack_lock_sources: tuple[tuple[bool, int, int], ...] = ()
+    battle_ready_slots: tuple[int, ...] | None = None
 
 
 @dataclass(frozen=True)

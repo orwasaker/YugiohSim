@@ -4,7 +4,7 @@ from ai.decks.beatdown import score_choices as combat, ScoredChoice, capability_
 from ai.decks.yugi_set1 import score_choices as yugi
 from ai.early_effects import effect_score, monster_value, hand_value
 from ai.evaluation import strongest_attack, attack_power
-from ai.predictive import plan, initial, evaluate, equip_transition, EQUIPS, REBORN, CONTROL, POLY, RITUAL, BOARD, MESSAGES, TRAPS, FLIPS, FUSIONS
+from ai.predictive import plan, initial, evaluate, equip_transition, battle_choice_values, EQUIPS, REBORN, CONTROL, POLY, RITUAL, BOARD, MESSAGES, TRAPS, FLIPS, FUSIONS
 
 SEARCHERS={26202165,78010363,83011277,83011278,95178994,23401839,57617178}
 RECOVERY={31560081,28933734}
@@ -122,6 +122,7 @@ def score_choices(view,choices,profile,planning=False,diagnostics=None):
     voluntary={"end_phase","battle_phase","main_phase_2","pass_chain","no","cancel_selection"}
     mandatory=not any(c.action in voluntary for c in choices)
     predictions=plan(view,choices,profile,diagnostics=diagnostics) if planning else {}
+    battle_values=battle_choice_values(view,choices) if any(c.action in ('battle_phase','attack','attack_target') for c in choices) else {}
     result=[]
     for c in choices:
         parts=dict(base[c.index].contributions) if c.index in base else {}
@@ -129,9 +130,8 @@ def score_choices(view,choices,profile,planning=False,diagnostics=None):
         special=tactical(c,view,profile,mandatory)
         if effect is not None:parts={"shared_effect":effect}
         if special is not None:parts={"tactical":special}
-        if c.action in ("attack","attack_target"):
-            # Existing combat's large priorities preserve battle ordering.
-            pass
+        if c.index in battle_values:
+            parts={"battle_sequence":battle_values[c.index]}
         key=(c.action,c.card.code if c.card else c.source_code)
         if key in predictions:
             gain=predictions[key]
@@ -193,5 +193,14 @@ def score_choices(view,choices,profile,planning=False,diagnostics=None):
             if c.action == 'activate' and (c.card.code if c.card else c.source_code) in EQUIPS and not (key[1]==22046459 and view.life>view.opposing_life and any(m.face_up and m.card for m in view.opposing)) and not any(m.face_up and m.card and not m.cannot_attack for m in view.own):
                 parts['no_usable_equip_target'] = -200
             result.append(ScoredChoice(c,parts))
+    # If passing would expose an empty field, prefer the best legal set
+    # even when every available defense is scored poorly. Do not override
+    # a stronger proactive action or mandatory response.
+    if not view.own and view.opposing and strongest_attack(view.opposing)>0:
+        sets=[item for item in result if item.choice.action=="set_monster"]
+        if sets and result and max(result,key=lambda item:item.score).choice.action=="end_phase":
+            best_set=max(sets,key=lambda item:item.score)
+            result=[ScoredChoice(item.choice,{**item.contributions,"last_defender":1-item.score})
+                    if item==best_set else item for item in result]
     if not result:result=[ScoredChoice(c,{"legal_fallback":-100}) for c in choices if c.action not in ("unselect_toggle","untribute")] or [ScoredChoice(c,{"legal_fallback":-100}) for c in choices]
     return result

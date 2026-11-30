@@ -1580,6 +1580,7 @@ class PlayableDuel:
                                own_face_up_backrow=tuple(code for code, face in self.spells[player].values() if face),
                                opponent_turn=self.turn_player != player,
                                battle_active=self.phase[0] == 'battle',
+                               battle_ready_slots=tuple(self.attack_ready) if self.phase[0]=='battle' else None,
                                chain_code=next(reversed(self.chain_visual_links.values()), {}).get('code', 0),
                                chain_is_own=next(reversed(self.chain_visual_links.values()), {}).get('player') == player,
                                position_locks=tuple(slot for seat, slot in self.position_locks if seat == player),

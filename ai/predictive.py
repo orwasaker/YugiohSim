@@ -2,6 +2,7 @@
 from dataclasses import dataclass, replace
 from itertools import combinations
 from collections import Counter
+from functools import lru_cache
 from ai.observation import Card, Monster
 
 EQUIPS={40619825:1000,65169794:500,98495314:500,64047146:700,99597615:700,83225447:700,22046459:0}
@@ -99,54 +100,176 @@ def stat(m, attack):
         return 1500 if attack else 1800
     return max(0,m.card.attack if attack else m.card.defense)
 
-def battle_gain(attackers, defenders, life, enemy_life):
-    """Conservative one-battle-phase rollout using only public monsters."""
-    remaining=list(defenders)
-    gain=0.0
-    damage=0
-    for attacker in sorted((m for m in attackers if m.face_up and m.in_attack and not m.cannot_attack),
-                           key=lambda m:stat(m,True), reverse=True):
-        atk=stat(attacker,True)
-        if not remaining:
-            if not attacker.cannot_direct_attack:
-                damage+=atk
+@dataclass(frozen=True)
+class BattleResult:
+    own: tuple
+    opp: tuple
+    life: int
+    enemy_life: int
+    gain: float = 0.0
+    moves: tuple = ()
+
+
+def battle_reward(result, life, enemy_life):
+    if result.life <= 0:
+        return -100.0
+    if result.enemy_life <= 0:
+        return 100.0
+    return result.gain + (enemy_life-result.enemy_life)/1800 - (life-result.life)/max(600,min(1800,life/2))
+
+
+def attack_step(own, opp, life, enemy_life, attacker, target):
+    """Public-info, ordinary single attack. Never a native response."""
+    atk = stat(attacker, True)
+    lost = removed = False
+    gain = 0.0
+    if target is None:
+        enemy_life -= atk
+    else:
+        delta = atk - stat(target, target.in_attack)
+        if target.in_attack:
+            enemy_life -= max(0, delta)
+            life -= max(0, -delta)
+            removed = delta >= 0 and atk > 0
+            lost = delta <= 0 and stat(target, True) > 0
+        else:
+            life -= max(0, -delta)
+            removed = delta > 0
+        if attacker.slot in target.protected_against or (
+                not target.capabilities_known and target.card and target.card.code == 31305911):
+            removed = False
+        if target.slot in attacker.protected_against:
+            lost = False
+        if removed:
+            opp = remove(opp, target)
+            gain += combat_value(target) * (1 if target.card else .45)
+        if lost:
+            own = remove(own, attacker)
+            gain -= combat_value(attacker)
+    return BattleResult(own, opp, life, enemy_life, gain,
+                        ((attacker.slot, target.slot if target is not None else None),))
+
+
+def possible_targets(attacker, defenders):
+    if not defenders:
+        return () if attacker.cannot_direct_attack else (None,)
+    # Restrictions are conditional; do not model a prohibited target when
+    # an unrestricted target exists. Native selection remains authoritative.
+    return tuple(m for m in defenders if not m.battle_target_restricted) or defenders
+
+
+@lru_cache(maxsize=16384)
+def battle_rollout(own, opp, life, enemy_life, ready):
+    """Search attack order, target order and stopping, with each slot used once.
+
+    Five monster zones bound the depth. Memoization merges equivalent attack
+    orders. Unknown sets use estimated stats, never their hidden card identity.
+    """
+    best = BattleResult(own, opp, life, enemy_life)
+    if life <= 0 or enemy_life <= 0 or not ready:
+        return best
+    best_score = battle_reward(best, life, enemy_life)
+    for attacker in own:
+        if attacker.slot not in ready or not attacker.face_up or not attacker.in_attack or attacker.cannot_attack:
             continue
-        targets=[]
-        for target in remaining:
-            defense=stat(target,target.in_attack)
-            if atk>defense:
-                hit=atk-defense if target.in_attack else 0
-                # Unknown sets are estimates, not known kills.
-                protected=attacker.slot in target.protected_against or (not target.capabilities_known and target.card and target.card.code==31305911)
-                reward=(0 if protected else combat_value(target)*(1.0 if target.card else .45))+hit/1800
-                if reward>0:targets.append((reward,hit,target,protected))
-        if targets:
-            reward,hit,target,protected=max(targets,key=lambda x:x[0])
-            gain+=reward-hit/1800
-            damage+=hit
-            if not protected:remaining.remove(target)
-    gain+=damage/1800
-    if damage>=enemy_life:
-        gain+=16
-    return gain,tuple(remaining)
+        for target in possible_targets(attacker, opp):
+            step = attack_step(own, opp, life, enemy_life, attacker, target)
+            if step.life <= 0:
+                continue
+            if step.own == own and step.opp == opp and step.life == life and step.enemy_life == enemy_life:
+                continue
+            rest = battle_rollout(step.own, step.opp, step.life, step.enemy_life,
+                                  tuple(i for i in ready if i != attacker.slot))
+            result = replace(rest, gain=step.gain+rest.gain, moves=step.moves+rest.moves)
+            score = battle_reward(result, life, enemy_life)
+            if score > best_score + 1e-8:
+                best, best_score = result, score
+    return best
+
+
+def ready_slots(own):
+    return tuple(m.slot for m in own if m.face_up and m.in_attack and not m.cannot_attack)
+
+
+def battle_gain(attackers, defenders, life, enemy_life):
+    result = battle_rollout(attackers, defenders, life, enemy_life, ready_slots(attackers))
+    return battle_reward(result, life, enemy_life), result.opp
+
 
 def opponent_reply(s, defenders):
-    """Estimate the next opponent battle; allow public position changes.
-    No private cards or future draws are inspected."""
-    enemy=tuple(m for m in defenders if m.face_up)
-    variants=[enemy,tuple(replace(m,in_attack=True) if not m.cannot_change_position else m for m in enemy)]
-    for m in enemy:
-        if not m.in_attack and not m.cannot_change_position:
-            variants.append(tuple(replace(x,in_attack=True) if x==m else x for x in enemy))
-    # A threatened monster can also retreat to defense before our next turn.
-    # This is a soft horizon estimate, not a claim that every reposition is legal.
-    def reply_cost(row):
-        pressure, survivors=battle_gain(row,s.own,s.enemy_life,s.life)
-        future, _=battle_gain(survivors,row,s.life,s.enemy_life)
-        return pressure-.25*future
+    """Worst public-board counterattack, after actual projected casualties."""
+    enemy = tuple(m for m in defenders if m.face_up)
+    variants = [enemy, tuple(replace(m, in_attack=True) if not m.cannot_change_position else m for m in enemy)]
+    variants.extend(tuple(replace(x,in_attack=True) if x==m else x for x in enemy)
+                    for m in enemy if not m.in_attack and not m.cannot_change_position)
     variants.extend(tuple(replace(x,in_attack=False) if x==m else x for x in enemy)
                     for m in enemy if m.in_attack and not m.cannot_change_position)
-    return max((reply_cost(row) for row in variants),default=0)
+    def reply_cost(row):
+        result = battle_rollout(row,s.own,s.enemy_life,s.life,ready_slots(row))
+        pressure = battle_reward(result,s.enemy_life,s.life)
+        if result.enemy_life <= 0:
+            return 100.0
+        # Damage at low LP matters disproportionately, even if not yet lethal.
+        pressure += (s.life-result.enemy_life)/max(600,s.life)*5
+        future,_ = battle_gain(result.opp,result.own,result.enemy_life,result.life)
+        return pressure-.25*future
+    return max(0.0,max((reply_cost(row) for row in variants),default=0))
+
+
+def after_battle(s, result):
+    return replace(s,own=result.own,opp=result.opp,life=result.life,enemy_life=result.enemy_life)
+
+
+def outcome_value(s, result):
+    if result.enemy_life <= 0:
+        return 100.0
+    if result.life <= 0:
+        return -100.0
+    return .85*battle_reward(result,s.life,s.enemy_life)-.9*opponent_reply(after_battle(s,result),result.opp)
+
+
+def battle_choice_values(view, choices):
+    """Execute the same rollout at real attack/target prompts, using legal
+    remaining attackers (the engine's attack flags alone do not track usage)."""
+    s = initial(view)
+    ready = view.battle_ready_slots
+    if ready is None:
+        ready = ready_slots(s.own)
+    if any(c.action == "attack" for c in choices):
+        ready = tuple(c.slot for c in choices if c.action == "attack" and c.slot is not None)
+    passing = outcome_value(s,BattleResult(s.own,s.opp,s.life,s.enemy_life))
+    values = {}
+    for c in choices:
+        if c.action == "battle_phase":
+            result = battle_rollout(s.own,s.opp,s.life,s.enemy_life,ready_slots(s.own))
+            values[c.index] = (outcome_value(s,result)-passing)*20 if result.moves else -.5
+            continue
+        if c.action not in ("attack","attack_target"):
+            continue
+        attacker = view.attacking if c.action=="attack_target" else next((m for m in s.own if m.slot==c.slot),None)
+        if attacker is None or attacker.card is None or attacker.cannot_attack:
+            continue
+        # A target prompt may carry an older copy of the attacking monster.
+        attacker = next((m for m in s.own if m.slot==attacker.slot),attacker)
+        if attacker not in s.own:
+            continue
+        if c.action=="attack_target":
+            targets = tuple(m for m in s.opp if m.slot==c.slot)
+        else:
+            targets = possible_targets(attacker,s.opp)
+            if c.direct and None not in targets and not attacker.cannot_direct_attack:
+                targets += (None,)
+        scores=[]
+        for target in targets:
+            step=attack_step(s.own,s.opp,s.life,s.enemy_life,attacker,target)
+            rest=battle_rollout(step.own,step.opp,step.life,step.enemy_life,
+                                tuple(i for i in ready if i!=attacker.slot))
+            result=replace(rest,gain=step.gain+rest.gain,moves=step.moves+rest.moves)
+            scores.append((outcome_value(s,result)-passing)*20)
+        if scores:
+            values[c.index]=max(scores)
+    return values
+
 
 def evaluate(s,profile):
     types=dict(s.types)
@@ -160,9 +283,12 @@ def evaluate(s,profile):
     score+=(s.life-s.enemy_life)/1800-s.risk
     if s.life<=0:return -1000
     if s.enemy_life<=0:return 1000
-    immediate,survivors=battle_gain(s.own,s.opp,s.life,s.enemy_life) if s.battle else (0,s.opp)
-    score+=immediate*.85
-    score-=opponent_reply(s,survivors)*.9
+    # The cheapest excess cards will be discarded at the end of the turn.
+    excess=max(0,len(s.hand)+s.unknown_draws-6)
+    score-=sum(sorted([reserve_value(c,types,profile) for c in s.hand]+[1.65]*s.unknown_draws)[:excess])
+    passing=BattleResult(s.own,s.opp,s.life,s.enemy_life)
+    combat=battle_rollout(s.own,s.opp,s.life,s.enemy_life,ready_slots(s.own)) if s.battle else passing
+    score+=max(outcome_value(s,passing),outcome_value(s,combat))
     # Small positioning term retains sensible development even on empty boards.
     score+=sum(stat(m,m.in_attack)/9000 for m in s.own)
     if profile=="kaiba_deck":score+=(40-s.enemy_deck)*.25
@@ -282,6 +408,9 @@ def plan(view,choices,profile,width=16,depth=4,diagnostics=None):
                 score=evaluate(child,profile)-base-.12*level
                 if diagnostics is not None:
                     step={"action":key[0], "code":key[1], "own_after":[{"slot":m.slot,"code":m.card.code if m.card else None,"attack":m.card.attack if m.card else None,"defense":m.card.defense if m.card else None,"in_attack":m.in_attack,"face_up":m.face_up} for m in child.own], "opposing_after":[{"slot":m.slot,"code":m.card.code if m.card else None,"attack":m.card.attack if m.card else None,"in_attack":m.in_attack,"face_up":m.face_up} for m in child.opp], "life":child.life,"opposing_life":child.enemy_life,"evaluation_gain":score}
+                    if child.battle:
+                        battle=battle_rollout(child.own,child.opp,child.life,child.enemy_life,ready_slots(child.own))
+                        step["battle_preview"]={"attacks":battle.moves,"life":battle.life,"opposing_life":battle.enemy_life}
                     history_next=history+(step,)
                     if score>best.get(origin,-1000):paths[origin]=history_next
                 else:history_next=()

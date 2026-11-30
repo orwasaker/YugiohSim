@@ -3,7 +3,7 @@ import unittest
 from dataclasses import replace
 
 from ai.observation import Card, Choice, Monster, Observation
-from ai.predictive import plan, initial, equip_transition
+from ai.predictive import plan, initial, equip_transition, battle_rollout, ready_slots, battle_choice_values
 from ai.decks.early_era import score_choices
 
 MEGAMORPH = Card(22046459, 0, 0, 0)
@@ -63,6 +63,66 @@ class PredictiveTests(unittest.TestCase):
         view = replace(position((board(WALL, attack=False),)),
                        opposing=(Monster(0, None, False, False),))
         self.assertLess(plan(view, (ACTIVATE, END), PROFILE)[KEY], 0)
+
+class BattlePlanningTests(unittest.TestCase):
+    def setUp(self):
+        self.boss=Card(89631139,3000,2500,8)
+        self.thunder=Card(31786629,1600,1500,5)
+        self.poly=Card(24094653,0,0,0)
+        self.fusion=Card(54752875,2800,2100,7)
+        self.small=Card(24611934,1600,1200,4)
+        self.view=Observation((board(self.boss),),(board(self.boss),),
+            (self.thunder,self.thunder,self.poly,self.small),3,4000,4200,16,
+            normal_available=True,battle_available=True,extra_cards=(self.fusion,),
+            card_types=((self.boss.code,17),(self.thunder.code,33),(self.poly.code,2),
+                        (self.fusion.code,65),(self.small.code,17)))
+
+    def test_equal_trade_opens_lethal(self):
+        own=(board(self.boss),board(self.fusion,1),board(self.small,2))
+        result=battle_rollout(own,self.view.opposing,4000,4200,ready_slots(own))
+        self.assertLessEqual(result.enemy_life,0)
+        self.assertEqual(result.moves[0],(0,0))
+        self.assertNotIn(own[0],result.own)
+
+    def test_no_pointless_equal_trade(self):
+        result=battle_rollout(self.view.own,self.view.opposing,4000,4200,(0,))
+        self.assertEqual(result.moves,())
+
+    def test_fusion_and_normal_summon_plan(self):
+        choices=(Choice(0,"activate",self.poly),Choice(1,"normal_summon",self.small),
+                 Choice(2,"battle_phase"),END)
+        predicted=plan(self.view,choices,"kaiba_fusion")
+        self.assertGreater(predicted[("activate",self.poly.code)],0)
+        self.assertGreater(predicted[("normal_summon",self.small.code)],0)
+
+    def test_battle_actions_follow_lethal(self):
+        own=(board(self.boss),board(self.fusion,1),board(self.small,2))
+        view=replace(self.view,own=own,battle_ready_slots=(0,1,2))
+        choices=tuple(Choice(i,"attack",m.card,slot=m.slot) for i,m in enumerate(own))
+        scores=battle_choice_values(view,choices)
+        self.assertGreater(scores[0],max(scores[1],scores[2]))
+        ranked=score_choices(view,choices+(END,),"kaiba_fusion")
+        self.assertEqual(max(ranked,key=lambda x:x.score).choice,choices[0])
+
+    def test_spent_attacker_cannot_attack_again(self):
+        own=(board(self.fusion,1),board(self.small,2))
+        view=replace(self.view,own=own,opposing=(),battle_ready_slots=(2,))
+        choice=Choice(0,"attack",self.small,slot=2,direct=True)
+        scores=battle_choice_values(view,(choice,END))
+        self.assertLess(scores[0],500)
+
+    def test_protected_equal_target_is_not_removed(self):
+        target=replace(board(self.boss),protected_against=(0,),capabilities_known=True)
+        result=battle_rollout((board(self.boss),board(self.fusion,1)),(target,),4000,4200,(0,1))
+        self.assertEqual(result.moves,())
+
+    def test_empty_field_defensive_fallback(self):
+        view=replace(self.view,own=(),life=400,hand=(self.small,),
+                     opposing=(board(self.boss),board(self.boss,1)))
+        choice=Choice(0,"set_monster",self.small)
+        ranked=score_choices(view,(choice,END),"kaiba_fusion",planning=True)
+        self.assertEqual(max(ranked,key=lambda x:x.score).choice,choice)
+
 
 if __name__ == "__main__":
     unittest.main()
