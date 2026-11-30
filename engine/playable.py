@@ -186,6 +186,9 @@ class PlayableDuel:
         self.hand_activations = set()
         self.confirmed_targets = set()
         self.ai_capabilities = {}
+        self.presentation_stats = {}
+        self.pending_attack_costs = []
+        self.attack_cost_source = None
         self.ai_battle_protection = set()
         self.ai_attack_locks = set()
         self.ai_extra_tributes = set()
@@ -315,6 +318,17 @@ class PlayableDuel:
                 self.ai_battle_protection.clear()
                 self.ai_attack_locks.clear()
                 self.ai_extra_tributes.clear()
+            elif hint == HINT_MESSAGE and value >> 40 == 0x59534d:
+                loc = (value >> 32) & 0xFF
+                seat, slot = divmod(loc, 16)
+                monster = state.monsters[seat].get(slot)
+                if monster is not None and monster.face_up:
+                    current = (monster.card.code, (value >> 16) & 0xFFFF, value & 0xFFFF)
+                    previous = self.presentation_stats.get((seat, slot))
+                    self.presentation_stats[seat, slot] = current
+                    if previous != current:
+                        self.visual_events.append({"type": "live_stats", "player": seat, "slot": slot,
+                                                   "card_id": current[0], "attack": current[1], "defense": current[2]})
             elif hint == HINT_MESSAGE and value >> 32 == 0x59534900:
                 self.ai_capabilities[(value >> 16) & 0xFF] = value & 0xFFFF
             elif hint == HINT_MESSAGE and value >> 32 == 0x59534a00:
@@ -523,9 +537,10 @@ class PlayableDuel:
                          "lp": state.life[player]}
                 # Native attack costs are paid before MSG_ATTACK; only defer
                 # presentation if the matching declaration actually arrives.
-                if state.attacker is not None and state.attacker[0] == player and not self.resolving_chain:
-                    event["attack_cost_slot"] = state.attacker[1]
-                self.visual_events.append(event)
+                if self.attack_cost_source is not None and self.attack_cost_source[0] == player and not self.resolving_chain:
+                    self.pending_attack_costs.append(event)
+                else:
+                    self.visual_events.append(event)
         elif kind in (DAMAGE, RECOVER):
             player, amount = unpack("<BI", body)
             actor = "You" if player == 0 else "Opponent"
@@ -576,14 +591,13 @@ class PlayableDuel:
             attack_event = {"type": "attack", "player": player, "slot": slot,
                             "target_player": target_player if target else 1 - player,
                             "target_slot": target_slot if target else None, "redirected": redirected}
-            costs = []
-            for pending in reversed(self.visual_events):
-                if pending["type"] != "lp_cost" or pending["player"] != player or pending.get("attack_cost_slot") != slot:
-                    break
-                costs.insert(0, pending)
-            if costs and not redirected:
-                del self.visual_events[-len(costs):]
-                attack_event["attack_costs"] = costs
+            if self.pending_attack_costs and self.attack_cost_source == source and not redirected:
+                attack_event["attack_costs"] = self.pending_attack_costs
+                self.pending_attack_costs = []
+            elif self.pending_attack_costs:
+                self.visual_events.extend(self.pending_attack_costs)
+                self.pending_attack_costs = []
+            self.attack_cost_source = None
             self.visual_events.append(attack_event)
             state.attacker = None
         elif kind == BATTLE_RESULT:
@@ -884,6 +898,7 @@ class PlayableDuel:
                     self.spells[old_player].pop(slot, None)
                     self.backrow_set_turn.pop((old_player, slot), None)
             if old_location == LOCATION_MZONE:
+                self.presentation_stats.pop((old_player, slot), None)
                 if (old_player, old_location, slot) != (player, location, new_slot):
                     if old_player == 1:
                         self.ai_stolen_slots.discard(slot)
@@ -1340,6 +1355,9 @@ class PlayableDuel:
                         self.core.respond(self.duel.handle, preferred, len(preferred))
                         continue
             if kind == BATTLE:
+                self.visual_events.extend(self.pending_attack_costs)
+                self.pending_attack_costs = []
+                self.attack_cost_source = None
                 self.state.attacker = None
                 self.attack_ready = [action.origin[2] for action in actions if action.label == "attack"]
                 for event in reversed(self.visual_events):
@@ -1779,6 +1797,7 @@ class PlayableDuel:
             self.debug_mode = choice.action == "debug_enable"
         if choice.action == "attack":
             self.state.attacker = (player, choice.slot)
+            self.attack_cost_source = (player, choice.slot)
             self.battle_source = None
             self.battle_target = None
         if choice.action == "reposition":
@@ -2023,7 +2042,7 @@ class PlayableDuel:
                              "set_this_turn": self.backrow_set_turn.get((seat, slot)) == view.turn,
                              "card": self.describe(self.state.cards[code]) if face_up or seat == 0 else None}
                             for slot, (code, face_up) in row.items()] for seat, row in enumerate(self.spells)],
-                "lp": [view.life, view.opposing_life], "deck_counts": [self.count(p, LOCATION_DECK) for p in (0, 1)],
+                "lp": [view.life + sum(e['amount'] for e in self.pending_attack_costs if e['player'] == 0), view.opposing_life + sum(e['amount'] for e in self.pending_attack_costs if e['player'] == 1)], "deck_counts": [self.count(p, LOCATION_DECK) for p in (0, 1)],
                 "deck_tops": [self.decks_visible_card(self.cyber_revealed[p]) or self.deck_top(p) for p in (0, 1)],
                 "field_scene": self.field_scene,
                 "field_assets": asset_queue,
