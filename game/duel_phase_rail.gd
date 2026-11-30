@@ -4,6 +4,7 @@ const Art = preload("res://duel_art.gd")
 const Effects = preload("res://duel_effects.gd")
 const RAIL_WIDTH := 92.0
 const CHIP_SIZE := Vector2(29, 65)
+const CHIP_HIT_SIZE := Vector2(39, 65)
 const FIRST_SOCKET := Vector2(213, 65)
 const SOCKET_STEP := 80.0
 const RETRACT_AT := 10 * Effects.FIELD_VIDEO_FRAME
@@ -40,7 +41,7 @@ func add_phase(phase: String, description: String, callback: Callable, enabled: 
 	chip.accessibility_name = description
 	chip.disabled = not enabled
 	chip.position = FIRST_SOCKET + Vector2(0.0, buttons.size() * SOCKET_STEP)
-	chip.size = CHIP_SIZE
+	chip.size = CHIP_HIT_SIZE
 	var blank := StyleBoxEmpty.new()
 	for state in ["normal", "hover", "pressed", "hover_pressed", "disabled"]:
 		chip.add_theme_stylebox_override(state, blank)
