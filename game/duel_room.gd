@@ -966,6 +966,10 @@ func play_visual_events(events: Array, next_board: Array = []) -> void:
 				last_strike_points = {Vector2i(seat, int(event.slot)): start}
 				if not direct:
 					last_strike_points[Vector2i(target_seat, target_slot)] = finish
+				# The declared attack consumes the ready marker even across effect prompts.
+				attack_ready.erase(int(event.slot))
+				if seat == 0 and selected_attacker == int(event.slot):
+					selected_attacker = -1
 				var marker := tile.get_node_or_null("AttackSword") as Control
 				var initial_angle := float(marker.get("aim_angle")) if marker != null else (0.0 if seat == 0 else PI)
 				var redirected := bool(event.get("redirected", false))
@@ -3088,6 +3092,11 @@ func refresh_attack_markers() -> void:
 		for choice in legal_actions():
 			if str(choice.action) == "attack":
 				attack_ready[int(choice.location[2])] = true
+	else:
+		# Intermediate chain/coin prompts must not recreate consumed swords.
+		for slot in attack_ready.keys():
+			if not snapshot.get("attack_slots", []).has(slot):
+				attack_ready.erase(slot)
 
 
 func clear_attack_markers() -> void:
