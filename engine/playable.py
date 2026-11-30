@@ -1374,7 +1374,8 @@ class PlayableDuel:
             # Damage-calculation chain windows precede final battle damage.
             # ATK changes, prevention and redirection can invalidate the
             # preliminary amount and even change which player takes damage.
-            # Only the confirmed DAMAGE message above may publish a popup.
+            # Only confirmed DAMAGE normally publishes a popup; Kuriboh's
+            # decision window below explicitly requests the native preview.
             if player == 0 and kind != CHAIN:
                 available = [self.present(choice, actions[choice.index], hint) for choice in choices
                              if choice.action in PRESENT_ACTIONS
@@ -1422,6 +1423,18 @@ class PlayableDuel:
                         self.respond(player, pass_choice, actions[pass_choice.index])
                         continue
                     available = [self.present(choice, actions[choice.index]) for choice in player_chains]
+                    # Kuriboh specifically needs the native preliminary damage
+                    # displayed before the decision, without deducting any LP.
+                    # Do not publish speculative previews for other chain windows.
+                    if any(actions[choice.index].code == 40640057 for choice in player_chains):
+                        amount = self.pending_battle_damage.get(player, 0)
+                        if amount > 0 and player not in self.previewed_battle_damage:
+                            preview = {"type": "battle_damage_preview", "player": player, "amount": amount}
+                            damaged = self.battle_damage_location(player, 0)
+                            if damaged is not None:
+                                preview["damage_location"] = damaged
+                            self.visual_events.append(preview)
+                            self.previewed_battle_damage.add(player)
                     passing = self.present(pass_choice, actions[pass_choice.index])
                     passing["chain_special_count"] = body[1]
                     available.append(passing)
