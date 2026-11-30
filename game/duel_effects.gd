@@ -2124,7 +2124,7 @@ func show_dice_toss(origin: Vector2, center: Vector2, diameter: float, board_hei
 			var fade := 1.0 - clampf((landing_age - settle_time - hold) / fade_time, 0.0, 1.0)
 			var ground := origin.lerp(contact, flight)
 			var roll_frame := posmod(floori(age * 30.0), 6)
-			var pose := ground - Vector2(0, board_height * 0.17 * arc * (1 if seat == 0 else -1))
+			var pose := ground - Vector2(0, board_height * 0.19 * arc * (1 if seat == 0 else -1))
 			var size_factor := 0.82 + arc * 0.65
 			die.visible = age >= 0.0
 			die.modulate.a = fade
