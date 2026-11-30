@@ -54,6 +54,7 @@ REASON_BATTLE = 0x20
 REASON_EFFECT = 0x40
 REASON_LOST_TARGET = 0x200
 REASON_DISCARD = 0x4000
+REASON_COST = 0x80
 REASON_SPSUMMON = 0x800
 REASON_FUSION_MATERIAL = 0x40008
 TYPE_FLIP = 0x200000
@@ -179,7 +180,7 @@ class PlayableDuel:
         self.damage_calculation = False
         self.pending_battle_damage = {}
         self.previewed_battle_damage = set()
-        self.previewed_hand_activation = None
+        self.pending_hand_additions = ({}, {})
         self.deferred_equip_activations = {}
         self.equip_activation_offer = None
         self.equip_preview = None
@@ -308,6 +309,19 @@ class PlayableDuel:
             self.record_crush_field_checks(self.resolving_origin[0])
         previous_lp = tuple(state.life) if kind == LPUPDATE else None
         state.record(kind, body)
+        if kind == MOVE:
+            # Track newly added instances by native hand index, including
+            # inserts/removals before a later grouped CONFIRM_CARDS message.
+            if old_location == LOCATION_HAND:
+                pending = self.pending_hand_additions[old_player]
+                shifted = {i - (i > slot): entry for i, entry in pending.items() if i != slot}
+                pending.clear()
+                pending.update(shifted)
+            if location == LOCATION_HAND:
+                pending = self.pending_hand_additions[player]
+                shifted = {i + (i >= new_slot): entry for i, entry in pending.items()}
+                pending.clear()
+                pending.update(shifted)
         if kind == HINT:
             hint, player, value = unpack("<BBQ", body)
             if hint == 6 and self.resolving_origin is not None:
@@ -449,11 +463,20 @@ class PlayableDuel:
             for player, cards in enumerate(revealed):
                 if not cards:
                     continue
-                previous = self.visual_events[-1] if self.visual_events else {}
-                if (len(cards) == 1 and previous.get("type") == "add_to_hand" and previous["player"] == player
-                        and previous["start_index"] in cards):
-                    slot, card = next(iter(cards.items()))
-                    self.visual_events.append({"type": "hand_reveal", "player": player, "slot": slot, "card": card})
+                # Confirmed search/recovery results use one reveal per arrival,
+                # even if the core confirms several cards in a single message.
+                for slot, card in tuple(cards.items()):
+                    arrival = self.pending_hand_additions[player].get(slot)
+                    if arrival is None or arrival[0] != card['id']:
+                        continue
+                    self.pending_hand_additions[player].pop(slot)
+                    event = arrival[1]
+                    if any(queued is event for queued in self.visual_events):
+                        event['reveal_card'] = card
+                    else:
+                        self.visual_events.append({"type": "hand_reveal", "player": player, "slot": slot, "card": card})
+                    cards.pop(slot)
+                if not cards:
                     continue
                 self.revealed_hands[player].update(cards)
                 self.visual_events.append({"type": "hand_show", "player": player,
@@ -469,6 +492,7 @@ class PlayableDuel:
             self.visual_events.append({"type": "deck_shuffle", "player": player,
                                        "count": self.deck_sizes[player]})
         elif kind == SHUFFLE_HAND:
+            self.pending_hand_additions[body[0]].clear()
             self.conceal_hand(body[0])
             if body[0] in self.returned_hand_seats or self.resolving_code == 34124316:
                 self.visual_events.append({"type": "hand_shuffle", "player": body[0]})
@@ -664,9 +688,7 @@ class PlayableDuel:
                 name = record.name
                 effect = "Flip effect" if record.type & TYPE_FLIP else "effect"
                 self.events.append(f"{name} activated its {effect}.")
-                if self.previewed_hand_activation == (player, code):
-                    self.previewed_hand_activation = None
-                elif self.equip_preview is not None and self.equip_preview["card"]["id"] == code and self.equip_preview["player"] == player:
+                if self.equip_preview is not None and self.equip_preview["card"]["id"] == code and self.equip_preview["player"] == player:
                     # Already presented before the native target-selection prompt.
                     pass
                 elif location == LOCATION_HAND and self.is_self_equip_candidate(code, location):
@@ -734,6 +756,7 @@ class PlayableDuel:
             self.resolving_chain_id = None
             for seat in (0, 1):
                 self.conceal_hand(seat)
+                self.pending_hand_additions[seat].clear()
             source = self.chain_spell_sources.pop(body[0], None)
             if source is not None and body[0] not in self.negated_chains:
                 seat, slot, code = source
@@ -1088,6 +1111,7 @@ class PlayableDuel:
                     event.update(grave_player=old_player, grave_count=len(grave),
                                  grave_top=self.describe(grave[-1]) if grave else None, grave_source_slot=slot)
                 self.visual_events.append(event)
+                self.pending_hand_additions[player][new_slot] = (code, event)
             elif location == LOCATION_GRAVE and old_location == LOCATION_HAND:
                 card = self.describe(state.graves[player][-1])
                 if reason & REASON_DISCARD:
@@ -1095,7 +1119,7 @@ class PlayableDuel:
                 self.visual_events.append({"type": "hand_destroy" if reason & REASON_DESTROY else "discard",
                                            "player": old_player, "hand_index": slot,
                                            "grave_player": player, "grave_count": len(state.graves[player]),
-                                           "card": card})
+                                           "cost": bool(reason & REASON_COST), "card": card})
 
     def battle_damage_location(self, player, role):
         if role == 1:
@@ -1422,15 +1446,10 @@ class PlayableDuel:
                                      self.resources.cards, summon_tribute=summon_tribute)
             # The native summon/set hint distinguishes a monster to summon
             # from an ordinary hand selection (which may be a discard).
-            if hint in (508, 510):
+            if hint in (508, 509, 510):
                 choices = tuple(replace(c, action="effect_summon_target", card=view.hand[actions[c.index].target[2]])
                     if actions[c.index].label == "select_card" and actions[c.index].target
                     and actions[c.index].target[:2] == (player, LOCATION_HAND) else c for c in choices)
-            if player == 1 and any(c.action == "effect_summon_target" for c in choices):
-                choice = max((c for c in choices if c.action == "effect_summon_target"),
-                             key=lambda c: max(c.card.attack, c.card.defense))
-                self.respond(player, choice, actions[choice.index])
-                continue
             if hint == 509:
                 converted = []
                 for c in choices:
@@ -1442,6 +1461,11 @@ class PlayableDuel:
                         c = replace(c, action="ritual_target", card=candidate)
                     converted.append(c)
                 choices = tuple(converted)
+            if player == 1 and not any(c.action == "ritual_target" for c in choices) and any(c.action == "effect_summon_target" for c in choices):
+                choice = max((c for c in choices if c.action == "effect_summon_target"),
+                             key=lambda c: max(c.card.attack, c.card.defense))
+                self.respond(player, choice, actions[choice.index])
+                continue
             if player == 1 and any(c.action == "ritual_target" for c in choices):
                 choice = max((c for c in choices if c.action == "ritual_target"), key=lambda c: c.card.attack)
                 self.respond(player, choice, actions[choice.index])
@@ -1637,6 +1661,7 @@ class PlayableDuel:
                 ["summon", "set"] if 80921533 in (self.activating_code, self.resolving_code)
                 else ["summon"])
             presented["summon_notice"] = True
+            presented["effect_special_summon"] = selection_hint == 509
         if (label == "tribute" and selection_hint == RELEASE_SELECTION_HINT
                 and SHARE_THE_PAIN in (self.activating_code, self.resolving_code)):
             presented["tribute_notice"] = True
@@ -1777,11 +1802,6 @@ class PlayableDuel:
             if raw.origin and raw.origin[1] == LOCATION_HAND and self.is_self_equip_candidate(raw.code, raw.origin[1]):
                 self.equip_activation_offer = self.monster_activation_event(raw.code, player, raw.origin[1], raw.origin[2])
                 self.equip_activation_offer.pop("type", None)
-        if (choice.action in ("activate", "chain") and raw.origin and raw.origin[1] == LOCATION_HAND
-                and raw.code in self.resources.cards and self.resources.cards[raw.code].type & 0x1
-                and not self.is_self_equip_candidate(raw.code, LOCATION_HAND)):
-            self.record_monster_activation(raw.code, player, LOCATION_HAND, raw.origin[2])
-            self.previewed_hand_activation = (player, raw.code)
         if choice.action == "sort_deck" and player == 1:
             self.visual_events.append({"type": "opposing_deck_order", "player": player,
                                        "count": len(raw.order_cards)})
@@ -1961,6 +1981,8 @@ class PlayableDuel:
             kind, _, _, available = self.waiting
             prompt = {"id": self.identifier, "kind": kind,
                       "actions": [HumanHandOrder.action(action, hand_order) for action in available]}
+            if kind == PLACE and self.resolving_chain:
+                prompt["effect_placement"] = True
             if kind == SELECT_POSITION:
                 code = self.waiting[1][0].code
                 card = self.state.cards.get(code)
