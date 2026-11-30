@@ -41,6 +41,7 @@ def tactical(c,v,profile,mandatory):
         if code==31786629:return 75
         if code in {81480460,81480461,64631466,54912977}:return 65 if v.opposing or code==54912977 else -10
         if code in NEGATION:
+            if v.chain_is_own:return -10000
             relevant=(code==77414722 and dict(v.card_types).get(v.chain_code,0)&2) or (code==3819470 and dict(v.card_types).get(v.chain_code,0)&4)
             return 65 if relevant and v.chain_code in REMOVAL|CONTROL|REBORN|{12580477,83555666,94212438} else -20
         if code in DEFENSE:return 65 if v.opponent_turn and v.battle_active and threat>0 else -25
