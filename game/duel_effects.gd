@@ -414,7 +414,7 @@ func play_timeline(duration: float, update: Callable, elapsed := 0.0) -> void:
 
 func strike(start: Vector2, target: Vector2, direct: bool, elapsed := 0.0,
 		initial_angle := 0.0, marker: Control = null, target_span := 0.0, aim_from_ready := false,
-		fallback_span := 86.0, already_aimed := false) -> void:
+		fallback_span := 86.0, already_aimed := false, pay_at_impact := Callable()) -> void:
 	var started := DuelAnimationClock.now_usec()
 	var timing := attack_time_scale()
 	var target_angle := start.angle_to_point(target) + PI * 0.5
@@ -452,13 +452,18 @@ func strike(start: Vector2, target: Vector2, direct: bool, elapsed := 0.0,
 	blade.queue_redraw()
 	impact_point = target
 	sfx.play(&"attack")
-	await show_attack_impact(blade, target, timing, target_span)
+	await show_attack_impact(blade, target, timing, target_span, pay_at_impact.is_valid())
+	if pay_at_impact.is_valid():
+		# The ring is gone but the embedded sword remains until LP payment ends.
+		await pay_at_impact.call()
+		await play_timeline((HIT_RING_DURATION - HIT_FADE_START) * timing, func(seconds: float):
+			blade.self_modulate.a = 1.0 - clampf(seconds / ((HIT_RING_DURATION - HIT_FADE_START) * timing), 0.0, 1.0))
 	blade.hide()
 	blade.queue_free()
 	sword = null
 
 
-func show_attack_impact(blade: AttackSword, point: Vector2, timing: float, target_span: float) -> void:
+func show_attack_impact(blade: AttackSword, point: Vector2, timing: float, target_span: float, hold_blade := false) -> void:
 	if hit_ring_texture != null:
 		var height := target_span if target_span > 0.0 else float(hit_ring_texture.get_height())
 		hit_ring = card_sprite(hit_ring_texture, point, height)
@@ -468,7 +473,7 @@ func show_attack_impact(blade: AttackSword, point: Vector2, timing: float, targe
 		var ring_age := seconds / timing - HIT_RING_DELAY
 		var progress := clampf(ring_age / HIT_RING_DURATION, 0.0, 1.0)
 		var opacity := 1.0 - clampf(inverse_lerp(HIT_FADE_START, HIT_RING_DURATION, ring_age), 0.0, 1.0)
-		blade.self_modulate.a = opacity
+		blade.self_modulate.a = 1.0 if hold_blade else opacity
 		if hit_ring != null:
 			hit_ring.visible = ring_age >= 0.0
 			hit_ring.scale = Vector2.ONE * lerpf(0.25 if target_span > 0.0 else 0.34, 1.4, progress)
