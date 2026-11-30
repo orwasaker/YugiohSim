@@ -668,6 +668,7 @@ func play_visual_events(events: Array, next_board: Array = []) -> void:
 	var fusion_transfer_end := 0
 	var started_timers := {}
 	var dice_departures := {}
+	var crush_reveals := [0]
 	var banish_targets := {}
 	var fusion_order := {}
 	var mutual_prepared := {}
@@ -771,7 +772,17 @@ func play_visual_events(events: Array, next_board: Array = []) -> void:
 			"hand_reveal":
 				await animate_hand_reveal(event, seat)
 			"crush_check":
-				await animate_crush_check(event, seat)
+				if int(event.location) == 2 and not bool(event.get("lingering", false)):
+					crush_reveals[0] += 1
+					play_overlapping_crush_check(event, seat, crush_reveals)
+					var next_check: Dictionary = events[event_index + 1] if event_index + 1 < events.size() else {}
+					if next_check.get("type") == "crush_check" and int(next_check.get("location", -1)) == 2 and not bool(next_check.get("lingering", false)):
+						await get_tree().create_timer((DuelEffects.HAND_REVEAL_FLASHES * DuelEffects.HAND_REVEAL_PULSE + DuelEffects.HAND_REVEAL_FLIP * 0.5) * effects.playback_scale).timeout
+					else:
+						while crush_reveals[0] > 0:
+							await get_tree().process_frame
+				else:
+					await animate_crush_check(event, seat)
 			"center_activate":
 				await animate_center_activation(event, seat)
 			"hand_destroy":
@@ -2380,13 +2391,26 @@ func refresh_debug_hand(cards: Array) -> void:
 			art.texture = card_texture(cards[index])
 
 
+func play_overlapping_crush_check(event: Dictionary, seat: int, running: Array) -> void:
+	await animate_crush_check(event, seat)
+	running[0] -= 1
+
+
 func animate_crush_check(event: Dictionary, seat: int) -> void:
 	var art := effect_target_art([seat, int(event.location), int(event.slot)])
 	var face := card_texture(event.card)
 	if art == null or art.texture == null or face == null:
 		return
 	if int(event.location) == 2:
-		await effects.reveal_hand_card(art, face, seat)
+		if bool(event.get("lingering", false)):
+			var original_face := art.texture
+			var changes: Array[Dictionary] = [{"art": art, "texture": face, "angle": art.rotation, "width": art.scale.x}]
+			await effects.flip_hand_row(changes)
+			await get_tree().create_timer(0.20 * effects.playback_scale).timeout
+			changes[0]["texture"] = original_face
+			await effects.flip_hand_row(changes)
+		else:
+			await effects.reveal_hand_card(art, face, seat)
 		return
 	var original := art.texture
 	var angle := art.rotation
@@ -3014,6 +3038,10 @@ func try_automatic_placement() -> bool:
 		return false
 	act(first)
 	return true
+
+
+func attack_mode_pending() -> bool:
+	return selected_attacker >= 0 and not find_action("yes").is_empty() and not find_action("no").is_empty()
 
 
 func refresh_attack_markers() -> void:
@@ -3911,7 +3939,7 @@ func card_tile(parent: Control, card, facedown: bool, stance: String, dimensions
 			(pick_from_hand or (not in_hand and (not card_choices.is_empty() or group_available))))
 	if (not stance.is_empty() and int(location[0]) == int(snapshot.turn_player) and int(location[1]) == 4
 			and (attack_ready.has(attack_slot) or attack_slot == selected_attacker)):
-		add_attack_marker(tile, int(location[0]), int(location[0]) == 0 and attack_slot == selected_attacker)
+		add_attack_marker(tile, int(location[0]), int(location[0]) == 0 and attack_slot == selected_attacker and not attack_mode_pending())
 	if card_choices.any(func(choice): return choice.action == "place"):
 		show_placement_mark(tile)
 	return tile
@@ -4670,8 +4698,8 @@ func show_effect_prompt() -> void:
 	var yes := find_action("yes")
 	var no := find_action("no")
 	if not yes.is_empty() and not no.is_empty():
-		var question := "Do you want to use the effect?" if selected_attacker < 0 else "Do you want to continue the attack?"
-		if yes.has("card_name"):
+		var question := "Do you want to use the effect?" if selected_attacker < 0 else "Attack directly?"
+		if yes.has("card_name") and selected_attacker < 0:
 			question = "Activate the effect of [color=#75c9ef]%s[/color]?" % str(yes.card_name)
 		show_yes_no(question, act.bind(yes), act.bind(no))
 	elif legal_actions().any(func(choice): return choice.action in EFFECT_TARGET_ACTIONS):
@@ -5236,20 +5264,26 @@ func act(choice: Dictionary, tribute_confirmed := false, deck_order := []) -> vo
 			direct_attack_art = tile.find_child("CardArt", true, false) as TextureRect
 			direct_unhighlight_at = attack_clicked_at + roundi(DuelEffects.DIRECT_UNHIGHLIGHT * effects.attack_time_scale() * 1000000.0)
 		elif marker != null:
-			marker.set_targeting(true)
+			# Wait for the engine to publish the target or direct-attack prompt.
+			attack_clicked_at = -1
+			marker.set_targeting(false)
 	elif selected_attacker >= 0 and action in ["attack_target", "cancel_selection", "yes", "no"]:
 		var tile: Button = ui_buttons["field:0:%d" % selected_attacker]
 		var marker := tile.get_node_or_null("AttackSword")
 		attack_clicked_at = DuelAnimationClock.now_usec() if action in ["attack_target", "yes"] else -1
 		if marker != null:
-			marker.set_process(false)
-			if attack_clicked_at < 0:
-				marker.hide()
+			if action == "no":
+				marker.set_targeting(true)
+			else:
+				marker.set_process(false)
+				if attack_clicked_at < 0:
+					marker.hide()
 		if action == "attack_target":
 			var defender: Control = ui_buttons.get("field:%d:%d" % [int(choice.location[0]), int(choice.location[2])])
 			if defender != null:
 				clear_card_highlight(defender.find_child("CardArt", true, false) as TextureRect)
-		selected_attacker = -1
+		if action != "no":
+			selected_attacker = -1
 	selected_location = []
 	selected_group.clear()
 	close_card_menu()
