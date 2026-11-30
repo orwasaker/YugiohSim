@@ -76,6 +76,11 @@ def battle_score(attacker: Monster, defender: Monster | None,
         damage = min(0, difference)
         remove = difference > 0
         lose = False
+    # Known battle-indestructible defenders: do not waste attacks without damage.
+    if defender.card.code in {31305911}:
+        remove = False
+        if damage <= 0 and not lose:
+            return {"battle_indestructible": -100, "battle_damage": damage / 100}
     return {
         "opposing_monster_removed": 18 + defender.card.attack / 200 if remove else 0,
         "own_monster_lost": -(20 + attack / 180) if lose else 0,
