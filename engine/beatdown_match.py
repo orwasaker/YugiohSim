@@ -204,7 +204,13 @@ def scoped_choices(view, player, actions, pending_tribute=False, selection_hint=
         elif label == "sort_deck":
             slots = tuple(range(len(action.order_cards)))
         elif label == "select_group":
-            slots = tuple(range(action.selection_bounds[0]))
+            minimum, maximum = action.selection_bounds
+            # A pure own-deck search is a gain, not a material or discard cost.
+            # Native candidate indices are used, not deck sequences.
+            if selection_hint == 506 and all(t[:2] == (player, LOCATION_DECK) for t in action.targets):
+                slots = tuple(sorted(range(len(action.targets)), key=lambda i: discard_cost(cards[action.candidate_codes[i]]) if cards and action.candidate_codes[i] in cards else 0, reverse=True)[:maximum])
+            else:
+                slots = tuple(range(minimum))
         elif label in ("select_card", "tribute", "select_toggle", "unselect_toggle"):
             controller, location, slot = action.target
             if (location == LOCATION_MZONE and (controller == player or summon_tribute)
