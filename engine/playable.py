@@ -755,6 +755,17 @@ class PlayableDuel:
                 event = {"type": "equip", "player": player, "slot": slot,
                          "target_player": target_player, "target_slot": target_slot,
                          "after_revival": (target_player, target_slot) in self.revived_slots}
+                # Some core builds report the equip after moving the monster.
+                # In that case insert it before the matching control transfer,
+                # using the original field coordinates.
+                if self.spells[player].get(slot, (0, False))[0] == 45986603:
+                    transfer = next((e for e in reversed(self.visual_events)
+                                     if e["type"] == "control_transfer" and e["player"] == target_player
+                                     and e["slot"] == target_slot and e["player"] == player), None)
+                    if transfer is not None:
+                        event.update(target_player=transfer["old_player"], target_slot=transfer["old_slot"])
+                        self.visual_events.insert(self.visual_events.index(transfer), event)
+                        return
                 # A transfer paired with EQUIP is different from an already-activated Equip Spell.
                 arrival = self.backrow_arrivals.pop((player, slot), None)
                 if arrival is not None and not arrival.get("monster_equip_activation") and not arrival.get("self_equip_previewed"):
@@ -872,6 +883,14 @@ class PlayableDuel:
                             self.attacked_slots.add((player, new_slot))
                         if locked:
                             self.position_locks.add((player, new_slot))
+                # A control-changing equip must land on the original monster
+                # before its control-transfer animation. Do not discard it.
+                if location == LOCATION_MZONE and old_player != player:
+                    for equip in self.chain_equips:
+                        if ((equip["target_player"], equip["target_slot"]) == (old_player, slot)
+                                and equip["player"] == player
+                                and self.spells[player].get(equip["slot"], (0, False))[0] == 45986603):
+                            self.visual_events.append(equip)
                 self.chain_equips[:] = [event for event in self.chain_equips
                                         if (event["target_player"], event["target_slot"]) != (old_player, slot)]
             if old_location == LOCATION_REMOVED:
