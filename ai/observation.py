@@ -57,6 +57,7 @@ class Observation:
     battle_active: bool = False
     selected_materials: tuple[int, ...] = ()
     chain_code: int = 0
+    chain_is_own: bool = False
     original_attacks: tuple[tuple[int, int], ...] = ()
     attack_lock_sources: tuple[tuple[bool, int, int], ...] = ()
 
