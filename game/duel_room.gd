@@ -770,6 +770,12 @@ func play_visual_events(events: Array, next_board: Array = []) -> void:
 				refresh_debug_hand(event.cards)
 			"hand_reveal":
 				await animate_hand_reveal(event, seat)
+			"crush_check":
+				await animate_crush_check(event, seat)
+			"center_activate":
+				await animate_center_activation(event, seat)
+			"hand_destroy":
+				await animate_hand_destruction(event, seat)
 			"hand_show", "hand_conceal":
 				await animate_hand_visibility(event, seat)
 				if event.type == "hand_show" and event_index + 1 < events.size():
@@ -2372,6 +2378,71 @@ func refresh_debug_hand(cards: Array) -> void:
 		tile.set_meta("PassiveInspectCard", cards[index])
 		if art != null:
 			art.texture = card_texture(cards[index])
+
+
+func animate_crush_check(event: Dictionary, seat: int) -> void:
+	var art := effect_target_art([seat, int(event.location), int(event.slot)])
+	var face := card_texture(event.card)
+	if art == null or art.texture == null or face == null:
+		return
+	if int(event.location) == 2:
+		await effects.reveal_hand_card(art, face, seat)
+		return
+	var original := art.texture
+	var angle := art.rotation
+	var original_scale := art.scale
+	if original == card_back:
+		await effects.turn_card(art, face, angle, 0.290, Callable(), 0.290, true)
+	var targets: Array[CanvasItem] = [art]
+	await effects.confirm_effect_targets(targets, 0.0, false, targets)
+	art.self_modulate = Color.WHITE
+	var corners := art.get_node_or_null("OwnerHoverCorners") as Control
+	if corners != null:
+		corners.hide()
+	if original == card_back:
+		await effects.turn_card(art, original, angle, 0.290, Callable(), 0.290, false)
+	art.scale = original_scale
+
+
+func animate_center_activation(event: Dictionary, _seat: int) -> void:
+	if event.card == null:
+		return
+	var face := card_texture(event.card)
+	if face == null:
+		return
+	var raised := effects.card_sprite(face, effects.center_of(board_surface), board_surface.size.y * 0.26)
+	raised.scale = Vector2.ONE * 0.12
+	raised.modulate.a = 0.0
+	var growth := raised.create_tween().set_parallel(true)
+	growth.tween_property(raised, "scale", Vector2.ONE, 0.20 * effects.playback_scale)
+	growth.tween_property(raised, "modulate:a", 1.0, 0.20 * effects.playback_scale)
+	await growth.finished
+	await animate_activation_flash(raised, event, 0.0, bool(event.get("monster", false)))
+	raised.hide()
+	raised.queue_free()
+
+
+func animate_hand_destruction(event: Dictionary, seat: int) -> void:
+	var index := int(event.hand_index)
+	var art := effect_target_art([seat, 2, index])
+	var face := card_texture(event.card)
+	var departure := hand_departure(seat, index)
+	if art == null or face == null:
+		if departure.is_valid():
+			departure.call(1.0)
+		advance_grave_pile(event)
+		return
+	var raised := effects.card_sprite(face, effects.center_of(art), art.size.y, art.size.x)
+	raised.rotation = art.rotation
+	art.hide()
+	var targets: Array[Dictionary] = [{"art": raised, "caption": null,
+		"on_grave": func():
+			if departure.is_valid():
+				departure.call(1.0)
+			advance_grave_pile(event)}]
+	await effects.shatter_cards(targets, Callable())
+	raised.hide()
+	raised.queue_free()
 
 
 func animate_hand_reveal(event: Dictionary, seat: int) -> void:
