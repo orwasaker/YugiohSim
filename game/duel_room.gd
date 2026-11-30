@@ -1462,7 +1462,7 @@ func animate_return_to_hand(event: Dictionary, tile: Control) -> void:
 	var landed := await effects.move_card(texture, flip_to, origin, destination,
 		Vector2(starting_height, hand_art_height()), 0.267,
 		monster_card_angle(owner_seat, true), starting_angle, false, hand_arrival(owner_seat, int(event.hand_index), 0.0),
-		Vector2(art.size.x if art != null else hand_size.x, hand_size.x))
+		Vector2(art.size.x if art != null else hand_size.x, hand_size.x), false, not bool(event.get("face_up", true)))
 	finish_hand_arrival(owner_seat, int(event.hand_index), event.card, landed)
 
 
@@ -3295,6 +3295,8 @@ func dock_duel_controls(field_column: Control) -> void:
 		control_buttons.position = Vector2(edge + DUEL_DOCK_MARGIN, 12.0)
 		for button: Button in [back_button, options_button, debug_button, chain_button]:
 			var label: String = button.text.replace("\n", " ")
+			if button == chain_button:
+				label = "Chain: Normal"
 			var font := button.get_theme_font("font")
 			var longest := 1.0
 			for word in label.split(" "):
@@ -3302,7 +3304,10 @@ func dock_duel_controls(field_column: Control) -> void:
 			var font_size := clampi(floori(12.0 * (width - 8.0) / longest), 8, 12)
 			button.add_theme_font_size_override("font_size", font_size)
 			var text_width := font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
-			button.text = label if text_width + 8.0 <= width else label.replace(" ", "\n")
+			if button == chain_button:
+				refresh_chain_button()
+			else:
+				button.text = label if text_width + 8.0 <= width else label.replace(" ", "\n")
 		control_buttons.size.x = width
 	field_column.resized.connect(fit)
 	fit.call()
@@ -4452,10 +4457,8 @@ func refresh_chain_button() -> void:
 		return
 	var mode: int = effective_chain_priority()
 	var wording: String = ["Normal", "On", "Off"][mode]
-	var label := "Chain: " + wording
-	# Keep the dock's narrow two-line layout stable.
-	if chain_button.size.x < 105.0:
-		label = "Chain:\n" + wording
+	var label := "Chain:\n" + wording
+	# Always reserve the same two-line footprint for the held and resting modes.
 	if chain_button.text != label:
 		chain_button.text = label
 
