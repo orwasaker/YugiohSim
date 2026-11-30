@@ -121,9 +121,7 @@ def score_choices(view,choices,profile,planning=False,diagnostics=None):
     base={s.choice.index:s for s in (yugi(view,choices) if profile=="yugi_cpu01" else combat(view,choices))}
     voluntary={"end_phase","battle_phase","main_phase_2","pass_chain","no","cancel_selection"}
     mandatory=not any(c.action in voluntary for c in choices)
-    predictions=plan(view,choices,profile) if planning else {}
-    if diagnostics is not None:
-        diagnostics.update(predictions)
+    predictions=plan(view,choices,profile,diagnostics=diagnostics) if planning else {}
     result=[]
     for c in choices:
         parts=dict(base[c.index].contributions) if c.index in base else {}
