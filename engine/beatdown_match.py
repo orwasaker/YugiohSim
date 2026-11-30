@@ -305,9 +305,9 @@ def make_decks(names, resources, rng):
                 deck.extend((MAGIC_ARM_SHIELD, MARSHMALLON))
                 deck.extend((7359741, 7359741))
                 removed = {INJECTION_FAIRY_LILY, GRACEFUL_DICE, SORCIERE_DE_FLEUR,
-                           BARREL_DRAGON, DARK_MAGICIAN, MALEVOLENT_NUZZLER}
+                           DARK_MAGICIAN, MALEVOLENT_NUZZLER}
                 deck = [code for code in deck if code not in removed]
-        expected_size = 45 + int(pre_errata_crush is not None) if name == "balanced" else 40
+        expected_size = 46 + int(pre_errata_crush is not None) if name == "balanced" else 40
         if len(deck) != expected_size or max(Counter(deck).values()) > 3:
             raise RuntimeError(f"Invalid {name} fixture deck size or copy count.")
         shuffle[name].shuffle(deck)
