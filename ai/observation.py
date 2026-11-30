@@ -17,6 +17,16 @@ class Monster:
     card: Card | None
     face_up: bool
     in_attack: bool
+    cannot_attack: bool = False
+    cannot_change_position: bool = False
+    disabled: bool = False
+    cannot_direct_attack: bool = False
+    battle_target_restricted: bool = False
+    effect_target_restricted: bool = False
+    effect_protection: bool = False
+    battle_protection: bool = False
+    protected_against: tuple[int, ...] = ()
+    capabilities_known: bool = False
 
 
 @dataclass(frozen=True)
@@ -48,6 +58,7 @@ class Observation:
     selected_materials: tuple[int, ...] = ()
     chain_code: int = 0
     original_attacks: tuple[tuple[int, int], ...] = ()
+    attack_lock_sources: tuple[tuple[bool, int, int], ...] = ()
 
 
 @dataclass(frozen=True)
