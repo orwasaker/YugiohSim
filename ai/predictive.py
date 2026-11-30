@@ -6,7 +6,9 @@ from ai.observation import Card, Monster
 
 EQUIPS={40619825:1000,65169794:500,98495314:500,64047146:700,99597615:700,83225447:700,22046459:0}
 REBORN={83764718,83764719,70828912}
-CONTROL={4031928,45986603}
+TEMPORARY_CONTROL={4031928,87910978}
+EQUIPPED_CONTROL={45986603}
+CONTROL=TEMPORARY_CONTROL|EQUIPPED_CONTROL
 SWEEP={12580477,19613556,18144506,18144507}
 POLY=24094653
 RITUAL=41426869
@@ -40,9 +42,10 @@ class State:
     battle: bool=False
     types: tuple=()
     original_attacks: tuple=()
+    position_locks: tuple=()
 
 def initial(v):
-    return State(v.hand,v.own,v.opposing,v.own_grave,v.opposing_grave,v.own_backrow,v.opposing_backrow,v.normal_available,v.life,v.opposing_life,v.deck_count,v.opposing_deck_count,v.opposing_hand_count,v.extra_cards,v.stolen_slots,battle=v.battle_available,types=v.card_types,original_attacks=v.original_attacks)
+    return State(v.hand,v.own,v.opposing,v.own_grave,v.opposing_grave,v.own_backrow,v.opposing_backrow,v.normal_available,v.life,v.opposing_life,v.deck_count,v.opposing_deck_count,v.opposing_hand_count,v.extra_cards,v.stolen_slots,battle=v.battle_available,types=v.card_types,original_attacks=v.original_attacks,position_locks=v.position_locks)
 
 def remove(seq,item):
     a=list(seq); a.remove(item); return tuple(a)
@@ -53,7 +56,7 @@ def slot(s):
 def summon(s,c,attack=True):
     i=slot(s)
     if i is None:return None
-    return replace(s,own=s.own+(Monster(i,c,attack,attack),))
+    return replace(s,own=s.own+(Monster(i,c,attack,attack),),position_locks=tuple(sorted(set(s.position_locks)|{i})))
 
 def spend(s,c):
     return replace(s,hand=remove(s.hand,c),grave=s.grave+(c,))
@@ -173,7 +176,7 @@ def equip_transition(s,code,m,opposing=False):
     boost=EQUIPS[code]
     if code==22046459:
         original=dict(s.original_attacks).get(m.card.code,m.card.attack)
-        boost=original if s.life<s.enemy_life else -(original//2) if s.life>s.enemy_life else 0
+        boost=original*2-m.card.attack if s.life<s.enemy_life else original//2-m.card.attack if s.life>s.enemy_life else 0
     if m.card.code==93013676:boost+=500
     changed=tuple(replace(x,card=replace(x.card,attack=max(0,x.card.attack+boost))) if x==m else x for x in row)
     # Opponent can switch position or tribute the target; committed equips
@@ -183,6 +186,10 @@ def equip_transition(s,code,m,opposing=False):
 
 def transitions(s,types):
     # Every transition is a prediction, never a native response.
+    for m in s.own:
+        if not m.card or m.slot in s.position_locks or m.cannot_change_position:continue
+        changed=replace(m,face_up=True,in_attack=not m.in_attack)
+        yield ('reposition',m.card.code),replace(s,own=tuple(changed if x==m else x for x in s.own),position_locks=tuple(sorted(set(s.position_locks)|{m.slot})))
     if s.normal:
         for c in sorted(set(s.hand),key=lambda c:c.code):
             if not types.get(c.code,0)&1 or types.get(c.code,0)&0xC0:continue
@@ -207,7 +214,13 @@ def transitions(s,types):
             for m in s.opp:
                 if not m.card:continue
                 t=spend(s,c); i=slot(t)
-                t=replace(t,opp=remove(t.opp,m),own=t.own+(Monster(i,m.card,True,True),),temporary=t.temporary+(i,))
+                if code in EQUIPPED_CONTROL:
+                    if len(t.back)>=5 or not m.face_up:continue
+                    t=replace(t,grave=remove(t.grave,c),back=t.back+(code,),risk=t.risk+.7)
+                if code==87910978:
+                    if t.life<=800 or not m.face_up:continue
+                    t=replace(t,life=t.life-800)
+                t=replace(t,opp=remove(t.opp,m),own=t.own+(replace(m,slot=i,protected_against=()),),temporary=t.temporary+((i,) if code in TEMPORARY_CONTROL else ()))
                 yield ("activate",code),t
         elif code in EQUIPS and len(s.back)<5:
             committed=replace(s,hand=remove(s.hand,c),back=s.back+(code,))
@@ -244,7 +257,7 @@ def transitions(s,types):
             if s.life>cost:
                 yield ("activate",code),replace(spend(s,c),enemy_hand=max(0,s.enemy_hand-(2 if code==44763025 else 1)),life=s.life-cost)
 
-def plan(view,choices,profile,width=10,depth=3):
+def plan(view,choices,profile,width=16,depth=4):
     root=initial(view); types=dict(view.card_types)
     allowed={(c.action,c.card.code if c.card else c.source_code) for c in choices}
     base=evaluate(root,profile); best={}
