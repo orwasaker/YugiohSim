@@ -92,6 +92,15 @@ ai_caps:SetOperation(function()
         if c:IsHasEffect(EFFECT_CANNOT_BE_EFFECT_TARGET) then flags=flags|32 end
         if c:IsHasEffect(EFFECT_INDESTRUCTABLE_EFFECT) then flags=flags|64 end
         if c:IsHasEffect(EFFECT_INDESTRUCTABLE_BATTLE) then flags=flags|128 end
+        -- Reset metadata is not exposed by every core build. Only flag confirmed phase resets.
+        if c:GetOwner()~=c:GetControler() then
+            for _,e in ipairs({c:IsHasEffect(EFFECT_SET_CONTROL)}) do
+                if type(e.GetReset)=="function" then
+                    local ok,reset=pcall(e.GetReset,e)
+                    if ok and type(reset)=="number" and (reset & RESET_PHASE)~=0 then flags=flags|256 end
+                end
+            end
+        end
         local loc=c:GetControler()*16+c:GetSequence()
         Duel.Hint(HINT_MESSAGE,0,0x5953490000000000|(loc<<16)|flags)
         -- Evaluate each actual opposing face-up combatant separately. A value
