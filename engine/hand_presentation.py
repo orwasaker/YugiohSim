@@ -109,11 +109,11 @@ class HumanHandOrder:
         elif kind == 'draw' and player == 0:
             # Draws append a group in both orders; prior hand size is its start.
             event['start_index'] = len(before)
-        elif kind in ('summon', 'discard') and player == 0:
+        elif kind in ('summon', 'discard', 'hand_destroy') and player == 0:
             event['hand_index'] = slot(event['hand_index'])
         elif kind == 'fusion_to_grave' and player == 0 and event['location'] == LOCATION_HAND:
             event['slot'] = event['hand_index'] = slot(event['slot'])
-        elif kind in ('banish', 'monster_activate', 'chain_negate', 'self_equip_preview') and player == 0 and event['location'] == LOCATION_HAND:
+        elif kind in ('banish', 'monster_activate', 'chain_negate', 'self_equip_preview', 'crush_check') and player == 0 and event['location'] == LOCATION_HAND:
             token = raw.get('_human_hand_token')
             event['slot'] = cls.token_slot(before, token) if token is not None else slot(event['slot'])
         elif kind in ('hand_to_deck', 'hand_reveal') and player == 0:
