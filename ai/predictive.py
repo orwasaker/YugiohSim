@@ -89,7 +89,7 @@ def reserve_value(c, types, profile):
 
 def combat_value(m):
     # A card's existence matters much more than an unused numerical boost.
-    return 2.8+(.3 if m.card and m.card.code in FLIPS else 0)
+    return (2.8+(.3 if m.card and m.card.code in FLIPS else 0)) * (.65 if m.cannot_attack else 1.0)
 
 def stat(m, attack):
     if m.card is None:
@@ -101,11 +101,12 @@ def battle_gain(attackers, defenders, life, enemy_life):
     remaining=list(defenders)
     gain=0.0
     damage=0
-    for attacker in sorted((m for m in attackers if m.face_up and m.in_attack),
+    for attacker in sorted((m for m in attackers if m.face_up and m.in_attack and not m.cannot_attack),
                            key=lambda m:stat(m,True), reverse=True):
         atk=stat(attacker,True)
         if not remaining:
-            damage+=atk
+            if not attacker.cannot_direct_attack:
+                damage+=atk
             continue
         targets=[]
         for target in remaining:
@@ -113,13 +114,14 @@ def battle_gain(attackers, defenders, life, enemy_life):
             if atk>defense:
                 hit=atk-defense if target.in_attack else 0
                 # Unknown sets are estimates, not known kills.
-                reward=combat_value(target)*(1.0 if target.card else .45)+hit/1800
-                targets.append((reward,hit,target))
+                protected=attacker.slot in target.protected_against or (not target.capabilities_known and target.card and target.card.code==31305911)
+                reward=(0 if protected else combat_value(target)*(1.0 if target.card else .45))+hit/1800
+                if reward>0:targets.append((reward,hit,target,protected))
         if targets:
-            reward,hit,target=max(targets,key=lambda x:x[0])
+            reward,hit,target,protected=max(targets,key=lambda x:x[0])
             gain+=reward-hit/1800
             damage+=hit
-            remaining.remove(target)
+            if not protected:remaining.remove(target)
     gain+=damage/1800
     if damage>=enemy_life:
         gain+=16
@@ -129,9 +131,9 @@ def opponent_reply(s, defenders):
     """Estimate the next opponent battle; allow public position changes.
     No private cards or future draws are inspected."""
     enemy=tuple(m for m in defenders if m.face_up)
-    variants=[enemy,tuple(replace(m,in_attack=True) for m in enemy)]
+    variants=[enemy,tuple(replace(m,in_attack=True) if not m.cannot_change_position else m for m in enemy)]
     for m in enemy:
-        if not m.in_attack:
+        if not m.in_attack and not m.cannot_change_position:
             variants.append(tuple(replace(x,in_attack=True) if x==m else x for x in enemy))
     # A threatened monster can also retreat to defense before our next turn.
     # This is a soft horizon estimate, not a claim that every reposition is legal.
@@ -140,7 +142,7 @@ def opponent_reply(s, defenders):
         future, _=battle_gain(survivors,row,s.life,s.enemy_life)
         return pressure-.25*future
     variants.extend(tuple(replace(x,in_attack=False) if x==m else x for x in enemy)
-                    for m in enemy if m.in_attack)
+                    for m in enemy if m.in_attack and not m.cannot_change_position)
     return max((reply_cost(row) for row in variants),default=0)
 
 def evaluate(s,profile):
