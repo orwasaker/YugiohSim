@@ -213,7 +213,7 @@ def scoped_choices(view, player, actions, pending_tribute=False, selection_hint=
                 slots = tuple(range(minimum))
         elif label in ("select_card", "tribute", "select_toggle", "unselect_toggle"):
             controller, location, slot = action.target
-            if (location == LOCATION_MZONE and (controller == player or summon_tribute)
+            if (location == LOCATION_MZONE and (controller == player or summon_tribute or pending_tribute)
                     and ((label in ("tribute", "select_toggle") and (pending_tribute or summon_tribute))
                          or (label in ("select_card", "select_toggle", "tribute")
                              and selection_hint == RELEASE_SELECTION_HINT))):
