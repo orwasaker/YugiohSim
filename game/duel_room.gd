@@ -3120,11 +3120,8 @@ func refresh_attack_markers() -> void:
 		for choice in legal_actions():
 			if str(choice.action) == "attack":
 				attack_ready[int(choice.location[2])] = true
-	else:
-		# Intermediate chain/coin prompts must not recreate consumed swords.
-		for slot in attack_ready.keys():
-			if not snapshot.get("attack_slots", []).has(slot):
-				attack_ready.erase(slot)
+	# Preserve other ready swords during target selection and effect prompts.
+	# Only the actual attack event consumes the attacking monster’s marker.
 
 
 func clear_attack_markers() -> void:
