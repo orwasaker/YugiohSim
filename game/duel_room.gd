@@ -669,6 +669,7 @@ func play_visual_events(events: Array, next_board: Array = []) -> void:
 	var started_timers := {}
 	var dice_departures := {}
 	var crush_reveals := [0]
+	var crush_destructions := [0]
 	var banish_targets := {}
 	var fusion_order := {}
 	var mutual_prepared := {}
@@ -681,6 +682,9 @@ func play_visual_events(events: Array, next_board: Array = []) -> void:
 				maxi(effect_destroy_end, tribute_end), maxi(deck_send_end, fusion_transfer_end)):
 			continue
 		var event: Dictionary = events[event_index]
+		if event.type != "crush_check" and not bool(event.get("crush_destruction", false)):
+			while crush_destructions[0] > 0:
+				await get_tree().process_frame
 		var seat := int(event.player)
 		var tile: Control = ui_buttons.get("field:%d:%d" % [seat, int(event.get("slot", -1))])
 		match str(event.type):
@@ -772,21 +776,27 @@ func play_visual_events(events: Array, next_board: Array = []) -> void:
 			"hand_reveal":
 				await animate_hand_reveal(event, seat)
 			"crush_check":
-				if int(event.location) == 2 and not bool(event.get("lingering", false)):
+				if int(event.location) == 2 and not bool(event.get("destroy_follows", false)):
 					crush_reveals[0] += 1
 					play_overlapping_crush_check(event, seat, crush_reveals)
 					var next_check: Dictionary = events[event_index + 1] if event_index + 1 < events.size() else {}
-					if next_check.get("type") == "crush_check" and int(next_check.get("location", -1)) == 2 and not bool(next_check.get("lingering", false)):
-						await get_tree().create_timer((DuelEffects.HAND_REVEAL_FLASHES * DuelEffects.HAND_REVEAL_PULSE + DuelEffects.HAND_REVEAL_FLIP * 0.5) * effects.playback_scale).timeout
+					if next_check.get("type") == "crush_check" and int(next_check.get("location", -1)) == 2:
+						await get_tree().create_timer((6 * DuelEffects.HAND_REVEAL_PULSE + DuelEffects.HAND_REVEAL_FLIP * 0.5) * effects.playback_scale).timeout
 					else:
 						while crush_reveals[0] > 0:
 							await get_tree().process_frame
 				else:
 					await animate_crush_check(event, seat)
+					while crush_reveals[0] > 0:
+						await get_tree().process_frame
 			"center_activate":
 				await animate_center_activation(event, seat)
 			"hand_destroy":
-				await animate_hand_destruction(event, seat)
+				if bool(event.get("crush_destruction", false)):
+					crush_destructions[0] += 1
+					play_crush_destruction(event, crush_destructions)
+				else:
+					await animate_hand_destruction(event, seat)
 			"hand_show", "hand_conceal":
 				await animate_hand_visibility(event, seat)
 				if event.type == "hand_show" and event_index + 1 < events.size():
@@ -899,6 +909,10 @@ func play_visual_events(events: Array, next_board: Array = []) -> void:
 						await animate_spell(next, seat)
 				await animate_control_transfer(event, tile)
 			"effect_destroy":
+				if bool(event.get("crush_destruction", false)):
+					crush_destructions[0] += 1
+					play_crush_destruction(event, crush_destructions)
+					continue
 				effect_destroy_end = event_index + 1
 				while (effect_destroy_end < events.size() and events[effect_destroy_end].type == "effect_destroy"
 						and events[effect_destroy_end].get("resolution") == event.get("resolution")):
@@ -1113,6 +1127,9 @@ func play_visual_events(events: Array, next_board: Array = []) -> void:
 						ready = maxi(ready, battle_flip_departure_at)
 					await wait_until_animation_time(ready)
 				await animate_field_departure(event, tile, reacted, after_flip)
+
+	while crush_destructions[0] > 0 or crush_reveals[0] > 0:
+		await get_tree().process_frame
 
 
 func wait_for_battle_result() -> void:
@@ -2396,21 +2413,21 @@ func play_overlapping_crush_check(event: Dictionary, seat: int, running: Array) 
 	running[0] -= 1
 
 
+func play_crush_destruction(event: Dictionary, running: Array) -> void:
+	if event.type == "hand_destroy":
+		await animate_hand_destruction(event, int(event.player))
+	else:
+		await animate_effect_destruction([event], {})
+	running[0] -= 1
+
+
 func animate_crush_check(event: Dictionary, seat: int) -> void:
 	var art := effect_target_art([seat, int(event.location), int(event.slot)])
 	var face := card_texture(event.card)
 	if art == null or art.texture == null or face == null:
 		return
 	if int(event.location) == 2:
-		if bool(event.get("lingering", false)):
-			var original_face := art.texture
-			var changes: Array[Dictionary] = [{"art": art, "texture": face, "angle": art.rotation, "width": art.scale.x}]
-			await effects.flip_hand_row(changes)
-			await get_tree().create_timer(0.20 * effects.playback_scale).timeout
-			changes[0]["texture"] = original_face
-			await effects.flip_hand_row(changes)
-		else:
-			await effects.reveal_hand_card(art, face, seat)
+		await effects.reveal_hand_card(art, face, seat, 6)
 		return
 	var original := art.texture
 	var angle := art.rotation
@@ -2418,7 +2435,7 @@ func animate_crush_check(event: Dictionary, seat: int) -> void:
 	if original == card_back:
 		await effects.turn_card(art, face, angle, 0.290, Callable(), 0.290, true)
 	var targets: Array[CanvasItem] = [art]
-	await effects.confirm_effect_targets(targets, 0.0, false, targets)
+	await effects.confirm_effect_targets(targets, 0.0, false, targets, 6)
 	art.self_modulate = Color.WHITE
 	var corners := art.get_node_or_null("OwnerHoverCorners") as Control
 	if corners != null:
