@@ -116,6 +116,8 @@ ai_caps:SetOperation(function()
             end
         end
         local loc=c:GetControler()*16+c:GetSequence()
+        -- Capture actual stats at adjustment time, not the eventual snapshot.
+        Duel.Hint(HINT_MESSAGE,0,0x59534d0000000000|(loc<<32)|(math.max(0,math.min(65535,c:GetAttack()))<<16)|math.max(0,math.min(65535,c:GetDefense())))
         Duel.Hint(HINT_MESSAGE,0,0x5953490000000000|(loc<<16)|flags)
         -- Evaluate each actual opposing face-up combatant separately. A value
         -- callback can be conditional on the attacker or defender.
