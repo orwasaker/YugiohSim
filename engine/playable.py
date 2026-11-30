@@ -188,6 +188,7 @@ class PlayableDuel:
         self.ai_capabilities = {}
         self.ai_battle_protection = set()
         self.ai_attack_locks = set()
+        self.ai_extra_tributes = set()
         self.crush_initial_links = set()
         self.crush_watches = {}
         self.crush_draws = {}
@@ -313,10 +314,13 @@ class PlayableDuel:
                 self.ai_capabilities.clear()
                 self.ai_battle_protection.clear()
                 self.ai_attack_locks.clear()
+                self.ai_extra_tributes.clear()
             elif hint == HINT_MESSAGE and value >> 32 == 0x59534900:
                 self.ai_capabilities[(value >> 16) & 0xFF] = value & 0xFFFF
             elif hint == HINT_MESSAGE and value >> 32 == 0x59534a00:
                 self.ai_battle_protection.add(((value >> 8) & 0xFF, value & 0xFF))
+            elif hint == HINT_MESSAGE and value >> 32 == 0x59534c00:
+                self.ai_extra_tributes.add(((value >> 8) & 0xFF, value & 0xFF))
             elif hint == HINT_MESSAGE and value >> 32 == 0x59534b00:
                 self.ai_attack_locks.add(((value >> 8) & 0xFF, value & 0xFF))
             elif hint == HINT_MESSAGE and value == 0x5953460000000000:
@@ -1501,14 +1505,26 @@ class PlayableDuel:
                                battle_active=self.phase[0] == 'battle',
                                chain_code=next(reversed(self.chain_visual_links.values()), {}).get('code', 0),
                                chain_is_own=next(reversed(self.chain_visual_links.values()), {}).get('player') == player,
-                               position_locks=tuple(slot for seat, slot in self.position_locks if seat == player))
+                               position_locks=tuple(slot for seat, slot in self.position_locks if seat == player),
+                               extra_tribute_slots=tuple(slot for seat, slot in self.ai_extra_tributes if seat == player))
                 choices = tuple(self.yugi_choice(choice, actions[choice.index], player, view) for choice in choices)
                 ranked = score_early(view, choices, self.opponent_deck, planning=kind == IDLE and (self.opponent_deck == YUGI_DECK_ID or self.opponent_deck in KAIBA_DECKS))
             else:
                 ranked = score_choices(view, choices)
             if not ranked:
                 raise RuntimeError(f"Beatdown cannot answer engine prompt {kind}.")
-            best = max(ranked, key=lambda option: (option.score, -(option.choice.slot or 0))).choice
+            if player == 1 and self.pending_tribute and view.extra_tribute_slots:
+                # The native candidates, not board counts, decide what can actually
+                # be released. Prefer a legal group consuming the granted target.
+                def tribute_priority(option):
+                    raw = actions[option.choice.index]
+                    targets = raw.targets or ((raw.target,) if raw.target else ())
+                    return int(option.choice.action in ("tribute", "tribute_group")
+                               and any(t[0] == 1-player and t[1] == LOCATION_MZONE
+                                       and t[2] in view.extra_tribute_slots for t in targets))
+                best = max(ranked, key=lambda option: (tribute_priority(option), option.score, -(option.choice.slot or 0))).choice
+            else:
+                best = max(ranked, key=lambda option: (option.score, -(option.choice.slot or 0))).choice
             if (player == 1 and best.action == "tribute" and hint == RELEASE_SELECTION_HINT
                     and self.resolving_code == SHARE_THE_PAIN
                     and any(event["type"] == "tribute" and event["player"] == 0 for event in self.visual_events)):
