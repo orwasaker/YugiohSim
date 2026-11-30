@@ -251,6 +251,15 @@ def make_decks(names, resources, rng):
     extra_decks = []
     cards = {}
     shuffle = {name: Random(rng.getrandbits(64)) for name in sorted(set(names))}
+    # Resolve the installed historical print by its effect, not the modern passcode.
+    crush_candidates = [card.code for card in resources.cards.values()
+                        if card.code != 57728570 and card.type == 0x4
+                        and card.name.lower().startswith('crush card virus')
+                        and 'anime' not in card.name.lower() and 'manga' not in card.name.lower()
+                        and ('3rd turn' in card.description.lower() or 'third turn' in card.description.lower()
+                             or '3 turns' in card.description.lower())
+                        and resources.script_bytes(card.script_name) is not None]
+    pre_errata_crush = min(crush_candidates, default=None)
     for name in names:
         if name in KAIBA_DECKS:
             deck = list(KAIBA_DECKS[name][2])
@@ -291,9 +300,11 @@ def make_decks(names, resources, rng):
                 deck.extend((COCOON_OF_EVOLUTION, PETIT_MOTH, SORCIERE_DE_FLEUR))
                 deck.append(INJECTION_FAIRY_LILY)
                 deck.extend((CYBER_JAR, YAMI, DNA_SURGERY, CHAIN_DESTRUCTION, GRACEFUL_DICE, WABOKU))
+                if pre_errata_crush is not None:
+                    deck.append(pre_errata_crush)
                 deck.extend((X_HEAD_CANNON, Y_DRAGON_HEAD))
                 deck.extend((7359741, 7359741))
-        expected_size = 53 if name == "balanced" else 40
+        expected_size = 53 + int(pre_errata_crush is not None) if name == "balanced" else 40
         if len(deck) != expected_size or max(Counter(deck).values()) > 3:
             raise RuntimeError(f"Invalid {name} fixture deck size or copy count.")
         shuffle[name].shuffle(deck)
@@ -308,7 +319,7 @@ def make_decks(names, resources, rng):
                 valid_type = card.type == 0x40002
             if code == GRACEFUL_DICE:
                 valid_type = card.type == 0x10002
-            if code in (RING_OF_DESTRUCTION, PRE_ERRATA_RING_OF_DESTRUCTION, METALMORPH, CHAIN_DESTRUCTION, WABOKU):
+            if code in (RING_OF_DESTRUCTION, PRE_ERRATA_RING_OF_DESTRUCTION, METALMORPH, CHAIN_DESTRUCTION, WABOKU, pre_errata_crush):
                 valid_type = card.type == 0x4
             if code in (ROBBIN_GOBLIN, ROYAL_DECREE, SPELLBINDING_CIRCLE, DNA_SURGERY):
                 valid_type = card.type == 0x20004
@@ -329,11 +340,11 @@ def make_decks(names, resources, rng):
             if code in (ANCIENT_FOREST, MAUSOLEUM_OF_THE_EMPEROR, YAMI):
                 valid_type = card.type == (TYPE_FIELD | 0x2)
             # These aliases deliberately share a name with their corresponding original card.
-            valid_region = card.ot & 3 or code == PRE_ERRATA_RING_OF_DESTRUCTION
+            valid_region = card.ot & 3 or code in (PRE_ERRATA_RING_OF_DESTRUCTION, pre_errata_crush)
             # Imported PoC lists can use legitimate alternate-print passcodes.
             # Keep their original IDs for artwork and deck composition, but
             # validate the alias target rather than rejecting every alias.
-            valid_alias = not card.alias or code == PRE_ERRATA_RING_OF_DESTRUCTION
+            valid_alias = not card.alias or code in (PRE_ERRATA_RING_OF_DESTRUCTION, pre_errata_crush)
             if name in KAIBA_DECKS or name == YUGI_DECK_ID:
                 original = resources.cards.get(card.alias)
                 if original is not None and original.code != code:
