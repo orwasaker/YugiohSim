@@ -1328,13 +1328,14 @@ static func is_target_flash_lit(seconds: float, beat: float) -> bool:
 
 
 func confirm_effect_targets(art: Array[CanvasItem], elapsed := 0.0, hand_selection := false,
-		outlined: Array[CanvasItem] = []) -> void:
+		outlined: Array[CanvasItem] = [], flash_cycles := 0) -> void:
 	if art.is_empty():
 		return
 	pulsing_targets = art.duplicate()
 	var beat := (2.0 / 30.0 if hand_selection else EFFECT_TARGET_BEAT) * playback_scale
-	await play_timeline(EFFECT_TARGET_FLASH_BEATS * beat, func(seconds: float):
-		var lit := is_target_flash_lit(seconds, beat)
+	var beats := flash_cycles * 2 if flash_cycles > 0 else EFFECT_TARGET_FLASH_BEATS
+	await play_timeline(beats * beat, func(seconds: float):
+		var lit := (seconds < beats * beat and int(seconds / beat) % 2 == 0) if flash_cycles > 0 else is_target_flash_lit(seconds, beat)
 		for target in art:
 			if is_instance_valid(target):
 				target.self_modulate = EFFECT_TARGET_FLASH_COLOR if lit else Color.WHITE
@@ -2640,7 +2641,7 @@ func show_chain_negation(center: Vector2, size: Vector2) -> void:
 	flash.queue_free()
 
 
-func reveal_hand_card(art: TextureRect, face: Texture2D, seat: int) -> void:
+func reveal_hand_card(art: TextureRect, face: Texture2D, seat: int, flash_count := HAND_REVEAL_FLASHES) -> void:
 	var origin := center_of(art)
 	var lift := Vector2(0.0, art.size.y * (-0.37 if seat == 0 else 0.37))
 	var back := art.texture
@@ -2660,7 +2661,7 @@ func reveal_hand_card(art: TextureRect, face: Texture2D, seat: int) -> void:
 	var illumination := ShaderMaterial.new()
 	illumination.shader = SPELL_ACTIVATION_CARD
 	card.material = illumination
-	var hold := HAND_REVEAL_FLASHES * HAND_REVEAL_PULSE
+	var hold := flash_count * HAND_REVEAL_PULSE
 	var duration := HAND_REVEAL_FLIP * 2.0 + hold
 	art.hide()
 	await play_timeline(duration * playback_scale, func(seconds: float):
@@ -2678,7 +2679,7 @@ func reveal_hand_card(art: TextureRect, face: Texture2D, seat: int) -> void:
 		card.position = origin + lift * lifting - card.pivot_offset
 		card.scale = Vector2(width, 1.0) * lerpf(1.0, 1.15, lifting)
 		frame.visible = shown
-		frame.modulate.a = 1.0 if lit else 0.32
+		frame.modulate.a = 1.0 if lit else (0.0 if flash_count == 6 else 0.32)
 		illumination.set_shader_parameter("illumination", 0.24 if lit else 0.0))
 	card.hide()
 	card.queue_free()
