@@ -211,7 +211,7 @@ const BATTLE_CLOUD_FRAME_ENDS := [0.067, 0.134, 0.167, 0.267]
 const EFFECT_SHATTER_TIME := 0.500
 const EFFECT_SHATTER_STATS_DELAY := 0.033
 const EFFECT_SHATTER_SPEED := 0.75
-const EFFECT_SHATTER_STAGGER := 0.1165
+const EFFECT_SHATTER_STAGGER := 0.165
 const EFFECT_SHATTER_GRAVE := 0.067
 const EFFECT_SHATTER_SPELL := 0.300
 const DESTRUCTION_BURN_DELAY := 6.0 * 1001.0 / 30000.0
@@ -2853,7 +2853,7 @@ func hand_reveal_width(card: TextureRect, revealed: Texture2D, progress: float) 
 func move_card(texture: Texture2D, revealed: Texture2D, origin: Vector2, destination: Vector2,
 		heights: Vector2, duration: float, landing_angle := 0.0, starting_angle := 0.0,
 		setting := false, on_progress := Callable(), widths := Vector2.ZERO,
-		reveal_from_hand := false) -> TextureRect:
+		reveal_from_hand := false, full_travel_flip := false) -> TextureRect:
 	if texture == null:
 		if on_progress.is_valid():
 			on_progress.call(1.0)
@@ -2874,7 +2874,12 @@ func move_card(texture: Texture2D, revealed: Texture2D, origin: Vector2, destina
 		card.position = origin.lerp(destination, progress) + arc - card.pivot_offset
 		card.rotation = lerp_angle(starting_angle, landing_angle, progress)
 		var zoom := start_scale.lerp(Vector2.ONE, progress)
-		if reveal_from_hand and revealed != null:
+		if full_travel_flip:
+			# One continuous half-turn over the entire flight, including same-face returns.
+			if revealed != null and progress >= 0.5:
+				card.texture = revealed
+			zoom.x *= maxf(0.025, absf(cos(PI * progress)))
+		elif reveal_from_hand and revealed != null:
 			zoom.x *= hand_reveal_width(card, revealed, progress)
 		elif revealed != null or setting:
 			var flip_progress := smoothstep(0.12, 0.87, progress) if setting else progress
