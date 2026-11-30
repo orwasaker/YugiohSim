@@ -185,6 +185,9 @@ class PlayableDuel:
         self.position_locks = set()
         self.hand_activations = set()
         self.confirmed_targets = set()
+        self.ai_capabilities = {}
+        self.ai_battle_protection = set()
+        self.ai_attack_locks = set()
         self.crush_initial_links = set()
         self.crush_watches = {}
         self.crush_draws = {}
@@ -306,6 +309,16 @@ class PlayableDuel:
                 if zone == LOCATION_SZONE:
                     self.announced_races[seat, slot] = value
                     self.visual_events.append({"type": "race_badge", "player": seat, "slot": slot, "race_mask": value})
+            elif hint == HINT_MESSAGE and value == 0x5953480000000000:
+                self.ai_capabilities.clear()
+                self.ai_battle_protection.clear()
+                self.ai_attack_locks.clear()
+            elif hint == HINT_MESSAGE and value >> 32 == 0x59534900:
+                self.ai_capabilities[(value >> 16) & 0xFF] = value & 0xFFFF
+            elif hint == HINT_MESSAGE and value >> 32 == 0x59534a00:
+                self.ai_battle_protection.add(((value >> 8) & 0xFF, value & 0xFF))
+            elif hint == HINT_MESSAGE and value >> 32 == 0x59534b00:
+                self.ai_attack_locks.add(((value >> 8) & 0xFF, value & 0xFF))
             elif hint == HINT_MESSAGE and value == 0x5953460000000000:
                 self.stat_relationships.clear()
             elif hint == HINT_MESSAGE and value >> 32 == 0x59534700:
@@ -1303,20 +1316,29 @@ class PlayableDuel:
                 self.confirmed_targets.clear()
                 self.fusion = None
             view = self.state.observe(player)
-            if player == 1 and (self.opponent_deck == YUGI_DECK_ID or self.opponent_deck in KAIBA_DECKS):
+            if player == 1:
                 # Predict from actual public combat stats, including equipment.
                 # Never query an unknown opposing monster for hidden information.
                 def current_stats(monster, seat):
                     if monster.card is None or not monster.face_up:
                         return monster
                     stats = self.duel.monster_stats(seat, monster.slot)
-                    if stats is None:
-                        return monster
-                    return replace(monster, card=replace(monster.card, attack=stats[0], defense=stats[1]))
+                    loc = seat * 16 + monster.slot
+                    flags = self.ai_capabilities.get(loc, 0)
+                    card = replace(monster.card, attack=stats[0], defense=stats[1]) if stats is not None else monster.card
+                    return replace(monster, card=card, cannot_attack=bool(flags & 1),
+                                   cannot_change_position=bool(flags & 2), disabled=bool(flags & 4),
+                                   cannot_direct_attack=bool(flags & 8), battle_target_restricted=bool(flags & 16),
+                                   effect_target_restricted=bool(flags & 32), effect_protection=bool(flags & 64),
+                                   battle_protection=bool(flags & 128),
+                                   protected_against=tuple(other % 16 for source, other in self.ai_battle_protection if source == loc),
+                                   capabilities_known=loc in self.ai_capabilities)
                 view = replace(view,
                                own=tuple(current_stats(m, player) for m in view.own),
                                opposing=tuple(current_stats(m, 1-player) for m in view.opposing),
-                               attacking=current_stats(view.attacking, player) if view.attacking else None)
+                               attacking=current_stats(view.attacking, player) if view.attacking else None,
+                               attack_lock_sources=tuple((source // 16 != player, source % 16, victim % 16)
+                                   for victim, source in self.ai_attack_locks if victim // 16 == player))
             if kind != CHAIN and len(view.hand) != self.count(player, LOCATION_HAND):
                 raise RuntimeError("Tracked hand size differs from the engine.")
             hint = self.state.selection_hints.pop(player, None)
