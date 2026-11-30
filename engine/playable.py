@@ -944,7 +944,7 @@ class PlayableDuel:
             elif old_location == location == LOCATION_MZONE and old_player != player:
                 if old_player == 1:
                     self.ai_stolen_slots.discard(slot)
-                if player == 1 and self.resolving_code == 4031928:
+                if player == 1 and self.resolving_code in (4031928, 87910978):
                     self.ai_stolen_slots.add(new_slot)
                 face_up = bool(pos & FACE_UP)
                 monster = state.monsters[player][new_slot]
@@ -1489,7 +1489,9 @@ class PlayableDuel:
                                battle_available=self.turn_player == player and self.phase[0] == "main" and self.state.turn > 1,
                                deck_count=self.deck_sizes[player],
                                races=tuple((code, self.resources.cards[code].race) for code in self.state.cards),
-                               stolen_slots=tuple(self.ai_stolen_slots),
+                               stolen_slots=tuple(m.slot for m in view.own if
+                                   (m.slot in self.ai_stolen_slots or self.ai_capabilities.get(16+m.slot, 0) & 256)
+                                   and self.duel.card_owner(player, LOCATION_MZONE, m.slot) == 1-player),
                                opposing_deck_count=self.deck_sizes[1-player],
                                extra_cards=self.ai_extra,
                                card_types=tuple((code, self.resources.cards[code].type) for code in self.state.cards),
