@@ -1,6 +1,6 @@
 """Beatdown scoring over the engine's offered actions."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from ..evaluation import attack_power, is_winning, strongest_attack
 from ..observation import Card, Choice, Monster, Observation
@@ -58,7 +58,11 @@ def can_punish_weak_attacker(card: Card, view: Observation) -> bool:
 def battle_score(attacker: Monster, defender: Monster | None,
                  view: Observation) -> dict[str, float]:
     attack = attacker.card.attack
+    if attacker.cannot_attack:
+        return {'attack_locked': -1000}
     if defender is None:
+        if attacker.cannot_direct_attack:
+            return {'direct_attack_locked': -1000}
         return {"direct_damage": attack / 100, "lethal": 1000 if attack >= view.opposing_life else 0}
     if defender.card is None:
         if can_probe(attacker.card, view.life):
@@ -77,10 +81,12 @@ def battle_score(attacker: Monster, defender: Monster | None,
         remove = difference > 0
         lose = False
     # Known battle-indestructible defenders: do not waste attacks without damage.
-    if defender.card.code in {31305911}:
+    if attacker.slot in defender.protected_against or (not defender.capabilities_known and defender.card.code == 31305911):
         remove = False
         if damage <= 0 and not lose:
             return {"battle_indestructible": -100, "battle_damage": damage / 100}
+    if defender.slot in attacker.protected_against:
+        lose = False
     return {
         "opposing_monster_removed": 18 + defender.card.attack / 200 if remove else 0,
         "own_monster_lost": -(20 + attack / 180) if lose else 0,
@@ -99,7 +105,7 @@ def attack_options(attacker: Monster, view: Observation, direct: bool) -> dict[s
 
 
 def tribute_cost(monster: Monster) -> float:
-    return 9 + (monster.card.attack if monster.in_attack else monster.card.defense) / 120
+    return (9 + (monster.card.attack if monster.in_attack else monster.card.defense) / 120) * (0.25 if monster.cannot_attack else 1.0)
 
 
 def discard_cost(card: Card) -> float:
@@ -119,7 +125,7 @@ def contribution(choice: Choice, view: Observation, threat: int,
             return {"raigeki_board_clear": 76}
         return {"conserve_raigeki": -100}
     if action == "activate" and card and card.code == SWORD_OF_DEEP_SEATED and any(
-            monster.face_up for monster in view.own):
+            monster.face_up and not monster.cannot_attack for monster in view.own):
         return {"equip_own_monster": 30}
     if action == "activate" and card and card.code == PREMATURE_BURIAL and view.life > 1800:
         return {"revive_monster": 43}
@@ -129,7 +135,9 @@ def contribution(choice: Choice, view: Observation, threat: int,
         return {"revival_attack": card.attack / 100 if card else 0}
     if action == "equip_target":
         attack = card.attack if card else 0
-        return {"equip_target": attack / 100 + (0 if choice.opposing_target else 50)}
+        target = next((m for m in (view.opposing if choice.opposing_target else view.own) if m.slot == choice.slot), None)
+        return {"equip_target": attack / 100 + (0 if choice.opposing_target else 50),
+                "locked_target": -100 if target and target.cannot_attack and not choice.opposing_target else 0}
     if action == "special_summon" and card:
         return {"free_development": 65}
     if action in ("summon_attack", "summon_defense", "summon_set_attack", "summon_set_defense"):
@@ -190,12 +198,14 @@ def contribution(choice: Choice, view: Observation, threat: int,
         current = next((monster for monster in view.own if monster.slot == choice.slot), None)
         if current and not current.face_up and card.code in FLIP_MONSTERS:
             return {"flip_removal": 80 if view.opposing else -100}
+        if current and current.in_attack and current.cannot_attack:
+            return {'protect_locked_monster': 12 if threat > card.attack or card.defense >= card.attack else -2}
         if current and current.in_attack:
             return {"protect_monster": 8 if protect_board and card.attack < threat else -3}
         if current:
             if defending and not can_punish_weak_attacker(card, view):
                 return {"stay_in_defense": -4}
-            projected = Monster(current.slot, card, True, True)
+            projected = replace(current, card=card, face_up=True, in_attack=True)
             attack = sum(attack_options(projected, view, direct=not view.opposing).values())
             return {"offense": min(9, attack / 3) if attack > 0 and
                     (can_probe_field or card.attack >= 1500 or is_winning(view)) else -4}
@@ -206,7 +216,7 @@ def contribution(choice: Choice, view: Observation, threat: int,
         return {"available_attack": 0.5 if best > 0 else -0.5,
                 "lethal": 1000 if direct_lethal else 0}
     if action == "attack" and card and choice.slot is not None:
-        attacker = Monster(choice.slot, card, True, True)
+        attacker = next((m for m in view.own if m.slot == choice.slot), Monster(choice.slot, card, True, True))
         return attack_options(attacker, view, choice.direct)
     if action == "attack_target" and view.attacking:
         target = next((monster for monster in view.opposing if monster.slot == choice.slot), None)
@@ -242,7 +252,7 @@ def contribution(choice: Choice, view: Observation, threat: int,
 
 def score_choices(view: Observation, choices: tuple[Choice, ...]) -> list[ScoredChoice]:
     threat = strongest_attack(view.opposing)
-    attackers = [monster.card for monster in view.own if monster.in_attack and monster.card]
+    attackers = [monster.card for monster in view.own if monster.in_attack and monster.card and not monster.cannot_attack]
     active_slots = {monster.slot for monster in view.own if monster.in_attack}
     attacking_summon_available = any(
         choice.action == "normal_summon" and choice.card and choice.card.code not in FLIP_MONSTERS
@@ -250,7 +260,7 @@ def score_choices(view: Observation, choices: tuple[Choice, ...]) -> list[Scored
     )
     attackers.extend(choice.card for choice in choices if choice.card and choice.card.code not in FLIP_MONSTERS and (
         choice.action == "normal_summon"
-        or (choice.action == "reposition" and choice.slot not in active_slots)
+        or (choice.action == "reposition" and choice.slot not in active_slots and not any(m.slot == choice.slot and m.cannot_attack for m in view.own))
     ))
     defending = threat > max((card.attack for card in attackers), default=0)
     protect_board = defending and not any(has_viable_target(card, view) for card in attackers)
