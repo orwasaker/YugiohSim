@@ -9,6 +9,7 @@ import socket
 
 from engine.core import Core
 from engine.playable import PlayableDuel, deck_menu
+from engine.ydke_decks import load_library, import_deck
 from engine.resources import DEFAULT_INSTALL, UPDATE_PATH, Resources
 
 
@@ -36,6 +37,7 @@ def serve(stream, core, resources, token, test_seed):
     first = read(stream)
     if not first or first.get("command") != "hello" or first.get("token") != token:
         return
+    load_library(resources)
     write(stream, {"type": "menu", "decks": deck_menu()})
     duel = None
     previous_decks = None
@@ -58,6 +60,12 @@ def serve(stream, core, resources, token, test_seed):
                     previous_decks = decks
                     starts += 1
                     response = duel.snapshot()
+                elif command == "import_ydke" and duel is None:
+                    try:
+                        key = import_deck(request.get('name'), request.get('ydke'), resources)
+                        response = {'type': 'menu', 'decks': deck_menu(), 'imported_id': key}
+                    except ValueError as error:
+                        response = {'type': 'import_error', 'message': str(error)}
                 elif command == "menu":
                     if duel:
                         duel.close()
