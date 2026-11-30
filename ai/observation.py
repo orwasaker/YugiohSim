@@ -58,6 +58,7 @@ class Observation:
     selected_materials: tuple[int, ...] = ()
     chain_code: int = 0
     chain_is_own: bool = False
+    position_locks: tuple[int, ...] = ()
     original_attacks: tuple[tuple[int, int], ...] = ()
     attack_lock_sources: tuple[tuple[bool, int, int], ...] = ()
 
