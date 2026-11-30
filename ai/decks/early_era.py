@@ -115,6 +115,16 @@ def score_choices(view,choices,profile,planning=False):
                 parts={"predicted_sequence":max(-100,min(150,gain*24-2))}
             else:
                 parts["predicted_sequence"]=max(-30,min(80,gain*7))
+        if c.action in ("normal_summon","set_monster") and c.card and c.card.level>4 and view.stolen_slots:
+            required=2 if c.card.level>=7 else 1
+            if len(view.own)>=required:
+                borrowed=[m for m in view.own if m.slot in view.stolen_slots]
+                count=min(required,len(borrowed))
+                # Convert expiring control into permanent board presence, unless
+                # the current attack already has a clear lethal opportunity.
+                lethal=view.battle_available and not view.opposing and attack_power(view.own)>=view.opposing_life
+                if count and not lethal:
+                    parts["convert_expiring_control"]=65*count+max(m.card.attack for m in borrowed if m.card)/100
         if c.action=="discard_group":parts={"discard":-sum(utility(view.hand[i],view,profile) for i in c.slots)}
         if c.action=="tribute_group":parts={"tribute":sum(100 if m.slot in view.stolen_slots else -utility(m.card,view,profile) for m in view.own if m.slot in c.slots)}
         if c.action=="effect_group":parts={"cost":-sum(utility(m.card,view,profile) for m in view.own if m.slot in c.slots)}
