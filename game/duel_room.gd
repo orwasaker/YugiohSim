@@ -652,6 +652,9 @@ func receive(message: Dictionary) -> void:
 				fusion_mark_started.clear()
 			notice = ""
 			refresh_attack_markers()
+			# An effect selection notice must not block the next placement response.
+			if snapshot.prompt != null and int(snapshot.prompt.kind) == 18:
+				close_prompt_window()
 			if try_preferred_summon_position() or try_automatic_placement():
 				return
 			render_duel()
@@ -1561,7 +1564,9 @@ func animate_discard(event: Dictionary, seat: int) -> void:
 	var texture := card_back if seat == 1 or face == null else face
 	var source_art := source.find_child("CardArt", true, false) as TextureRect if source != null else null
 	var hand_size := source_art.size if source_art != null else portrait_card_size(Vector2(HAND_CARD_SIZE.x, hand_art_height()))
-	await effects.move_hand_to_pile(texture, face, origin, effects.center_of(grave), hand_size, grave.size,
+	# A cost goes straight to the Graveyard; expose a hidden card only on landing.
+	var landing_face := texture if bool(event.get("cost", false)) else face
+	await effects.move_hand_to_pile(texture, landing_face, origin, effects.center_of(grave), hand_size, grave.size,
 		monster_card_angle(seat, true), monster_card_angle(int(event.grave_player), true), hand_departure(seat, index))
 	advance_grave_pile(event)
 
@@ -2507,6 +2512,8 @@ func animate_add_to_hand(event: Dictionary, seat: int) -> void:
 	var land := finish_hand_arrival.bind(seat, index, event.card, null, false)
 	await effects.draw_card(moving_face, arriving_face, effects.center_of(pile), hand_card_point(seat, index, true),
 		pile.size, hand_size, monster_card_angle(seat, true), false, hand_arrival(seat, index, 0.0), land)
+	if event.get("reveal_card") != null:
+		await animate_hand_reveal({"slot": index, "card": event.reveal_card}, seat)
 
 
 func refresh_debug_hand(cards: Array) -> void:
@@ -2609,6 +2616,8 @@ func animate_hand_reveal(event: Dictionary, seat: int) -> void:
 	var face := card_texture(event.card)
 	if art != null and art.texture != null and face != null:
 		await effects.reveal_hand_card(art, face, seat)
+		if seat == 1 and not bool(snapshot.debug_mode):
+			tile.set_meta("PassiveInspectCard", null)
 
 
 func animate_hand_visibility(event: Dictionary, seat: int, conceal_own := false) -> void:
@@ -3257,7 +3266,10 @@ func try_preferred_summon_position() -> bool:
 
 
 func try_automatic_placement() -> bool:
-	if not automatic_placement or pending:
+	if pending or snapshot.is_empty() or snapshot.prompt == null:
+		return false
+	var effect_placement := bool(snapshot.prompt.get("effect_placement", false))
+	if not automatic_placement and not effect_placement:
 		return false
 	var first: Dictionary = {}
 	for choice in legal_actions():
@@ -3265,14 +3277,17 @@ func try_automatic_placement() -> bool:
 			continue
 		var zone := int(choice.location[1])
 		var slot := int(choice.location[2])
+		if effect_placement and not automatic_placement and zone != 4:
+			continue
 		if zone not in [4, 8] or slot > (4 if zone == 4 else 5):
 			continue
 		if first.is_empty() or int(choice.location[2]) < int(first.location[2]):
 			first = choice
 	if first.is_empty():
 		return false
+	close_prompt_window()
 	act(first)
-	return true
+	return pending
 
 
 func attack_mode_pending() -> bool:
@@ -4418,7 +4433,7 @@ func card_offers(location: Array) -> Array[Dictionary]:
 			for mode in choice.summon_modes:
 				var offer: Dictionary = choice.duplicate()
 				offer["badge"] = mode
-				offer["preferred_position"] = "summon_attack" if mode == "summon" else "summon_set_defense"
+				offer["preferred_position"] = "" if bool(choice.get("effect_special_summon", false)) else ("summon_attack" if mode == "summon" else "summon_set_defense")
 				offers.append(offer)
 	if not offers.is_empty():
 		return offers
@@ -4967,7 +4982,7 @@ func show_effect_prompt() -> void:
 			act.bind(cancel) if not cancel.is_empty() else Callable())
 		return
 	if not find_action("effect_summon_target").is_empty():
-		open_prompt_window("Choose monster to summon.", DuelPrompt.Mode.NOTICE)
+		open_prompt_window("Select monster to summon.", DuelPrompt.Mode.NOTICE)
 		return
 	var discard_group := find_action("discard_group")
 	if not find_action("discard").is_empty() or not discard_group.is_empty():
@@ -5523,7 +5538,7 @@ func act(choice: Dictionary, tribute_confirmed := false, deck_order := []) -> vo
 	elif action in ["sort_deck", "select_group", "select_sum"]:
 		request["slots"] = deck_order
 	if action == "effect_summon_target":
-		preferred_summon_position = str(choice.get("preferred_position", "summon_attack"))
+		preferred_summon_position = str(choice.get("preferred_position", "" if bool(choice.get("effect_special_summon", false)) else "summon_attack"))
 		monster_placement_clicked_at = DuelAnimationClock.now_usec()
 		# This is an engine-selected effect summon, not an ordinary
 		# tribute-summon request. Do not retain the old notice as a gate.
