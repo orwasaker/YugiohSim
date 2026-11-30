@@ -149,6 +149,29 @@ def score_choices(view,choices,profile,planning=False):
         # the setup spell, even when our own monster count alone is insufficient.
         if c.action in ("normal_summon","set_monster") and c.card and c.card.level>4 and view.extra_tribute_slots:
             parts["consume_external_tribute"]=110 if c.action=="normal_summon" else 85
+        if c.action=="activate" and key[1]==22046459:
+            # Megamorph is not a permanent boost: inflicting damage can
+            # immediately reverse the LP comparison and halve the monster.
+            own_targets=[m for m in view.own if m.face_up and m.card and not m.cannot_attack]
+            lethal_now=(view.battle_available and not view.opposing
+                        and attack_power(view.own)>=view.opposing_life)
+            # Do not commit the equip with equal LP (no immediate benefit),
+            # or while ahead with no useful opposing target to weaken.
+            enemy_targets=[m for m in view.opposing if m.face_up and m.card]
+            if view.life==view.opposing_life or (not enemy_targets and
+                    (view.life>=view.opposing_life or lethal_now)):
+                parts={"megamorph_no_useful_payoff":-10000}
+            elif view.life<view.opposing_life and not view.opposing and own_targets:
+                originals=dict(view.original_attacks)
+                # With no monster to fight, prefer keeping the equip unless
+                # the boosted first hit is lethal or leaves LP still lower.
+                gap=view.opposing_life-view.life
+                useful=any(m.in_attack and not m.cannot_direct_attack and
+                           (2*originals.get(m.card.code,m.card.attack)>=view.opposing_life
+                            or 2*originals.get(m.card.code,m.card.attack)<gap)
+                           for m in own_targets)
+                if not useful:
+                    parts={"megamorph_reverses_after_damage":-10000}
         if c.action=="activate" and key[1]==SOUL_EXCHANGE and not soul_exchange_followups(view):
             # Hard veto independent of heuristic or predictive bonuses.
             if any(other.action in voluntary for other in choices):
@@ -159,7 +182,7 @@ def score_choices(view,choices,profile,planning=False):
         if c.action=="effect_group":parts={"cost":-sum(utility(m.card,view,profile) for m in view.own if m.slot in c.slots)}
         if parts:
             parts.update(capability_adjustments(c,view))
-            if c.action == 'activate' and (c.card.code if c.card else c.source_code) in EQUIPS and not any(m.face_up and m.card and not m.cannot_attack for m in view.own):
+            if c.action == 'activate' and (c.card.code if c.card else c.source_code) in EQUIPS and not (key[1]==22046459 and view.life>view.opposing_life and any(m.face_up and m.card for m in view.opposing)) and not any(m.face_up and m.card and not m.cannot_attack for m in view.own):
                 parts['no_usable_equip_target'] = -200
             result.append(ScoredChoice(c,parts))
     if not result:result=[ScoredChoice(c,{"legal_fallback":-100}) for c in choices if c.action not in ("unselect_toggle","untribute")] or [ScoredChoice(c,{"legal_fallback":-100}) for c in choices]
