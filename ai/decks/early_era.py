@@ -26,6 +26,20 @@ def utility(card,view,profile):
     if profile=="kaiba_equip" and card.code in set(EQUIPS)|{93013676}:score+=25
     return score
 
+SOUL_EXCHANGE=68005187
+
+def soul_exchange_followups(v):
+    """Conservative prerequisite check: one opposing tribute, no extra Normal Summon."""
+    if not v.normal_available or not v.opposing or v.extra_tribute_slots:
+        return ()
+    types=dict(v.card_types)
+    # Ordinary Normal Summonable Main Deck monsters; exclude Ritual, Fusion,
+    # Synchro, Xyz, Link and Special-Summon-only types.
+    excluded=0x40|0x80|0x2000|0x800000|0x4000000|0x2000000
+    return tuple(c for c in v.hand if c.level>4
+                 and types.get(c.code,0)&1 and not types.get(c.code,0)&excluded
+                 and len(v.own)+1 >= (2 if c.level>=7 else 1))
+
 def tactical(c,v,profile,mandatory):
     a=c.action; card=c.card; code=card.code if card else c.source_code
     threat=strongest_attack(v.opposing); strength=strongest_attack(v.own)
@@ -62,7 +76,10 @@ def tactical(c,v,profile,mandatory):
         if code in REBORN|CONTROL:return 60 if len(v.own)<5 else -50
         if code in {POLY,RITUAL}:return 20
         if code in {48642904,25880422}:return 20 if threat>strength else -10
-        if code==68005187:return 60 if v.normal_available and any(x.level>4 for x in v.hand) else -40
+        if code==SOUL_EXCHANGE:
+            followups=soul_exchange_followups(v)
+            if not followups:return -1000
+            return 65+max(c.attack for c in followups)/100
         if code==70368879:return 25 if v.deck_count>1 else -100
     if a in ("normal_summon","set_monster","reposition") and card:
         if code in FLIPS:
@@ -128,6 +145,12 @@ def score_choices(view,choices,profile,planning=False):
                 lethal=view.battle_available and not view.opposing and attack_power(view.own)>=view.opposing_life
                 if count and not lethal:
                     parts["convert_expiring_control"]=65*count+max(m.card.attack for m in borrowed if m.card)/100
+        # A legal native summon using an external tribute is the payoff of
+        # the setup spell, even when our own monster count alone is insufficient.
+        if c.action in ("normal_summon","set_monster") and c.card and c.card.level>4 and view.extra_tribute_slots:
+            parts["consume_external_tribute"]=110 if c.action=="normal_summon" else 85
+        if c.action=="activate" and key[1]==SOUL_EXCHANGE and not soul_exchange_followups(view):
+            parts={"no_feasible_followup":-10000}
         if c.action=="discard_group":parts={"discard":-sum(utility(view.hand[i],view,profile) for i in c.slots)}
         if c.action=="tribute_group":parts={"tribute":sum(100 if m.slot in view.stolen_slots else -utility(m.card,view,profile) for m in view.own if m.slot in c.slots)}
         if c.action=="effect_group":parts={"cost":-sum(utility(m.card,view,profile) for m in view.own if m.slot in c.slots)}
