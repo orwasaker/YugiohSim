@@ -366,8 +366,15 @@ class PlayableDuel:
         elif kind == CONFIRM_CARDS:
             viewer, count = unpack_from("<BI", body)
             revealed = ({}, {})
+            checking = self.resolving_code is not None and self.is_crush_card(self.resolving_code)
             for index in range(count):
                 code, player, location, slot = unpack_from("<IBBI", body, 5 + index * 10)
+                if checking and location in (LOCATION_HAND, LOCATION_MZONE) and (viewer == 0 or player == 0):
+                    card = self.decks_visible_card(code)
+                    if card is not None:
+                        self.visual_events.append({"type": "crush_check", "player": player,
+                                                   "location": location, "slot": slot, "card": card})
+                    continue
                 if (location == LOCATION_HAND and (viewer == 0 or player == 0)
                         and (card := self.decks_visible_card(code)) is not None):
                     revealed[player][slot] = card
@@ -554,7 +561,10 @@ class PlayableDuel:
             if location == LOCATION_GRAVE:
                 self.record_grave_rise(player, code, slot)
             record = self.resources.cards.get(code)
-            if record is not None and (record.type & 0x1 or location == LOCATION_GRAVE):
+            if record is not None and location == 0:
+                self.visual_events.append({"type": "center_activate", "player": player,
+                                           "card": self.decks_visible_card(code), "monster": bool(record.type & 1)})
+            elif record is not None and (record.type & 0x1 or location == LOCATION_GRAVE):
                 name = record.name
                 effect = "Flip effect" if record.type & TYPE_FLIP else "effect"
                 self.events.append(f"{name} activated its {effect}.")
@@ -960,7 +970,8 @@ class PlayableDuel:
                 card = self.describe(state.graves[player][-1])
                 if reason & REASON_DISCARD:
                     self.events.append(f"{'You' if old_player == 0 else 'Opponent'} discarded {card['name']}.")
-                self.visual_events.append({"type": "discard", "player": old_player, "hand_index": slot,
+                self.visual_events.append({"type": "hand_destroy" if reason & REASON_DESTROY else "discard",
+                                           "player": old_player, "hand_index": slot,
                                            "grave_player": player, "grave_count": len(state.graves[player]),
                                            "card": card})
 
@@ -990,6 +1001,10 @@ class PlayableDuel:
         self.visual_events[event_index:event_index] = events
         self.previewed_battle_damage.clear()
         return event_index + len(events)
+
+    def is_crush_card(self, code):
+        record = self.resources.cards.get(code)
+        return record is not None and record.name.lower().startswith("crush card virus")
 
     def is_self_equip_candidate(self, code, location):
         record = self.resources.cards.get(code)
