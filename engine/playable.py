@@ -1500,7 +1500,8 @@ class PlayableDuel:
                                opponent_turn=self.turn_player != player,
                                battle_active=self.phase[0] == 'battle',
                                chain_code=next(reversed(self.chain_visual_links.values()), {}).get('code', 0),
-                               chain_is_own=next(reversed(self.chain_visual_links.values()), {}).get('player') == player)
+                               chain_is_own=next(reversed(self.chain_visual_links.values()), {}).get('player') == player,
+                               position_locks=tuple(slot for seat, slot in self.position_locks if seat == player))
                 choices = tuple(self.yugi_choice(choice, actions[choice.index], player, view) for choice in choices)
                 ranked = score_early(view, choices, self.opponent_deck, planning=kind == IDLE and (self.opponent_deck == YUGI_DECK_ID or self.opponent_deck in KAIBA_DECKS))
             else:
