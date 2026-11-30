@@ -72,3 +72,55 @@ stat_relationships:SetOperation(function()
     end
 end)
 Duel.RegisterEffect(stat_relationships,0)
+
+-- AI observation telemetry: public, face-up cards only. No decisions or
+-- modifications to the duel. Capability flags distinguish a persistent
+-- restriction from phase/attack-count legality, which the core offers separately.
+local ai_caps=Effect.GlobalEffect()
+ai_caps:SetType(EFFECT_TYPE_FIELD|EFFECT_TYPE_CONTINUOUS)
+ai_caps:SetCode(EVENT_ADJUST)
+ai_caps:SetOperation(function()
+    Duel.Hint(HINT_MESSAGE,0,0x5953480000000000)
+    local monsters=Duel.GetMatchingGroup(Card.IsFaceup,0,LOCATION_MZONE,LOCATION_MZONE,nil)
+    for c in aux.Next(monsters) do
+        local flags=0
+        if c:IsHasEffect(EFFECT_CANNOT_ATTACK) then flags=flags|1 end
+        if c:IsHasEffect(EFFECT_CANNOT_CHANGE_POSITION) then flags=flags|2 end
+        if c:IsDisabled() then flags=flags|4 end
+        if c:IsHasEffect(EFFECT_CANNOT_DIRECT_ATTACK) then flags=flags|8 end
+        if c:IsHasEffect(EFFECT_CANNOT_BE_BATTLE_TARGET) then flags=flags|16 end
+        if c:IsHasEffect(EFFECT_CANNOT_BE_EFFECT_TARGET) then flags=flags|32 end
+        if c:IsHasEffect(EFFECT_INDESTRUCTABLE_EFFECT) then flags=flags|64 end
+        if c:IsHasEffect(EFFECT_INDESTRUCTABLE_BATTLE) then flags=flags|128 end
+        local loc=c:GetControler()*16+c:GetSequence()
+        Duel.Hint(HINT_MESSAGE,0,0x5953490000000000|(loc<<16)|flags)
+        -- Evaluate each actual opposing face-up combatant separately. A value
+        -- callback can be conditional on the attacker or defender.
+        local opponents=Duel.GetMatchingGroup(Card.IsFaceup,c:GetControler(),0,LOCATION_MZONE,nil)
+        for other in aux.Next(opponents) do
+            local protected=false
+            for _,e in ipairs({c:IsHasEffect(EFFECT_INDESTRUCTABLE_BATTLE)}) do
+                local value=e:GetValue()
+                if type(value)=="function" then
+                    local ok,result=pcall(value,e,other)
+                    if ok and (result==true or type(result)=="number" and result~=0) then protected=true end
+                elseif value==true or type(value)=="number" and value~=0 then
+                    protected=true
+                end
+            end
+            if protected then
+                local target=other:GetControler()*16+other:GetSequence()
+                Duel.Hint(HINT_MESSAGE,0,0x59534a0000000000|(loc<<8)|target)
+            end
+        end
+        -- Report only public equip sources of persistent attack restrictions.
+        for _,e in ipairs({c:IsHasEffect(EFFECT_CANNOT_ATTACK)}) do
+            local source=e:GetHandler()
+            if source and source:IsFaceup() and source:IsLocation(LOCATION_SZONE) then
+                local source_loc=source:GetControler()*16+source:GetSequence()
+                Duel.Hint(HINT_MESSAGE,0,0x59534b0000000000|(loc<<8)|source_loc)
+            end
+        end
+    end
+end)
+Duel.RegisterEffect(ai_caps,0)
