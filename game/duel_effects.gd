@@ -2134,8 +2134,10 @@ func show_dice_toss(origin: Vector2, center: Vector2, diameter: float, board_hei
 				var bounce := clampf(landing_age / bounce_time, 0.0, 1.0)
 				ground = contact.lerp(second_contact, bounce)
 				pose = ground - Vector2(0, 4.0 * bounce * (1.0 - bounce) * diameter * 0.42 * (1 if seat == 0 else -1))
-				# Enter the starting pose of the ground roll at the second contact.
-				var bounce_frame := posmod(int(item.end_frame) + 10 - mini(2, floori(bounce * 3.0)), 16)
+				# One full airborne revolution plus the original two-frame advance.
+				# Preserve both contact poses and the forward rotation direction.
+				var bounce_step := mini(18, floori(bounce * 18.0))
+				var bounce_frame := posmod(int(item.end_frame) + 10 - bounce_step, 16)
 				var bounce_texture: Texture2D = item.frames[bounce_frame]
 				die.texture = bounce_texture if bounce_texture != null else rolling[roll_frame]
 				size_factor = lerpf(0.82, 1.0, bounce)
