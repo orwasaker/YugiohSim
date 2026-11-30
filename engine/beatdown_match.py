@@ -41,7 +41,7 @@ ROYAL_DECREE, SPELLBINDING_CIRCLE = 51452091, 18807108
 GIANT_TRUNADE = 42703248
 YELLOW_LUSTER_SHIELD, INVITATION_TO_A_DARK_SLEEP, YAMI = 4542651, 52675689, 59197169
 CYBER_JAR = 34124316
-CHAIN_DESTRUCTION, GRACEFUL_DICE = 1248895, 74137509
+CHAIN_DESTRUCTION, GRACEFUL_DICE, WABOKU = 1248895, 74137509, 12607053
 DNA_SURGERY = 74701381
 X_HEAD_CANNON, Y_DRAGON_HEAD = 62651957, 65622692
 ANCIENT_FOREST, MAUSOLEUM_OF_THE_EMPEROR = 87624166, 80921533
@@ -290,10 +290,10 @@ def make_decks(names, resources, rng):
                 deck[deck.index(97590747)] = NEEDLE_WORM  # La Jinn
                 deck.extend((COCOON_OF_EVOLUTION, PETIT_MOTH, SORCIERE_DE_FLEUR))
                 deck.append(INJECTION_FAIRY_LILY)
-                deck.extend((CYBER_JAR, YAMI, DNA_SURGERY, CHAIN_DESTRUCTION, GRACEFUL_DICE))
+                deck.extend((CYBER_JAR, YAMI, DNA_SURGERY, CHAIN_DESTRUCTION, GRACEFUL_DICE, WABOKU))
                 deck.extend((X_HEAD_CANNON, Y_DRAGON_HEAD))
                 deck.extend((7359741, 7359741))
-        expected_size = 52 if name == "balanced" else 40
+        expected_size = 53 if name == "balanced" else 40
         if len(deck) != expected_size or max(Counter(deck).values()) > 3:
             raise RuntimeError(f"Invalid {name} fixture deck size or copy count.")
         shuffle[name].shuffle(deck)
@@ -308,7 +308,7 @@ def make_decks(names, resources, rng):
                 valid_type = card.type == 0x40002
             if code == GRACEFUL_DICE:
                 valid_type = card.type == 0x10002
-            if code in (RING_OF_DESTRUCTION, PRE_ERRATA_RING_OF_DESTRUCTION, METALMORPH, CHAIN_DESTRUCTION):
+            if code in (RING_OF_DESTRUCTION, PRE_ERRATA_RING_OF_DESTRUCTION, METALMORPH, CHAIN_DESTRUCTION, WABOKU):
                 valid_type = card.type == 0x4
             if code in (ROBBIN_GOBLIN, ROYAL_DECREE, SPELLBINDING_CIRCLE, DNA_SURGERY):
                 valid_type = card.type == 0x20004
