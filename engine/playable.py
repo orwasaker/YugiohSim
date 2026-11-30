@@ -1007,6 +1007,72 @@ class PlayableDuel:
         self.previewed_battle_damage.clear()
         return event_index + len(events)
 
+    @staticmethod
+    def order_crush_checks(events):
+        # Presentation only. Reconstruct the original hand positions from each
+        # native departure, then replay checks in screen order. The core has
+        # already resolved the actual effect and determines which cards die.
+        result = []
+        i = 0
+        while i < len(events):
+            if events[i]["type"] != "crush_check":
+                result.append(events[i])
+                i += 1
+                continue
+            j = i
+            allowed = {"crush_check", "hand_destroy", "effect_destroy", "hand_conceal"}
+            while j < len(events) and events[j]["type"] in allowed:
+                j += 1
+            batch = events[i:j]
+            checks = {}
+            deaths = {}
+            removed = {0: [], 1: []}
+            for event in batch:
+                kind, seat = event["type"], event["player"]
+                if kind == "hand_conceal":
+                    continue
+                zone = LOCATION_HAND if kind == "hand_destroy" else event.get("location")
+                slot = event["hand_index"] if kind == "hand_destroy" else event["slot"]
+                if zone == LOCATION_HAND:
+                    for prior in sorted(removed[seat]):
+                        if prior <= slot:
+                            slot += 1
+                key = (seat, zone, slot)
+                if kind == "crush_check":
+                    checks[key] = event
+                else:
+                    deaths[key] = event
+                    if zone == LOCATION_HAND:
+                        removed[seat].append(slot)
+            # Do not silently drop unrelated destruction (e.g. lost equips).
+            keys = sorted(checks, key=lambda k: (k[0], k[1] == LOCATION_HAND, k[2]))
+            # Native monster slots and both hand strips run in controller order:
+            # player 0 left-to-right, player 1 right-to-left on screen.
+            emitted = {0: [], 1: []}
+            grave_updates = {}
+            for event in deaths.values():
+                if "grave_player" in event:
+                    grave_updates.setdefault(event["grave_player"], []).append(event["grave_count"])
+            for counts in grave_updates.values():
+                counts.sort()
+            for key in keys + [k for k in deaths if k not in checks]:
+                seat, zone, slot = key
+                current = slot - sum(p < slot for p in emitted[seat]) if zone == LOCATION_HAND else slot
+                death = deaths.get(key)
+                check = checks.get(key)
+                if check is not None:
+                    result.append({**check, "slot": current, "destroy_follows": death is not None})
+                if death is not None:
+                    death = dict(death)
+                    if zone == LOCATION_HAND:
+                        death["hand_index"] = current
+                        emitted[seat].append(slot)
+                    if "grave_player" in death:
+                        death["grave_count"] = grave_updates[death["grave_player"]].pop(0)
+                    result.append(death)
+            i = j
+        return result
+
     def is_crush_card(self, code):
         record = self.resources.cards.get(code)
         return record is not None and record.name.lower().startswith("crush card virus")
@@ -1772,46 +1838,7 @@ class PlayableDuel:
         self.stamp_hand_events(hand_order, hand_order)
         visual_events = [HumanHandOrder.event(event, event["_human_hand_before"], event["_human_hand_after"])
                          for event in self.visual_events]
-        # Interleave consecutive lingering checks with their matching hand moves.
-        # Convert the pre-destruction display indices to the current hand order.
-        i = 0
-        while i < len(visual_events):
-            if visual_events[i]["type"] != "crush_check" or not visual_events[i].get("lingering"):
-                i += 1
-                continue
-            j = i
-            while j < len(visual_events) and visual_events[j]["type"] == "crush_check" and visual_events[j].get("lingering"):
-                j += 1
-            k = j
-            while k < len(visual_events) and visual_events[k]["type"] == "hand_destroy":
-                k += 1
-            checks = visual_events[i:j]
-            pending = visual_events[j:k]
-            # Preserve native destruction order and grave pile counts. Match each
-            # move to its original hand position by replaying the index removals.
-            removed = {0: [], 1: []}
-            matches = {}
-            for move in pending:
-                seat = move["player"]
-                original = move["hand_index"]
-                for prior in sorted(removed[seat]):
-                    if prior <= original:
-                        original += 1
-                removed[seat].append(original)
-                matches[(seat, original)] = move
-            ordered = []
-            emitted = {0: [], 1: []}
-            # Only reorder when the confirmation order agrees with move order.
-            matched = [matches.get((c["player"], c["slot"])) for c in checks]
-            if [m for m in matched if m is not None] == pending:
-                for check, move in zip(checks, matched):
-                    seat, slot = check["player"], check["slot"]
-                    ordered.append({**check, "slot": slot - sum(p < slot for p in emitted[seat])})
-                    if move is not None:
-                        ordered.append(move)
-                        emitted[seat].append(slot)
-                visual_events[i:k] = ordered
-            i = k
+        visual_events = self.order_crush_checks(visual_events)
         self.visual_events = []
         self.defender_sweep_index = 0
         self.backrow_arrivals.clear()
