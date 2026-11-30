@@ -101,6 +101,12 @@ var step_schedule := 0
 var debug_button: Button
 var chain_button: Button
 var pause_button: Button
+var ai_log_button: Button
+var ai_log_entries: Array = []
+var ai_log_id := ""
+var ai_log_path := ""
+var ai_log_error := ""
+var ai_log_dialog: Window
 var duel_paused := false
 var pause_started_at := 0
 var chain_priority := 0 # Normal, On, Off
@@ -281,8 +287,11 @@ func _ready() -> void:
 	pause_button = button_item(control_buttons, "Pause", toggle_duel_pause)
 	pause_button.process_mode = Node.PROCESS_MODE_ALWAYS
 	pause_button.hide()
+	ai_log_button = button_item(control_buttons, "AI Log", show_ai_log)
+	ai_log_button.process_mode = Node.PROCESS_MODE_ALWAYS
+	ai_log_button.hide()
 	get_tree().process_frame.connect(inspect_while_paused)
-	for button in [back_button, options_button, debug_button, chain_button, pause_button]:
+	for button in [back_button, options_button, debug_button, chain_button, pause_button, ai_log_button]:
 		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	for index in range(3):
 		var slot := Control.new()
@@ -539,6 +548,14 @@ func send(request: Dictionary) -> void:
 
 
 func receive(message: Dictionary) -> void:
+	if str(message.get("type", "")) == "duel":
+		var incoming_id := str(message.get("ai_log_id", ""))
+		if incoming_id != ai_log_id:
+			ai_log_entries.clear()
+			ai_log_id = incoming_id
+		ai_log_path = str(message.get("ai_log_path", ""))
+		ai_log_error = str(message.get("ai_log_error", ""))
+		ai_log_entries.append_array(message.get("ai_decisions", []))
 	while duel_paused:
 		await get_tree().process_frame
 	pending = false
@@ -3023,6 +3040,84 @@ func direct_attack_point(seat: int) -> Vector2:
 	return effects.point_on(back_row, Vector2(back_row.size.x * 0.5, edge))
 
 
+func show_ai_log() -> void:
+	if is_instance_valid(ai_log_dialog):
+		ai_log_dialog.grab_focus()
+		return
+	if not duel_paused:
+		toggle_duel_pause()
+	var dialog := Window.new()
+	ai_log_dialog = dialog
+	dialog.title = "AI Decision Log"
+	dialog.process_mode = Node.PROCESS_MODE_ALWAYS
+	dialog.transient = true
+	dialog.exclusive = true
+	dialog.min_size = Vector2i(640, 420)
+	add_child(dialog)
+	dialog.close_requested.connect(func():
+		ai_log_dialog = null
+		dialog.queue_free())
+	var margin := MarginContainer.new()
+	dialog.add_child(margin)
+	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	padding(margin, 12, 12)
+	var content := column(margin, 8)
+	var status := label_item(content, "Recorded decisions: %d" % ai_log_entries.size(), 14, IVORY)
+	if not ai_log_error.is_empty():
+		status.text += " | File write error: " + ai_log_error
+	var picker := OptionButton.new()
+	picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	content.add_child(picker)
+	var details := TextEdit.new()
+	details.editable = false
+	details.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
+	details.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	content.add_child(details)
+	var selected := [-1]
+	var refresh := func(index: int):
+		selected[0] = index
+		if index < 0 or index >= ai_log_entries.size():
+			details.text = "No scored AI decisions have been recorded yet."
+			return
+		var entry: Dictionary = ai_log_entries[index]
+		var chosen: Dictionary = entry.selected
+		var lines: Array[String] = [
+			"Decision #%d | Turn %d | %s" % [int(entry.sequence), int(entry.turn), str(entry.phase[1])],
+			"Selected: " + str(chosen.action), "",
+			"Candidate scores (higher is better):"
+		]
+		for candidate in entry.scores:
+			var marker := "SELECTED  " if int(candidate.index) == int(chosen.index) else "          "
+			lines.append(marker + str(candidate.action) + " " + str(candidate.name) + "  |  " + str(candidate.score if candidate.score != null else candidate.status))
+			if int(candidate.get("priority", 0)) != 0:
+				lines.append("    Selection priority: " + str(candidate.priority))
+			for key in candidate.contributions:
+				lines.append("    %s: %s" % [str(key), str(candidate.contributions[key])])
+		lines.append("")
+		lines.append("Recorded scoring input and prediction estimates:")
+		lines.append(JSON.stringify(entry, "  "))
+		details.text = "\n".join(lines)
+	for entry in ai_log_entries:
+		picker.add_item("#%d | T%d | %s | %s" % [int(entry.sequence), int(entry.turn), str(entry.phase[1]), str(entry.selected.action)])
+	picker.item_selected.connect(refresh)
+	if not ai_log_entries.is_empty():
+		picker.select(ai_log_entries.size() - 1)
+	refresh.call(ai_log_entries.size() - 1)
+	var buttons := row(content, 8)
+	button_item(buttons, "Copy decision", func():
+		if selected[0] >= 0:
+			DisplayServer.clipboard_set(JSON.stringify(ai_log_entries[selected[0]], "  ")))
+	button_item(buttons, "Copy all", func():
+		DisplayServer.clipboard_set(JSON.stringify(ai_log_entries, "  ")))
+	button_item(buttons, "Open log folder", func():
+		if not ai_log_path.is_empty():
+			OS.shell_open(ai_log_path.get_base_dir()))
+	button_item(buttons, "Close", func(): dialog.close_requested.emit())
+	var path_label := label_item(content, ai_log_path, 12, MUTED)
+	path_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	dialog.popup_centered(Vector2i(850, 620))
+
+
 func show_options() -> void:
 	if playing_animation or pending or is_instance_valid(options_dialog):
 		return
@@ -3375,6 +3470,7 @@ func render_duel() -> void:
 	debug_button.show()
 	chain_button.show()
 	pause_button.show()
+	ai_log_button.show()
 	refresh_chain_button()
 	debug_button.set_pressed_no_signal(bool(snapshot.debug_mode))
 	debug_button.disabled = find_action("debug_disable" if bool(snapshot.debug_mode) else "debug_enable").is_empty()
@@ -3420,7 +3516,7 @@ func add_opposing_hand_card(index: int, reflow_existing := true, card = null) ->
 func dock_duel_controls(field_column: Control) -> void:
 	control_buttons.reparent(field_column, false)
 	control_buttons.columns = 1
-	for button in [back_button, options_button, debug_button, chain_button, pause_button]:
+	for button in [back_button, options_button, debug_button, chain_button, pause_button, ai_log_button]:
 		style_button(button, false, true)
 	for slot in reserved_button_slots:
 		slot.custom_minimum_size.x = 0.0
@@ -3428,7 +3524,7 @@ func dock_duel_controls(field_column: Control) -> void:
 		var edge := field_column.size.x * FIELD_WIDTH_RATIO
 		var width := maxf(1.0, field_column.size.x - edge - DUEL_DOCK_MARGIN * 2.0)
 		control_buttons.position = Vector2(edge + DUEL_DOCK_MARGIN, 12.0)
-		for button: Button in [back_button, options_button, debug_button, chain_button, pause_button]:
+		for button: Button in [back_button, options_button, debug_button, chain_button, pause_button, ai_log_button]:
 			var label: String = button.text.replace("\n", " ")
 			if button == chain_button:
 				label = "Chain: Normal"
@@ -5189,10 +5285,11 @@ func reset_body(preserve_tribute_markers := false, preserve_pile_list := false) 
 	debug_button.hide()
 	chain_button.hide()
 	pause_button.hide()
+	ai_log_button.hide()
 	if control_buttons.get_parent() != menu_row:
 		control_buttons.reparent(menu_row, false)
 		control_buttons.columns = 3
-		for button: Button in [back_button, options_button, debug_button, chain_button, pause_button]:
+		for button: Button in [back_button, options_button, debug_button, chain_button, pause_button, ai_log_button]:
 			button.text = button.text.replace("\n", " ")
 			style_button(button)
 	for slot in reserved_button_slots:
