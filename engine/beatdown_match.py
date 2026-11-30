@@ -297,14 +297,14 @@ def make_decks(names, resources, rng):
                         deck[deck.index(original)] = replacement
                 deck[deck.index(7359741)] = MALEVOLENT_NUZZLER  # Mechanicalchaser
                 deck[deck.index(97590747)] = NEEDLE_WORM  # La Jinn
-                deck.extend((COCOON_OF_EVOLUTION, PETIT_MOTH, SORCIERE_DE_FLEUR))
+                deck.append(SORCIERE_DE_FLEUR)
                 deck.append(INJECTION_FAIRY_LILY)
                 deck.extend((CYBER_JAR, YAMI, DNA_SURGERY, CHAIN_DESTRUCTION, GRACEFUL_DICE, WABOKU))
                 if pre_errata_crush is not None:
                     deck.append(pre_errata_crush)
                 deck.extend((MAGIC_ARM_SHIELD, MARSHMALLON))
                 deck.extend((7359741, 7359741))
-        expected_size = 53 + int(pre_errata_crush is not None) if name == "balanced" else 40
+        expected_size = 51 + int(pre_errata_crush is not None) if name == "balanced" else 40
         if len(deck) != expected_size or max(Counter(deck).values()) > 3:
             raise RuntimeError(f"Invalid {name} fixture deck size or copy count.")
         shuffle[name].shuffle(deck)
