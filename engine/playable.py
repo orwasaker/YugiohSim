@@ -1278,6 +1278,12 @@ class PlayableDuel:
             if status == CONTINUE and any(event["type"] == "turn" for event in self.visual_events):
                 # Publish the completed End Phase resets before the next turn's actions.
                 return self.snapshot()
+            if status == CONTINUE and not self.resolving_chain and any(
+                    event["type"] == "equip" or (event["type"] == "backrow_transfer" and "equip" in event)
+                    for event in self.visual_events):
+                # Publish resolved equipment and live stats before the AI can
+                # submit another action (particularly a phase change).
+                return self.snapshot()
             if status != AWAITING:
                 if status == CONTINUE:
                     continue
