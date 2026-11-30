@@ -87,7 +87,8 @@ ai_caps:SetOperation(function()
         local group=Duel.GetFieldGroup(p,0,LOCATION_MZONE)
         for c in aux.Next(group) do
             for _,e in ipairs({c:IsHasEffect(EFFECT_EXTRA_RELEASE)}) do
-                if e:GetHandlerPlayer()==p then
+                local owner=e:GetOwner()
+                if owner and owner:GetControler()==p then
                     Duel.Hint(HINT_MESSAGE,0,0x59534c0000000000|(p<<8)|c:GetSequence())
                     break
                 end
