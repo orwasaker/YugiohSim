@@ -1,6 +1,6 @@
 extends Node2D
 
-const GRID := Vector2i(25, 34)
+const GRID := Vector2i(21, 29)
 
 var face: Texture2D
 var fragment_size: Vector2
@@ -26,8 +26,8 @@ func setup(texture: Texture2D, card_size: Vector2, shine: Texture2D) -> void:
 			var center := (cell + Vector2(0.5, 0.5)) / Vector2(GRID) - Vector2(0.5, 0.5)
 			var jitter := Vector2(rng.randf_range(-0.45, 0.45), rng.randf_range(-0.45, 0.45)) * fragment_size
 			origins.append(center * card_size + jitter)
-			var direction := center.normalized().rotated(rng.randf_range(-0.85, 0.85))
-			velocities.append(direction * card_span * rng.randf_range(0.22, 1.42))
+			var direction := center.normalized().rotated(rng.randf_range(-0.52, 0.52))
+			velocities.append(direction * card_span * rng.randf_range(0.38, 1.55))
 			lifetimes.append(rng.randf_range(0.58, 1.0))
 	if shine != null:
 		flash = Sprite2D.new()
@@ -42,10 +42,10 @@ func setup(texture: Texture2D, card_size: Vector2, shine: Texture2D) -> void:
 func set_progress(value: float) -> void:
 	progress = value
 	if flash != null:
-		var bloom := smoothstep(0.0, 0.42, progress)
-		var intensity := (0.83 + bloom * 0.17) * (1.0 - smoothstep(0.38, 0.99, progress))
-		flash.scale = Vector2.ONE * (card_span / flash.texture.get_height()) * lerpf(1.05, 1.65, bloom)
-		flash.self_modulate = Color(1.65, 1.65, 1.65, intensity)
+		var bloom := smoothstep(0.0, 0.18, progress)
+		var intensity := (0.78 + bloom * 0.22) * (1.0 - smoothstep(0.18, 0.65, progress))
+		flash.scale = Vector2.ONE * (card_span / flash.texture.get_height()) * lerpf(0.95, 1.35, bloom)
+		flash.self_modulate = Color(1.35, 1.35, 1.35, intensity)
 	queue_redraw()
 
 
