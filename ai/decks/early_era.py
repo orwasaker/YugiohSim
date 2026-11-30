@@ -73,6 +73,14 @@ def tactical(c,v,profile,mandatory):
             if code in {17449108,5318639,18144506,18144507,19613556}:return 45 if v.opposing_backrow else -40
             return 55 if threat>strength else -15
         if code in EQUIPS:return 35 if any(m.face_up and m.card and not m.cannot_attack for m in v.own) else -35
+        if code==98239899: # The Shallow Grave: both players revive face-down.
+            types=dict(v.card_types)
+            own=[x for x in v.own_grave if types.get(x.code,0)&1]
+            enemy=[x for x in v.opposing_grave if types.get(x.code,0)&1]
+            if not own or not enemy or len(v.own)>=5 or len(v.opposing)>=5:return -1000
+            best=max(max(x.attack,x.defense) for x in own)
+            opposing=max(max(x.attack,x.defense) for x in enemy)
+            return 65+(best-opposing)/100+(25 if not v.own else 0)
         if code in REBORN|CONTROL:return 60 if len(v.own)<5 else -50
         if code in {POLY,RITUAL}:return 20
         if code in {48642904,25880422}:return 20 if threat>strength else -10
