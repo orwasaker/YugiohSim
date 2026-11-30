@@ -26,6 +26,7 @@ from .smoke_duel import (
 from .resources import TYPE_FIELD
 from .hand_presentation import HumanHandOrder
 from .yugi_deck import YUGI_DECK_ID
+from .ydke_decks import IMPORTED
 from .kaiba_decks import KAIBA_DECKS
 
 
@@ -117,17 +118,19 @@ DECK_INFO.update({key: (entry[0], entry[1]) for key, entry in KAIBA_DECKS.items(
 
 def deck_menu():
     return [{"id": key, "name": name, "description": description, "opponent_allowed": key in DECK_INFO}
-            for key, (name, description) in DECK_INFO.items()]
+            for key, (name, description) in DECK_INFO.items()] + [
+                {'id': key, 'name': entry['name'], 'description': f"Imported YDKE · {len(entry['main'])} Main / {len(entry['extra'])} Extra / {len(entry['side'])} Side", 'opponent_allowed': True, 'main_count': len(entry['main'])}
+                for key, entry in IMPORTED.items()]
 
 
 class PlayableDuel:
     def __init__(self, core, resources, decks, seed):
         player_deck, opposing_deck = decks
-        if player_deck not in DECK_INFO or opposing_deck not in DECK_INFO:
+        if any(key not in DECK_INFO and key not in IMPORTED for key in decks):
             raise ValueError("Choose an available deck for each side.")
         self.core = core
         self.resources = resources
-        self.deck_labels = [DECK_INFO[key][0] for key in decks]
+        self.deck_labels = [IMPORTED[key]['name'] if key in IMPORTED else DECK_INFO[key][0] for key in decks]
         self.opponent_deck = opposing_deck
         self.ai_extra = tuple()
         self.ai_stolen_slots = set()
