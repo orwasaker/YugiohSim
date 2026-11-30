@@ -20,7 +20,7 @@ from .core import (
     LOCATION_MZONE, LOCATION_REMOVED, LOCATION_SZONE,
 )
 from .smoke_duel import (
-    ANNOUNCE_NUMBER, BATTLE, CHAIN, DAMAGE, IDLE, NEW_TURN, PAY_LPCOST, RECOVER, RETRY, WIN,
+    ANNOUNCE_NUMBER, BATTLE, CHAIN, DAMAGE, IDLE, NEW_TURN, PAY_LPCOST, RECOVER, LPUPDATE, RETRY, WIN,
     PLACE, SELECT_POSITION, SELECT_UNSELECT, SELECT_SUM, action_response, decode_prompt, messages, sum_combinations,
 )
 from .resources import TYPE_FIELD
@@ -297,6 +297,7 @@ class PlayableDuel:
                 grave_departure = self.record_grave_rise(old_player, code, slot)
         if kind == MOVE and self.resolving_chain_id in self.crush_initial_links and reason & REASON_DESTROY:
             self.record_crush_field_checks(self.resolving_origin[0])
+        previous_lp = tuple(state.life) if kind == LPUPDATE else None
         state.record(kind, body)
         if kind == HINT:
             hint, player, value = unpack("<BBQ", body)
@@ -490,6 +491,12 @@ class PlayableDuel:
                                        "_human_hand_token": self.chain_visual_links.get(
                                            self.resolving_chain_id, {}).get("_human_hand_token"),
                                        "success": results.count(1) >= 2 if self.resolving_code == BARREL_DRAGON else None})
+        elif kind == LPUPDATE:
+            player, new_lp = unpack("<BI", body)
+            amount = abs(new_lp - previous_lp[player])
+            if amount:
+                self.visual_events.append({"type": "life_change", "player": player, "amount": amount,
+                                           "lp": new_lp, "battle": False, "resolution": None})
         elif kind == PAY_LPCOST:
             player, amount = unpack("<BI", body)
             actor = "You" if player == 0 else "Opponent"
