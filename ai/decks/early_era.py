@@ -150,6 +150,9 @@ def score_choices(view,choices,profile,planning=False):
         if c.action in ("normal_summon","set_monster") and c.card and c.card.level>4 and view.extra_tribute_slots:
             parts["consume_external_tribute"]=110 if c.action=="normal_summon" else 85
         if c.action=="activate" and key[1]==SOUL_EXCHANGE and not soul_exchange_followups(view):
+            # Hard veto independent of heuristic or predictive bonuses.
+            if any(other.action in voluntary for other in choices):
+                continue
             parts={"no_feasible_followup":-10000}
         if c.action=="discard_group":parts={"discard":-sum(utility(view.hand[i],view,profile) for i in c.slots)}
         if c.action=="tribute_group":parts={"tribute":sum(100 if m.slot in view.stolen_slots else -utility(m.card,view,profile) for m in view.own if m.slot in c.slots)}
