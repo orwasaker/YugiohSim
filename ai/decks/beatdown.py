@@ -147,9 +147,20 @@ def contribution(choice: Choice, view: Observation, threat: int,
     if action == "special_summon" and card:
         return {"free_development": 65}
     if action in ("summon_attack", "summon_defense", "summon_set_attack", "summon_set_defense"):
-        shelter = card is not None and threat > card.attack and not has_viable_target(card, view)
-        preferred = "summon_defense" if shelter else "summon_attack"
-        return {"summon_position": 10 if action == preferred else 0}
+        # Compare actual available positions, including face-down defense
+        # (Cyber Jar offers attack or set defense, not face-up defense).
+        if card is None:
+            return {"summon_position": 0}
+        attack_position = action in ("summon_attack", "summon_set_attack")
+        viable = not view.opposing or has_viable_target(card, view)
+        shelter = (card.code in FLIP_MONSTERS or is_defensive(card)
+                   or (threat > card.attack and not viable)
+                   or (view.opponent_turn and threat > card.attack)
+                   or (not viable and card.defense > card.attack))
+        score = 10 if attack_position != shelter else 0
+        if not attack_position and action == "summon_set_defense":
+            score += 1 if card.code in FLIP_MONSTERS or shelter else 0
+        return {"summon_position": score}
     if action == "effect_target":
         attack = card.attack if card else -1
         return {"flip_target": 1000 + attack / 100 if choice.opposing_target else -attack / 100}
