@@ -970,7 +970,7 @@ func show_flip_summon(art: TextureRect, face: Texture2D, angle: float, caption: 
 		if turning_card != art:
 			turning_card = art
 			if caption != null:
-				caption.modulate.a = 0.0
+				hide_monster_stats(caption, true)
 		var progress := clampf(inverse_lerp(FLIP_SUMMON_START, land, time), 0.0, 1.0)
 		art.rotation = lerp_angle(opening_angle, angle, progress)
 		var width := absf(cos(PI * progress))
@@ -1937,11 +1937,30 @@ func shake_battle_card(art: Control, shake_time: float) -> void:
 	shaking_card = null
 
 
+# Field swords and stats are one presentation unit. Removing the marker here
+# keeps the timing identical for battle, shatter, tribute and zone movement.
+func hide_monster_stats(caption: Control, transparent := false) -> void:
+	if not is_instance_valid(caption):
+		return
+	if transparent:
+		caption.modulate.a = 0.0
+	else:
+		caption.hide()
+	var ancestor := caption.get_parent()
+	while ancestor != null:
+		var marker := ancestor.get_node_or_null("AttackSword") as Control
+		if marker != null:
+			marker.hide()
+			marker.set_process(false)
+			break
+		ancestor = ancestor.get_parent()
+
+
 func react_to_face_up_damage(art: Control, caption: Control) -> void:
 	await shake_battle_card(art, FACE_UP_DAMAGE_SHAKE)
 	await get_tree().create_timer((FACE_UP_DAMAGE_STATS_AT - FACE_UP_DAMAGE_SHAKE) * playback_scale).timeout
 	if caption != null:
-		caption.modulate.a = 0.0
+		hide_monster_stats(caption, true)
 
 
 func destroy_card(origin: Vector2, art: Control, caption: Control, battle: bool, reacted_to_damage: bool,
@@ -1951,10 +1970,10 @@ func destroy_card(origin: Vector2, art: Control, caption: Control, battle: bool,
 			await shake_battle_card(art, BATTLE_SHAKE_TIME)
 			await get_tree().create_timer(BATTLE_STATS_HOLD * playback_scale).timeout
 			if caption != null:
-				caption.modulate.a = 0.0
+				hide_monster_stats(caption, true)
 			await get_tree().create_timer(BATTLE_FLASH_DELAY * playback_scale).timeout
 		elif caption != null:
-			caption.modulate.a = 0.0
+			hide_monster_stats(caption, true)
 		if not battle_explosion.is_empty():
 			await play_battle_explosion(origin, art, FACE_UP_DAMAGE_FLASH_TIME if reacted_to_damage else BATTLE_FLASH_TIME,
 				show_in_grave)
@@ -1972,7 +1991,7 @@ func destroy_card(origin: Vector2, art: Control, caption: Control, battle: bool,
 		if art != null:
 			art.hide()
 		if caption != null:
-			caption.hide()
+			hide_monster_stats(caption)
 		show_in_grave.call()
 	).set_delay(0.24 * playback_scale)
 	await burst.finished
@@ -2010,7 +2029,7 @@ func shatter_cards(targets: Array[Dictionary], send_spell: Callable, on_burn := 
 						art.hide()
 				sfx.play(&"card_normal_brake")
 			if target.caption != null and age >= EFFECT_SHATTER_STATS_DELAY:
-				target.caption.hide()
+				hide_monster_stats(target.caption)
 			if previous_age < 0.0 and target.on_grave.is_valid():
 				target.on_grave.call()
 			if shards[index] != null:
@@ -2327,7 +2346,7 @@ func send_tribute(key: String, art: TextureRect, caption: Control, show_in_grave
 	if texture == null:
 		art.hide()
 		if caption != null:
-			caption.hide()
+			hide_monster_stats(caption)
 		clear_tribute_marker(key)
 		if on_spin.is_valid():
 			on_spin.call()
@@ -2400,7 +2419,7 @@ func send_tribute(key: String, art: TextureRect, caption: Control, show_in_grave
 				source.hide()
 			var caption_node := stats.get_ref() as Control if stats != null else null
 			if caption_node != null:
-				caption_node.modulate.a = 0.0
+				hide_monster_stats(caption_node, true)
 			if not silhouette.visible:
 				silhouette.show()
 				sfx.play(&"ikenie")
