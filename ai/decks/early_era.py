@@ -57,7 +57,7 @@ def tactical(c,v,profile,mandatory):
             if code==71044499:return 55 if any(not m.face_up for m in v.opposing) else -30
             if code in {17449108,5318639,18144506,18144507,19613556}:return 45 if v.opposing_backrow else -40
             return 55 if threat>strength else -15
-        if code in EQUIPS:return 35 if any(m.face_up and m.card for m in v.own) else -35
+        if code in EQUIPS:return 35 if any(m.face_up and m.card and not m.cannot_attack for m in v.own) else -35
         if code in REBORN|CONTROL:return 60 if len(v.own)<5 else -50
         if code in {POLY,RITUAL}:return 20
         if code in {48642904,25880422}:return 20 if threat>strength else -10
