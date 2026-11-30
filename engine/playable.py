@@ -519,8 +519,13 @@ class PlayableDuel:
             actor = "You" if player == 0 else "Opponent"
             self.events.append(f"{actor} paid {amount:,} LP.")
             if amount:
-                self.visual_events.append({"type": "lp_cost", "player": player, "amount": amount,
-                                           "lp": state.life[player]})
+                event = {"type": "lp_cost", "player": player, "amount": amount,
+                         "lp": state.life[player]}
+                # Native attack costs are paid before MSG_ATTACK; only defer
+                # presentation if the matching declaration actually arrives.
+                if state.attacker is not None and state.attacker[0] == player and not self.resolving_chain:
+                    event["attack_cost_slot"] = state.attacker[1]
+                self.visual_events.append(event)
         elif kind in (DAMAGE, RECOVER):
             player, amount = unpack("<BI", body)
             actor = "You" if player == 0 else "Opponent"
@@ -568,9 +573,18 @@ class PlayableDuel:
             attacker = state.monsters[player][slot]
             name = self.resources.cards[attacker.card.code].name
             self.events.append(f"{name} attacked{' directly' if not target else ''}.")
-            self.visual_events.append({"type": "attack", "player": player, "slot": slot,
-                                       "target_player": target_player if target else 1 - player,
-                                       "target_slot": target_slot if target else None, "redirected": redirected})
+            attack_event = {"type": "attack", "player": player, "slot": slot,
+                            "target_player": target_player if target else 1 - player,
+                            "target_slot": target_slot if target else None, "redirected": redirected}
+            costs = []
+            for pending in reversed(self.visual_events):
+                if pending["type"] != "lp_cost" or pending["player"] != player or pending.get("attack_cost_slot") != slot:
+                    break
+                costs.insert(0, pending)
+            if costs and not redirected:
+                del self.visual_events[-len(costs):]
+                attack_event["attack_costs"] = costs
+            self.visual_events.append(attack_event)
             state.attacker = None
         elif kind == BATTLE_RESULT:
             self.damage_calculation = False
