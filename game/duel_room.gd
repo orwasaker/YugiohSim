@@ -667,6 +667,7 @@ func play_visual_events(events: Array, next_board: Array = []) -> void:
 	var deck_send_end := 0
 	var fusion_transfer_end := 0
 	var started_timers := {}
+	var dice_departures := {}
 	var banish_targets := {}
 	var fusion_order := {}
 	var mutual_prepared := {}
@@ -818,6 +819,11 @@ func play_visual_events(events: Array, next_board: Array = []) -> void:
 				var discard_follows: bool = following.get("type") == "discard" and int(following.get("player", -1)) == seat
 				await animate_random_hand_selection(seat, event.slots, discard_follows)
 			"spell_arrive", "spell_activate", "spell_to_grave":
+				if event.type == "spell_to_grave":
+					var departure_key := Vector2i(seat, int(event.slot))
+					if dice_departures.has(departure_key):
+						await wait_until_animation_time(int(dice_departures[departure_key]))
+						dice_departures.erase(departure_key)
 				await animate_spell(event, seat)
 			"backrow_transfer":
 				await animate_backrow_transfer(event)
@@ -854,6 +860,11 @@ func play_visual_events(events: Array, next_board: Array = []) -> void:
 				await animate_coin_toss(event)
 			"dice_toss":
 				await animate_dice_toss(event)
+				if not next_board.is_empty():
+					animate_stat_changes(next_board)
+				var origin = event.get("origin")
+				if origin != null and int(origin[1]) == 8:
+					dice_departures[Vector2i(int(origin[0]), int(origin[2]))] = DuelAnimationClock.now_usec() + roundi(6 * DuelEffects.FIELD_VIDEO_FRAME * effects.playback_scale * 1000000.0)
 			"lp_cost":
 				await animate_life_change(event, seat, false, Callable(), DuelEffects.LP_COST_HOLD)
 				await get_tree().create_timer(DuelEffects.LP_COST_PROMPT_GAP * effects.playback_scale).timeout
