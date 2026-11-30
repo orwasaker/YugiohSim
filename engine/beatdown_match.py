@@ -245,7 +245,8 @@ def scoped_choices(view, player, actions, pending_tribute=False, selection_hint=
                 opposing_target = controller != player
                 if location == LOCATION_MZONE:
                     card = (opposing if opposing_target else own).get(slot)
-        result.append(Choice(index, label, card, slot, action.direct, slots, opposing_target))
+        target_zone = action.target[1] if action.target else 0
+        result.append(Choice(index, label, card, slot, action.direct, slots, opposing_target, action.code, target_zone))
     return tuple(result)
 
 
