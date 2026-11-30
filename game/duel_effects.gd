@@ -2027,11 +2027,11 @@ func shatter_cards(targets: Array[Dictionary], send_spell: Callable, on_burn := 
 
 
 func show_dice_toss(origin: Vector2, center: Vector2, diameter: float, board_height: float,
-		results: Array, seat: int) -> void:
+		results: Array, seat: int, first_landing: Vector2, second_landing: Vector2) -> void:
 	var rolling: Array[Texture2D] = []
 	var roll_shadows: Array[Texture2D] = []
 	var settling_shadows: Array[Texture2D] = []
-	var settles: Array[Texture2D] = []
+	
 	for index in range(6):
 		rolling.append(art_source.crop("effect/dice_random", Rect2(index * 45, 0, 45, 46), Color("#00ff00")))
 		roll_shadows.append(art_source.crop("effect/dice_shadow", Rect2(index * 48, 0, 48, 48), Color.TRANSPARENT))
@@ -2048,6 +2048,9 @@ func show_dice_toss(origin: Vector2, center: Vector2, diameter: float, board_hei
 		var frames: Array[Texture2D] = []
 		for frame_index in range(16):
 			frames.append(art_source.crop(strip, Rect2(frame_index * 32, 0, 32, 39), Color("#00ff00")))
+		var preceding_faces: Array[Texture2D] = []
+		for offset in [2, 1]:
+			preceding_faces.append(art_source.bitmap("effect/dice_decide%d" % (posmod(result - 1 + offset, 6) + 1), Color("#00ff00")))
 		var target := center + Vector2((index - (results.size() - 1) * 0.5) * diameter * 1.45, 0)
 		var shadow: TextureRect
 		if roll_shadows[0] != null:
@@ -2059,15 +2062,18 @@ func show_dice_toss(origin: Vector2, center: Vector2, diameter: float, board_hei
 		if shadow != null:
 			shadow.hide()
 		dice.append({"die": die, "shadow": shadow, "face": face, "frames": frames, "target": target,
-			"delay": index * 0.10})
+			"delay": index * 0.10, "preceding_faces": preceding_faces})
 	var timing := playback_scale
 	# Reference: die rolls in place, then takes a high arc and settles on the far side.
 	var windup := 0.80
 	var appearance_time := 0.30
 	var flight_time := 1.00
 	var settle_time := 0.53
+	var bounce_time := 0.26
+	var roll_time := settle_time - bounce_time
 	var hold := 1.10
-	var total := windup + flight_time + settle_time + hold + 0.10 * (dice.size() - 1)
+	var fade_time := 0.30
+	var total := windup + flight_time + settle_time + hold + fade_time + 0.10 * (dice.size() - 1)
 	await play_timeline(total * timing, func(seconds: float):
 		for item in dice:
 			var age: float = seconds / timing - float(item.delay)
@@ -2077,28 +2083,35 @@ func show_dice_toss(origin: Vector2, center: Vector2, diameter: float, board_hei
 			var flight := clampf((age - windup) / flight_time, 0.0, 1.0)
 			var settle := clampf((age - windup - flight_time) / settle_time, 0.0, 1.0)
 			var arc := sin(PI * flight)
-			var contact := origin.lerp(target, 0.76)
+			var offset := target - center
+			var contact := first_landing + offset
+			var second_contact := second_landing + offset
+			var landing_age := age - windup - flight_time
+			var fade := 1.0 - clampf((landing_age - settle_time - hold) / fade_time, 0.0, 1.0)
 			var ground := origin.lerp(contact, flight)
 			var roll_frame := posmod(floori(age * 30.0), 6)
 			var pose := ground - Vector2(0, board_height * 0.32 * arc * (1 if seat == 0 else -1))
 			var size_factor := lerpf(0.82, 0.82, flight) + arc * 1.18
 			die.visible = age >= 0.0
-			die.modulate.a = 1.0
+			die.modulate.a = fade
 			var appearance := clampf(age / appearance_time, 0.0, 1.0)
 			size_factor *= appearance
-			if settle > 0.0:
-				var settle_frame := mini(15, floori(settle * 16.0))
-				var frame: Texture2D = item.frames[settle_frame]
-				die.texture = frame if frame != null else rolling[roll_frame]
-				# Continue travelling during the ground roll instead of spinning
-				# and oscillating at the final coordinate.
-				ground = contact.lerp(target, settle)
-				pose = ground - Vector2(0, absf(sin(settle * PI * 2.0)) * (1.0 - settle) * diameter * 0.24 * (1 if seat == 0 else -1))
-				size_factor = lerpf(0.82, 1.0, settle)
+			if landing_age >= 0.0 and landing_age < bounce_time:
+				var bounce := clampf(landing_age / bounce_time, 0.0, 1.0)
+				ground = contact.lerp(second_contact, bounce)
+				pose = ground - Vector2(0, sin(PI * bounce) * diameter * 1.2 * (1 if seat == 0 else -1))
+				die.texture = rolling[roll_frame]
+				size_factor = lerpf(0.82, 1.0, bounce)
+			elif landing_age >= bounce_time:
+				var roll := clampf((landing_age - bounce_time) / roll_time, 0.0, 1.0)
+				ground = second_contact.lerp(target, roll)
+				pose = ground
+				var face_step := mini(2, floori(roll * 3.0))
+				var face: Texture2D = item.preceding_faces[face_step] if face_step < 2 else item.face
+				die.texture = face if face != null else rolling[0]
+				size_factor = 1.0
 			else:
 				die.texture = rolling[roll_frame]
-			if settle >= 1.0 and item.face != null:
-				die.texture = item.face
 			die.size = die.texture.get_size() * (diameter / 46.0)
 			die.pivot_offset = die.size * 0.5
 			die.position = pose - die.pivot_offset
@@ -2116,7 +2129,7 @@ func show_dice_toss(origin: Vector2, center: Vector2, diameter: float, board_hei
 					shadow.pivot_offset = shadow.size * 0.5
 				shadow.position = ground + Vector2(diameter * 0.09, diameter * 0.12) - shadow.pivot_offset
 				shadow.scale = Vector2.ONE * lerpf(1.0, 0.73, arc) * appearance
-				shadow.modulate.a = lerpf(1.0, 0.65, arc))
+				shadow.modulate.a = lerpf(1.0, 0.65, arc) * fade)
 	for item in dice:
 		for node in [item.die, item.shadow]:
 			if is_instance_valid(node):
