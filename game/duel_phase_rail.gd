@@ -94,17 +94,17 @@ func _input(event: InputEvent) -> void:
 	if not event is InputEventMouseButton or event.button_index != MOUSE_BUTTON_LEFT:
 		return
 	if event.pressed:
-		shell_pressed = null
+		phase_pressed = null
 		for chip: Button in buttons.values():
 			if not chip.disabled and phase_contains(chip, event.position):
-				shell_pressed = chip
+				phase_pressed = chip
 				get_viewport().set_input_as_handled()
 				return
-	elif is_instance_valid(shell_pressed):
-		var chip := shell_pressed
-		shell_pressed = null
+	elif is_instance_valid(phase_pressed):
+		var chip := phase_pressed
+		phase_pressed = null
 		get_viewport().set_input_as_handled()
-		if not chip.disabled and (shell_contains(chip, get_global_mouse_position()) or chip.get_global_rect().has_point(get_global_mouse_position())):
+		if not chip.disabled and phase_contains(chip, event.position):
 			chip.pressed.emit()
 
 
@@ -113,7 +113,7 @@ func swap_turn(player: int, effects: Effects) -> void:
 		return
 	var turn_timing := effects.playback_scale
 	swapping = true
-	shell_pressed = null
+	phase_pressed = null
 	var last := EXTEND_AT + (buttons.size() - 1) * STAGGER + SLIDE
 	await effects.play_timeline(last * turn_timing, func(seconds: float):
 		var time := seconds / turn_timing
