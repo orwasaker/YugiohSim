@@ -20,7 +20,7 @@ from .yugi_deck import YUGI_DECK, YUGI_DECK_ID
 from .kaiba_decks import KAIBA_DECKS
 from .resources import PRE_ERRATA_RING_OF_DESTRUCTION, RING_OF_DESTRUCTION, TYPE_FIELD
 from .smoke_duel import (
-    BATTLE, CHAIN, DAMAGE, DECKS, IDLE, NEW_TURN, PAY_LPCOST, RECOVER, RETRY, SEED, WIN,
+    BATTLE, CHAIN, DAMAGE, DECKS, IDLE, NEW_TURN, PAY_LPCOST, RECOVER, LPUPDATE, RETRY, SEED, WIN,
     action_response, decode_prompt, messages,
 )
 
@@ -141,6 +141,9 @@ class NormalMonsterState:
             code, player, location, slot, pos = unpack("<IBBII", body)
             if location == LOCATION_MZONE:
                 self.change_monster(player, slot, code, pos)
+        elif kind == LPUPDATE:
+            player, amount = unpack("<BI", body)
+            self.life[player] = amount
         elif kind in (DAMAGE, PAY_LPCOST, RECOVER):
             player, amount = unpack("<BI", body)
             self.life[player] = max(0, self.life[player] + (amount if kind == RECOVER else -amount))
