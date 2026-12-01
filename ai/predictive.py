@@ -3,6 +3,8 @@ from dataclasses import dataclass, replace
 from itertools import combinations
 from collections import Counter
 from functools import lru_cache
+from contextvars import ContextVar
+from time import perf_counter
 from ai.observation import Card, Monster
 from ai.mass_removal import MASS_TRAPS
 
@@ -258,6 +260,27 @@ def possible_targets(attacker, defenders):
     return tuple(m for m in defenders if not m.battle_target_restricted) or defenders
 
 
+class PlanningLimit(Exception):
+    pass
+
+
+class PredictionBudget:
+    """Bound each search, including recursive cache misses in battle search."""
+    def __init__(self, evaluations=900, battles=20000, seconds=1.0):
+        self.evaluations=evaluations
+        self.battles=battles
+        self.deadline=perf_counter()+seconds
+
+    def check(self, battle=False):
+        if battle:self.battles-=1
+        else:self.evaluations-=1
+        if self.evaluations<0 or self.battles<0 or perf_counter()>self.deadline:
+            raise PlanningLimit
+
+
+active_budget=ContextVar("active_prediction_budget",default=None)
+
+
 @lru_cache(maxsize=16384)
 def battle_rollout(own, opp, life, enemy_life, ready, morphs=(), deck=None, attack_cost=0):
     """Search attack order, target order and stopping, with each slot used once.
@@ -265,6 +288,8 @@ def battle_rollout(own, opp, life, enemy_life, ready, morphs=(), deck=None, atta
     Five monster zones bound the depth. Memoization merges equivalent attack
     orders. Unknown sets use estimated stats, never their hidden card identity.
     """
+    budget=active_budget.get()
+    if budget is not None:budget.check(battle=True)
     best = BattleResult(own, opp, life, enemy_life)
     if life <= 0 or enemy_life <= 0 or not ready or (deck is not None and deck<attack_cost):
         return best
@@ -670,7 +695,26 @@ def intent_matches(choice, intent):
     return False
 
 
-def plan(view,choices,profile,width=16,depth=4,diagnostics=None):
+def plan(view,choices,profile,width=16,depth=4,diagnostics=None,budget=None):
+    token=active_budget.set(budget if budget is not None else PredictionBudget())
+    try:
+        return _plan(view,choices,profile,width,depth,diagnostics)
+    except PlanningLimit:
+        # Even the initial evaluation can exhaust a very small budget. Keep
+        # expensive hand resources rather than claiming an unsearched payoff.
+        result=PlanScores()
+        for c in choices:
+            key=(c.action,c.card.code if c.card else c.source_code)
+            if c.action=="activate" and key[1] in set(EQUIPS)|REBORN|CONTROL|SWEEP|{POLY,RITUAL,SOUL_EXCHANGE}:
+                result[key]=-5.0
+                if diagnostics is not None:
+                    diagnostics[key]={"gain":-5.0,"sequence":(),"budget_exhausted":True}
+        return result
+    finally:
+        active_budget.reset(token)
+
+
+def _plan(view,choices,profile,width,depth,diagnostics):
     root=initial(view); types=dict(view.card_types)
     # Native legal actions are authoritative. In particular, Main Phase 1
     # does not by itself establish the right to conduct a Battle Phase.
@@ -699,6 +743,7 @@ def plan(view,choices,profile,width=16,depth=4,diagnostics=None):
         return (0,0,outcome["gain"])
     if ("battle_phase",0) in allowed and root.battle:
         best.outcomes["battle_phase",0]=terminal(root,0,0,{},False)
+    exhausted=False
     for level in range(depth):
         next_nodes=[]
         for state,first,history,first_intent,uncertain in frontier:
@@ -710,8 +755,13 @@ def plan(view,choices,profile,width=16,depth=4,diagnostics=None):
                 # Unknown flip effects and unknown sets are never facts.
                 # A known battle-destroyed monster with a triggered effect may
                 # still alter the plan; native resolutions always replan.
-                score=evaluate(child,profile)-base-.12*level
-                outcome=terminal(child,score,level+1,intent,uncertain)
+                try:
+                    active_budget.get().check()
+                    score=evaluate(child,profile)-base-.12*level
+                    outcome=terminal(child,score,level+1,intent,uncertain)
+                except PlanningLimit:
+                    exhausted=True
+                    break
                 old=best.outcomes.get(origin)
                 if old is None or rank(outcome)>rank(old):
                     best.outcomes[origin]=outcome
@@ -732,6 +782,8 @@ def plan(view,choices,profile,width=16,depth=4,diagnostics=None):
                         if diagnostics is not None and score>spent_best[activation]:spent_paths[activation]=history_next
                         spent_best[activation]=max(spent_best[activation],score)
                 next_nodes.append((rank(outcome),child,origin,history_next,intent,uncertain))
+            if exhausted:break
+        if exhausted:break
         next_nodes.sort(key=lambda x:x[0],reverse=True)
         seen=set();frontier=[];origins=set()
         # Keep diversity across first actions so one attractive spell cannot
@@ -751,7 +803,8 @@ def plan(view,choices,profile,width=16,depth=4,diagnostics=None):
             if key in activation_keys:
                 record.update(retain_sequence=retained_paths.get(key,()),retain_gain=retained[key],spend_gain=spent_best[key] if spent_best[key]!=float('-inf') else None)
             if key in best.outcomes:record["outcome"]=best.outcomes[key]
+            if exhausted:record["budget_exhausted"]=True
             diagnostics[key]=record
         if ("battle_phase",0) in best.outcomes:
-            diagnostics["battle_phase",0]={"gain":0,"sequence":(),"outcome":best.outcomes["battle_phase",0]}
+            diagnostics["battle_phase",0]={"gain":0,"sequence":(),"outcome":best.outcomes["battle_phase",0],"budget_exhausted":exhausted}
     return best

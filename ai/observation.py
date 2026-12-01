@@ -69,6 +69,8 @@ class Observation:
     # Public location of the current attack, if one has been declared.
     incoming_attacker_slot: int | None = None
     incoming_target_slot: int | None = None
+    own_attacker_slot: int | None = None
+    own_attack_target_slot: int | None = None
 
 
 @dataclass(frozen=True)

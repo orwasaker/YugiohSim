@@ -125,6 +125,67 @@ class BattlePlanningTests(unittest.TestCase):
 
 
 class PlanHierarchyTests(unittest.TestCase):
+    def test_attack_cost_budgets_every_attack(self):
+        from ai.predictive import projected_battle
+        own=(board(Card(1,2200,1000)),board(Card(2,2200,1000),1))
+        v=replace(position(own,hand=()),opposing=(),opposing_life=4000,
+                  deck_count=3,opposing_backrow=(16762927,16762927))
+        result=projected_battle(initial(v))
+        self.assertGreater(result.enemy_life,0)
+        self.assertLessEqual(result.milled,3)
+        self.assertLessEqual(len(result.moves),1)
+        self.assertFalse(projected_battle(initial(replace(v,deck_count=0))).moves)
+
+    def test_final_deck_card_can_be_spent_for_real_lethal(self):
+        from ai.predictive import projected_battle
+        v=replace(position((board(Card(1,2200,1000)),),hand=()),opposing=(),
+                  opposing_life=2100,deck_count=1,opposing_backrow=(16762927,))
+        self.assertLessEqual(projected_battle(initial(v)).enemy_life,0)
+        self.assertFalse(projected_battle(initial(replace(v,opposing_life=4000))).moves)
+
+    def test_steal_before_beneficial_equip(self):
+        from ai.predictive import transitions
+        equip=Card(40619825,0,0,0)
+        control=Card(4031928,0,0,0)
+        v=replace(position((),hand=(equip,control)),opposing=(board(ENEMY),),
+                  card_types=((equip.code,0x40002),(control.code,2),(ENEMY.code,17)))
+        root=initial(v)
+        children=list(transitions(root,dict(v.card_types)))
+        self.assertFalse(any(key==("activate",equip.code) for key,_ in children))
+        stolen=next(child for key,child in children if key==("activate",control.code))
+        self.assertTrue(any(key==("activate",equip.code) for key,_ in transitions(stolen,dict(v.card_types))))
+
+    def test_metalmorph_never_boosts_enemy_when_own_field_empty(self):
+        trap=Card(68540058,0,0,0)
+        v=replace(position((),hand=()),opponent_turn=True,battle_active=True,
+                  battle_available=False,incoming_attacker_slot=0)
+        options=(Choice(0,"chain",trap),Choice(1,"pass_chain"))
+        self.assertEqual(max(score_choices(v,options,PROFILE),key=lambda x:x.score).choice,options[1])
+
+    def test_recovery_prioritizes_duster_over_unusable_control(self):
+        from ai.decks.early_era import recovery_value
+        duster=Card(18144506,0,0,0)
+        control=Card(4031928,0,0,0)
+        v=replace(position((board(ATTACKER),),hand=()),opposing=(),deck_count=1,
+                  opposing_backrow=(16762927,16762927),card_types=((duster.code,2),(control.code,2)))
+        self.assertGreater(recovery_value(duster,v,PROFILE),recovery_value(control,v,PROFILE))
+
+    def test_jar_considers_hands_and_deck(self):
+        from ai.decks.early_era import morphing_jar_value
+        v=replace(position((),hand=(WEAK,)),opposing_hand_count=5,deck_count=10)
+        self.assertGreater(morphing_jar_value(v,PROFILE),0)
+        self.assertLess(morphing_jar_value(replace(v,deck_count=4),PROFILE),0)
+
+    def test_small_prediction_budget_returns_without_crashing(self):
+        from ai.predictive import PredictionBudget
+        v=position((board(ATTACKER),))
+        diagnostics={}
+        result=plan(v,(ACTIVATE,END),PROFILE,diagnostics=diagnostics,
+                    budget=PredictionBudget(evaluations=0,battles=0,seconds=1))
+        self.assertLess(result[KEY],0)
+        self.assertTrue(diagnostics[KEY]["budget_exhausted"])
+
+
     def test_cyber_jar_is_not_a_free_lethal_attacker(self):
         jar=Card(34124316,900,900,3)
         vorse=Card(14898066,1900,1200)

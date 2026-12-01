@@ -13,7 +13,13 @@ REMOVAL={71044499,17449108,79759861,5318639,18144506,18144507,19613556}
 NEGATION={77414722,3819470}
 HAND_CONTROL={44763025,17375316,42829885}
 FUSION_MATERIALS=set(x for r in FUSIONS.values() for x in r)|{50259460}
-DEFENSE={14315573,18807108,18807109,68540058,68540059}
+WABOKU=14315573
+BIND={18807108,18807109}
+METALMORPH={68540058,68540059}
+DEFENSE={WABOKU}|BIND|METALMORPH
+MORPHING_JAR=33508719
+BACKROW_CLEAR={19613556,18144506,18144507,1224927}
+SINGLE_BACKROW={17449108,5318639}
 
 def utility(card,view,profile):
     if not card:return 10
@@ -56,6 +62,120 @@ def search_value(card,v,profile):
     if card.level<=4 and card.code not in FLIPS and v.normal_available and card.attack>threat:
         score+=12
     return score
+
+def recovery_value(card,v,profile):
+    """Value recovering an option in the current public game state."""
+    code=card.code
+    score=utility(card,v,profile)-12*sum(h.code==code for h in v.hand)
+    servants=v.opposing_backrow.count(GRAVEKEEPERS_SERVANT)
+    threat=strongest_attack(v.opposing)
+    own_power=attack_power(v.own)
+    if code in BACKROW_CLEAR|SINGLE_BACKROW:
+        count=len(v.opposing_backrow)
+        score=35+25*(count if code in BACKROW_CLEAR else min(1,count))
+        if code==HEAVY_STORM:
+            score-=12*len(v.own_backrow)
+        if servants and v.deck_count<=servants*max(1,len(v.own))+2:
+            score+=65 if code in BACKROW_CLEAR else 40
+        if not count:score-=25
+    elif code in CONTROL:
+        if not v.opposing or len(v.own)>=5:
+            score=20
+        else:
+            score+=25
+            if v.battle_available and len(v.opposing)==1 and own_power+threat>=v.opposing_life:
+                score+=50
+    elif code in REBORN:
+        targets=revival_candidates(v,code)
+        score=30 if len(v.own)>=5 or not targets else max(30,min(115,max(revival_value(m,v) for m in targets)))
+    elif code==12580477:
+        score=40+20*len(v.opposing)+(20 if threat>strongest_attack(v.own) else 0)
+    elif code in {55144522,79571449}:
+        need=2 if code==55144522 else 3
+        score=100 if v.deck_count>need else -100
+    elif code in DEFENSE:
+        score=45+(30 if attack_power(v.opposing)>own_power else 0)
+        if code in METALMORPH and not any(m.card and m.face_up for m in v.own):
+            score-=25
+    return score
+
+
+def morphing_jar_value(v,profile):
+    # Both hands become five cards. Count real usable resources lost and
+    # preserve the next mandatory draw, not only raw hand advantage.
+    if v.deck_count<5:return -10000
+    if v.opposing_deck_count<5:return 20000
+    if v.deck_count==5:return -10000
+    if v.opposing_deck_count==5:return 150
+    hand_count=len(v.hand)
+    advantage=v.opposing_hand_count-hand_count
+    quality=sum(max(-20,min(70,utility(c,v,profile)-35)) for c in v.hand)
+    score=advantage*22-quality*.20
+    # A mill strategy can make a five-card draw useful even before it is fatal.
+    if profile=="kaiba_deck" and v.opposing_deck_count<v.deck_count:
+        score+=min(28,(v.deck_count-v.opposing_deck_count)*2)
+    if hand_count<=2:score+=12
+    return score if score>10 else -25
+
+
+def current_battle(v):
+    if v.opponent_turn:
+        attacker=next((m for m in v.opposing if m.slot==v.incoming_attacker_slot),None)
+        defender=next((m for m in v.own if m.slot==v.incoming_target_slot),None)
+    else:
+        attacker=next((m for m in v.own if m.slot==v.own_attacker_slot),None)
+        defender=next((m for m in v.opposing if m.slot==v.own_attack_target_slot),None)
+    return attacker,defender
+
+
+def metalmorph_value(v,target):
+    if not target or not target.card or not target.face_up:
+        return -10000
+    attacker,defender=current_battle(v)
+    if not attacker or not attacker.card:return -50
+    if v.opponent_turn and defender and defender.slot==target.slot:
+        before=target.card.attack if target.in_attack else target.card.defense
+        enemy=attacker.card.attack
+        after=before+300
+        # Save a monster, win combat, reflect damage, or avoid lethal.
+        if enemy>=before and after>enemy:return 95
+        if enemy>before and after==enemy and not target.in_attack:return 80
+        if target.in_attack and enemy>before and after==enemy:return 60
+        if target.in_attack and enemy-before>=v.life and enemy-after<v.life:return 110
+    elif not v.opponent_turn and attacker.slot==target.slot:
+        before=target.card.attack
+        if defender and defender.card:
+            defense=defender.card.attack if defender.in_attack else defender.card.defense
+            after=before+300+max(0,defender.card.attack)//2
+            if before<=defense<after:return 95
+            if defender.in_attack and after-defense>=v.opposing_life>max(0,before-defense):return 150
+        elif not defender and before+300>=v.opposing_life>before:
+            return 150
+    return -25
+
+
+def defense_value(code,v):
+    if not v.battle_active:return -50
+    attacker,defender=current_battle(v)
+    if code in METALMORPH:
+        return max((metalmorph_value(v,m) for m in v.own),default=-10000)
+    if not v.opponent_turn or not attacker or not attacker.card:return -25
+    attack=attacker.card.attack
+    if defender is None:
+        damage=attack
+        loss=False
+    elif defender.card:
+        value=defender.card.attack if defender.in_attack else defender.card.defense
+        damage=max(0,attack-value) if defender.in_attack else 0
+        loss=attack>value or (defender.in_attack and attack==value and attack>0)
+    else:
+        damage=0
+        loss=True
+    if damage>=v.life:return 120
+    if loss:return 75
+    if damage>=700:return 55+min(25,damage/200)
+    return -25
+
 
 def reset_flip_value(card,v,slot):
     # Board resets are comeback tools, not extra attackers.
@@ -119,7 +239,7 @@ def tactical(c,v,profile,mandatory):
             if v.chain_is_own:return -10000
             relevant=(code==77414722 and dict(v.card_types).get(v.chain_code,0)&2) or (code==3819470 and dict(v.card_types).get(v.chain_code,0)&4)
             return 65 if relevant and v.chain_code in REMOVAL|CONTROL|REBORN|{12580477,83555666,94212438} else -20
-        if code in DEFENSE:return 65 if v.opponent_turn and v.battle_active and threat>0 else -25
+        if code in DEFENSE:return defense_value(code,v)
         if code==BOARD:return 90 if len(v.own_backrow)<=1 else -30
         if code in MESSAGES:return 90 if BOARD in v.own_face_up_backrow else -100
         if code==3027001:return 60 if BOARD in v.own_face_up_backrow or v.chain_code in REMOVAL else -20
@@ -164,6 +284,10 @@ def tactical(c,v,profile,mandatory):
             if a=="reposition" and any(m.slot==c.slot and not m.face_up for m in v.own):return 55
         if a=="normal_summon" and code==93013676 and any(x.code in EQUIPS for x in v.hand):return 65
     if a=="equip_target" and card:
+        if v.effect_code in METALMORPH:
+            if c.opposing_target:return -10000
+            target=next((m for m in v.own if m.slot==c.slot),None)
+            return metalmorph_value(v,target)+card.attack/1000
         if v.effect_code in EQUIPS:
             state=initial(v)
             row=state.opp if c.opposing_target else state.own
@@ -180,11 +304,17 @@ def tactical(c,v,profile,mandatory):
     if a=="search_card" and card:
         return search_value(card,v,profile)
     if a=="grave_target" and card:
+        if v.effect_code in RECOVERY:return recovery_value(card,v,profile)
         if v.effect_code in REBORN:
             return revival_value(card,v)+max(card.attack,card.defense*.85)/120
         return utility(card,v,profile)+card.attack/120
     if a in ("effect_target","select_toggle") and c.target_zone in (4,8):
-        if v.effect_code in RECOVERY|SEARCHERS:return utility(card,v,profile)
+        if v.effect_code in BIND and c.opposing_target:
+            return 1000 if c.slot==v.incoming_attacker_slot else monster_value(card)
+        if v.effect_code in METALMORPH:
+            return -10000 if c.opposing_target else metalmorph_value(v,next((m for m in v.own if m.slot==c.slot),None))
+        if v.effect_code in RECOVERY and card:return recovery_value(card,v,profile)
+        if v.effect_code in SEARCHERS:return utility(card,v,profile)
         if c.opposing_target:return 50+monster_value(card)
         return -utility(card,v,profile)
     if a=="tribute" and c.opposing_target:
@@ -342,7 +472,9 @@ def score_choices(view,choices,profile,planning=False,diagnostics=None,plan_inte
             if view.deck_count<=view.opposing_backrow.count(GRAVEKEEPERS_SERVANT)*max(1,len(view.own))+1:
                 parts={"remove_attack_cost_target":10000}
         if c.action=="reposition" and c.card and any(m.slot==c.slot and not m.face_up for m in view.own):
-            if c.card.code in FIELD_RESET_FLIPS:
+            if c.card.code==MORPHING_JAR:
+                parts={"morphing_jar_context":morphing_jar_value(view,profile)}
+            elif c.card.code in FIELD_RESET_FLIPS:
                 parts={"board_reset_context":reset_flip_value(c.card,view,c.slot)}
             elif c.card.code in {54652250,7089711} and not view.opposing:
                 parts={"avoid_friendly_mandatory_removal":-10000}

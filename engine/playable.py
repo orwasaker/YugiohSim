@@ -1673,6 +1673,8 @@ class PlayableDuel:
                                battle_active=self.phase[0] == 'battle',
                                incoming_attacker_slot=self.battle_source[1] if self.battle_source and self.battle_source[0]!=player else None,
                                incoming_target_slot=self.battle_target[1] if self.battle_target and self.battle_target[0]==player else None,
+                               own_attacker_slot=self.battle_source[1] if self.battle_source and self.battle_source[0]==player else None,
+                               own_attack_target_slot=self.battle_target[1] if self.battle_target and self.battle_target[0]!=player else None,
                                battle_ready_slots=tuple(self.attack_ready) if self.phase[0]=='battle' else None,
                                chain_code=next(reversed(self.chain_visual_links.values()), {}).get('code', 0),
                                chain_is_own=next(reversed(self.chain_visual_links.values()), {}).get('player') == player,
@@ -1766,6 +1768,11 @@ class PlayableDuel:
                 # A confirmed reveal, not the native hidden hand, supplies identity.
                 code = self.state.known_hand[player].get(target_slot)
                 card = self.state.cards.get(code)
+            elif zone == LOCATION_SZONE:
+                record=self.spells[controller].get(target_slot)
+                # The AI can identify its own and publicly face-up backrow,
+                # never a hidden opponent card just because the core offered it.
+                card=self.state.cards.get(record[0]) if record and (controller==player or record[1]) else None
             elif zone == LOCATION_GRAVE:
                 grave = view.own_grave if controller == player else view.opposing_grave
                 card = grave[target_slot] if 0 <= target_slot < len(grave) else card
