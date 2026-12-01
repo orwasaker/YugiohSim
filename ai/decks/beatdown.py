@@ -263,7 +263,7 @@ def contribution(choice: Choice, view: Observation, threat: int,
     if action in ("select_group", "select_toggle"):
         return {action: -1}
     if action in ("end_phase", "main_phase_2", "pass_chain", "place", "yes", "no", "finish_selection",
-                  "coin_heads", "coin_tails", "announce_number", "sort_deck", "select_option"):
+                  "coin_heads", "coin_tails", "announce_number", "sort_deck", "sort_chain", "select_option"):
         return {action: 0.1 if action == "main_phase_2" else -0.1 if action == "no" else 0}
     return None
 

@@ -462,6 +462,10 @@ def play_match(core, resources, names, shuffle_seed, trace):
                     player, actions = decode_prompt(kind, body)
                 except (RuntimeError, StructError) as error:
                     raise RuntimeError(f"Unsupported or malformed Beatdown prompt {kind}.") from error
+                if actions and actions[0].label == "sort_chain":
+                    response = actions[0].response
+                    core.respond(duel.handle, response, len(response))
+                    continue
                 if kind == BATTLE:
                     state.attacker = None
                 if kind in (IDLE, BATTLE):

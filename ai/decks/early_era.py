@@ -28,11 +28,11 @@ def utility(card,view,profile):
     if profile=="kaiba_equip" and card.code in set(EQUIPS)|{93013676}:score+=25
     return score
 
-def fusion_opportunity(card,view):
+def fusion_opportunity(card,view,acquiring=False):
     if card.code not in FUSION_MATERIALS|{POLY}:
         return 0
     state=initial(view)
-    if card not in view.hand:
+    if acquiring or card not in view.hand:
         state=replace(state,hand=state.hand+(card,))
     if not any(c.code==POLY for c in state.hand):
         return 0
@@ -45,6 +45,8 @@ def fusion_opportunity(card,view):
 
 def search_value(card,v,profile):
     score=utility(card,v,profile)
+    if profile in ("kaiba_fusion","kaiba_blueeyes","kaiba_gensaku"):
+        score+=fusion_opportunity(card,v,acquiring=True)-fusion_opportunity(card,v)
     threat=strongest_attack(v.opposing)
     own=strongest_attack(v.own)
     if card.code==34124316 and len(v.opposing)>=2 and len(v.opposing)>len(v.own) and threat>own:

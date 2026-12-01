@@ -1625,6 +1625,12 @@ class PlayableDuel:
                     self.waiting = (kind, actions, choices, available)
                     return self.snapshot()
             if self.is_ai(player):
+                # Query the public equip relationship as well as recorded moves:
+                # control can be applied on a later adjust, after chain resolution.
+                snatch_targets = {self.duel.equip_target(seat, slot)
+                                  for seat in (0, 1)
+                                  for slot, (code, face) in self.spells[seat].items()
+                                  if face and code == 45986603}
                 view = replace(view, own_grave=tuple(self.state.graves[player]),
                                opposing_grave=tuple(self.state.graves[1-player]),
                                own_backrow=tuple(code for code, _ in self.spells[player].values()),
@@ -1638,7 +1644,7 @@ class PlayableDuel:
                                    ((player,m.slot) in self.ai_stolen_slots or self.ai_capabilities.get(player*16+m.slot, 0) & 256)
                                    and self.duel.card_owner(player, LOCATION_MZONE, m.slot) == 1-player),
                                equipped_control_slots=tuple(m.slot for m in view.own if
-                                   (player,m.slot) in self.ai_equipped_control_slots
+                                   ((player,m.slot) in self.ai_equipped_control_slots or (player,m.slot) in snatch_targets)
                                    and self.duel.card_owner(player, LOCATION_MZONE, m.slot) == 1-player),
                                opposing_deck_count=self.deck_sizes[1-player],
                                extra_cards=self.ai_extra_by_seat[player],

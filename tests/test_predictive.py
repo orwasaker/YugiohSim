@@ -154,6 +154,30 @@ class PolicyTests(unittest.TestCase):
         tribute=(Choice(0,"tribute",ENEMY,slot=0),Choice(1,"tribute",WEAK,slot=1))
         self.assertEqual(self.winner(view,tribute),tribute[0])
 
+    def test_fusion_bonus_requires_available_recipe(self):
+        from ai.decks.early_era import fusion_opportunity
+        thunder=Card(31786629,1600,1500,5)
+        poly=Card(24094653,0,0,0)
+        fusion=Card(54752875,2800,2100,7)
+        view=replace(position((),hand=(thunder,poly)),extra_cards=(fusion,))
+        self.assertEqual(fusion_opportunity(thunder,view),0)
+        self.assertEqual(fusion_opportunity(thunder,view,acquiring=True),25)
+        self.assertEqual(fusion_opportunity(thunder,replace(view,hand=(thunder,)),acquiring=True),0)
+
+    def test_soul_exchange_prediction_consumes_normal_and_battle(self):
+        from ai.predictive import transitions
+        spell=Card(68005187,0,0,0)
+        boss=Card(123456,1800,2000,6)
+        view=replace(position((),hand=(spell,boss),normal=True),
+                     card_types=((spell.code,2),(boss.code,17)))
+        children=[child for key,child in transitions(initial(view),dict(view.card_types)) if key==("activate",spell.code)]
+        self.assertEqual(len(children),2)
+        for child in children:
+            self.assertFalse(child.normal)
+            self.assertFalse(child.battle)
+            self.assertEqual(child.opp,())
+            self.assertEqual(child.own[0].card,boss)
+
     def test_main_phase_two_is_preferred(self):
         self.assertEqual(self.winner(position(()),(Choice(0,"main_phase_2"),END)),Choice(0,"main_phase_2"))
 
