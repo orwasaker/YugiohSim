@@ -3,10 +3,12 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 import hashlib
+import faulthandler
 import json
 import os
 from pathlib import Path
 import secrets
+import shutil
 import subprocess
 import sys
 import time
@@ -33,6 +35,8 @@ def run_worker(job_file):
     from engine.resources import Resources, UPDATE_PATH
     from engine.ydke_decks import IMPORTED
     job = json.loads(Path(job_file).read_text(encoding="utf-8"))
+    # Dump Python stacks before the parent kills a hung worker.
+    faulthandler.dump_traceback_later(max(0.1,job.get("timeout",180)*.8))
     folder = Path(job_file).parent
     started = time.perf_counter()
     duel = None
@@ -68,6 +72,7 @@ def run_worker(job_file):
             duel.close()
         result["seconds"] = round(time.perf_counter()-started,3)
         write_json(folder/"result.json",result)
+        faulthandler.cancel_dump_traceback_later()
 
 
 def run_job(folder, job, timeout):
@@ -139,6 +144,30 @@ def pick_int(prompt, default, low, high):
         print(f"Enter a number from {low} to {high}.")
 
 
+def load_manifest(path):
+    if path.suffix.lower()==".zip":
+        with zipfile.ZipFile(path) as archive:
+            return json.loads(archive.read("jobs.json"))
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def archive_batch(batch):
+    """Delete the working folder only after a complete, verified ZIP exists."""
+    archive=batch.with_suffix(".zip")
+    temporary=archive.with_suffix(".zip.tmp")
+    with zipfile.ZipFile(temporary,"w",compression=zipfile.ZIP_DEFLATED,compresslevel=5) as z:
+        for path in sorted(batch.rglob("*")):
+            if path.is_file():
+                z.write(path,path.relative_to(batch))
+    with zipfile.ZipFile(temporary) as z:
+        bad=z.testzip()
+        if bad is not None:
+            raise RuntimeError(f"Archive verification failed for {bad}; retained {batch}")
+    temporary.replace(archive)
+    shutil.rmtree(batch)
+    return archive
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--worker",type=Path,help=argparse.SUPPRESS)
@@ -149,14 +178,12 @@ def main():
     parser.add_argument("--player2",default="random")
     parser.add_argument("--workers",type=int,default=min(4,os.cpu_count() or 1))
     parser.add_argument("--seed",type=int)
-    parser.add_argument("--no-swap",action="store_true")
-    parser.add_argument("--compact",action="store_true",help="omit forward-plan diagnostics, retain decisions")
     parser.add_argument("--policy1",choices=("current","beatdown"),default="current")
     parser.add_argument("--policy2",choices=("current","beatdown"),default="current")
     parser.add_argument("--timeout",type=int,default=180)
     parser.add_argument("--max-turns",type=int,default=150)
     parser.add_argument("--output",type=Path,default=ROOT/"logs"/"ai-simulation")
-    parser.add_argument("--jobs",type=Path,help="reuse jobs.json from an earlier batch")
+    parser.add_argument("--jobs",type=Path,help="reuse an earlier batch ZIP or jobs.json")
     args = parser.parse_args()
     if args.worker:
         run_worker(args.worker)
@@ -181,16 +208,14 @@ def main():
         args.player2 = pick_deck("Player 2 deck",menu,args.player2)
         args.duels = pick_int("Number of duels",args.duels,1,10000)
         args.workers = pick_int("Parallel workers",args.workers,1,32)
-        args.no_swap = input("Alternate starting player? [Y/n]: ").strip().lower() == "n"
-        args.compact = input("Include detailed predictions? [Y/n]: ").strip().lower() == "n"
-        seed = input("Reproduction seed [random]: ").strip()
-        if seed:
-            args.seed = int(seed)
+        # Always pair alternating starters and include forward predictions.
+        # New interactive runs use a fresh seed; old batches can be replayed.
+        args.seed = None
     if not 1 <= args.workers <= 32 or args.timeout < 1 or args.max_turns < 2:
         raise SystemExit("Invalid worker count, timeout or turn limit.")
     seed = args.seed if args.seed is not None else secrets.randbits(64)
     if args.jobs:
-        manifest = json.loads(args.jobs.read_text(encoding="utf-8"))
+        manifest = load_manifest(args.jobs)
         jobs = manifest["jobs"]
         seed = manifest["seed"]
         imported = manifest.get("imported",{})
@@ -200,13 +225,13 @@ def main():
                                 for deck in (args.player1,args.player2)):
             raise SystemExit("Invalid deck ID or number of duels.")
         jobs = make_jobs(args.duels,seed,args.player1,args.player2,sorted(DECK_INFO),
-                         not args.no_swap,(args.policy1,args.policy2))
+                         True,(args.policy1,args.policy2))
         used = {deck for job in jobs for deck in job["decks"]}
         imported = {deck:IMPORTED[deck] for deck in used if deck in IMPORTED}
     batch = args.output.resolve()/("batch_"+datetime.now().strftime("%Y%m%d-%H%M%S")+"_"+secrets.token_hex(3))
     batch.mkdir(parents=True)
     manifest = {"schema":1,"seed":seed,"fingerprint":code_fingerprint(),
-                "jobs":jobs,"imported":imported,"detailed":not args.compact,
+                "jobs":jobs,"imported":imported,"detailed":True,
                 "max_turns":args.max_turns,"timeout":args.timeout}
     write_json(batch/"jobs.json",manifest)
     started = time.perf_counter()
@@ -216,7 +241,7 @@ def main():
     with ThreadPoolExecutor(max_workers=args.workers) as executor:
         futures = {executor.submit(run_job,batch/f"duel_{job['number']:05d}",
                     {**job,"install":str(install),"imported":imported,
-                     "detailed":not args.compact,"max_turns":args.max_turns},args.timeout):job for job in jobs}
+                     "detailed":True,"max_turns":args.max_turns,"timeout":args.timeout},args.timeout):job for job in jobs}
         for future in as_completed(futures):
             result = future.result()
             results.append(result)
@@ -230,11 +255,7 @@ def main():
                "duels_per_minute":round(60*len(results)/max(elapsed,.001),2),
                **summarize(results),"duels":sorted(results,key=lambda r:r["number"])}
     write_json(batch/"summary.json",summary)
-    archive = batch.with_suffix(".zip")
-    with zipfile.ZipFile(archive,"w",compression=zipfile.ZIP_DEFLATED,compresslevel=5) as z:
-        for path in sorted(batch.rglob("*")):
-            if path.is_file():
-                z.write(path,path.relative_to(batch))
+    archive = archive_batch(batch)
     print(f"\nFinished: {summary['totals']}. {elapsed:.1f} seconds; {summary['duels_per_minute']} duels/minute.")
     print("Upload this ZIP for analysis:\n"+str(archive))
 

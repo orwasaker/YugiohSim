@@ -110,15 +110,15 @@ Run the policy and visibility regression tests with:
 
 ### Headless AI simulation (current playable AI)
 
-Double-click **Launch AI Simulation.bat**. Choose each deck, duel count, worker count, seed, and whether to alternate seats. It uses the same workspace x86 Python and Project Ignis installation as the normal game, without opening Godot. Default: 100 duels, Kaiba Original vs random built-in decks, up to four workers. Start with 10 to validate your local installation and measure speed. Each native duel runs in its own child process; crashes, timeouts and turn limits are reported separately and never counted as losses.
+Double-click **Launch AI Simulation.bat**. Choose each deck, duel count and worker count. Alternating starters and detailed predictions are always enabled; new interactive batches use a random seed. It uses the same workspace x86 Python and Project Ignis installation as the normal game, without opening Godot. Default: 100 duels, Kaiba Original vs random built-in decks, up to four workers. Start with 10 to validate your local installation and measure speed. Each native duel runs in its own child process; crashes, timeouts and turn limits are reported separately and never counted as losses.
 
-The completed batch writes a ZIP under `logs/ai-simulation`, including both AI decision logs, exact deck orders, results, errors, review candidates, and the reproducible `jobs.json` manifest. The same seed is used for paired matches with seats exchanged. Different decks keep their shuffled orders; identical-deck mirrors use the two deterministic seat orders. A source fingerprint identifies the code version. The review flags are heuristics, not confirmed blunders. Compact mode still saves choices and scores but omits detailed forward-plan paths.
+The completed batch writes a ZIP under `logs/ai-simulation`, including both AI decision logs, exact deck orders, results, errors, review candidates, and the reproducible `jobs.json` manifest. The same seed is used for paired matches with seats exchanged. Different decks keep their shuffled orders; identical-deck mirrors use the two deterministic seat orders. A source fingerprint identifies the code version. The review flags are heuristics, not confirmed blunders. The temporary unpacked folder is removed only after the ZIP is successfully written and verified. Replay accepts the ZIP directly.
 
 PowerShell examples (from the workspace):
 
 ```powershell
 & .\.runtime\python-x86\tools\python.exe -B .\ai_simulation.py --duels 10 --player1 kaiba_gensaku --player2 kaiba_fusion --seed 123 --workers 4
-& .\.runtime\python-x86\tools\python.exe -B .\ai_simulation.py --jobs .\logs\ai-simulation\batch_NAME\jobs.json --workers 4
+& .\.runtime\python-x86\tools\python.exe -B .\ai_simulation.py --jobs .\logs\ai-simulation\batch_NAME.zip --workers 4
 & .\.runtime\python-x86\tools\python.exe -B .\ai_simulation.py --duels 20 --player1 kaiba_gensaku --player2 kaiba_gensaku --policy2 beatdown
 ```
 
