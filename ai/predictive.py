@@ -22,7 +22,7 @@ PROBE_THRESHOLD=1000
 GRAVEKEEPERS_SERVANT=16762927
 SWORDS=72302403
 THREATENING_ROAR=36361633
-WABOKU=14315573
+WABOKU=12607053
 DELINQUENT_DUO=44763025
 CONFISCATION=17375316
 FORCEFUL_SENTRY=42829885
@@ -48,7 +48,7 @@ def requires_flip_resolution(card,types):
 
 def interrupts_battle(target):
     return target is not None and not target.face_up and target.card is not None and target.card.code in DISRUPTIVE_BATTLE_FLIPS
-TRAPS={14315573,77414722,3819470,83555666,68540058,68540059,57728570,51452091,61740673,18807108,18807109,88279736,3027001,BOARD,4206964,83887306}|MASS_TRAPS
+TRAPS={12607053,36361633,14315573,77414722,3819470,83555666,68540058,68540059,57728570,51452091,61740673,18807108,18807109,88279736,3027001,BOARD,4206964,83887306}|MASS_TRAPS
 
 @dataclass(frozen=True)
 class State:
@@ -787,7 +787,7 @@ def intent_matches(choice, intent):
     if role=="equip":
         return choice.action=="equip_target" and choice.slot==intent["slot"] and choice.opposing_target==intent["opposing"]
     if role=="control":
-        return choice.action in ("effect_target","select_toggle") and choice.target_zone==4 and choice.opposing_target and choice.slot==intent["slot"]
+        return choice.action in ("effect_target","select_toggle","equip_target") and choice.target_zone==4 and choice.opposing_target and choice.slot==intent["slot"]
     if role=="tribute":
         if choice.action=="tribute_group":
             return not intent.get("enemy_slots") and set(choice.slots)==set(intent["slots"])

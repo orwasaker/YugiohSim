@@ -792,7 +792,7 @@ class PlayableDuel:
                 link=self.chain_visual_links.get(body[0],{})
                 seat,code=link.get("player"),link.get("code")
                 if seat in (0,1):
-                    if code==14315573:self.ai_lingering_waboku.add(seat)
+                    if code==12607053:self.ai_lingering_waboku.add(seat)
                     elif code==36361633:self.ai_lingering_roar.add(seat)
             # A failed equip or a different Union effect still receives its normal flash.
             self.flush_equip_activation(body[0])

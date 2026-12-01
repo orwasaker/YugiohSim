@@ -125,6 +125,41 @@ class BattlePlanningTests(unittest.TestCase):
 
 
 class PlanHierarchyTests(unittest.TestCase):
+    def test_hand_removal_strength_and_ritual_redundancy(self):
+        from ai.card_strength import hand_removal_score, ritual_search_bonus
+        witch=Card(78010363,1100,1200)
+        block=Card(25880422,0,0,0)
+        ritual=Card(64631466,0,0,1)
+        spell=Card(41426869,0,0,0)
+        pot=Card(55144522,0,0,0)
+        hand=(witch,block,ritual)
+        self.assertGreater(hand_removal_score(witch,hand,{}),hand_removal_score(block,hand,{}))
+        self.assertLess(hand_removal_score(ritual,hand,{}),hand_removal_score(witch,hand,{}))
+        hand=(ritual,spell)
+        self.assertEqual(hand_removal_score(ritual,hand,{}),hand_removal_score(spell,hand,{}))
+        self.assertGreater(hand_removal_score(ritual,hand+(spell,),{}),hand_removal_score(spell,hand+(spell,),{}))
+        self.assertEqual(hand_removal_score(pot,(pot,pot),{}),100)
+        self.assertGreater(ritual_search_bonus(ritual,(spell,)),ritual_search_bonus(spell,(spell,)))
+
+    def test_snatch_continuation_accepts_equip_prompt(self):
+        from ai.predictive import intent_matches
+        self.assertTrue(intent_matches(Choice(0,"equip_target",ENEMY,slot=1,opposing_target=True,target_zone=4),
+                        {"role":"control","slot":1,"opposing":True}))
+
+    def test_preparation_does_not_saturate(self):
+        from ai.decks.early_era import preparation_priority
+        from ai.decks.beatdown import ScoredChoice
+        c1=Choice(0,"normal_summon",ATTACKER)
+        c2=Choice(1,"normal_summon",WEAK)
+        root={"lethal":False,"remaining_lp":8000,"own_lp":8000,"gain":0}
+        a={**root,"gain":12,"battle_attacks":((0,None),),"remaining_lp":6000}
+        b={**a,"gain":16,"remaining_lp":5000}
+        outcomes={("battle_phase",0):root,("normal_summon",ATTACKER.code):a,("normal_summon",WEAK.code):b}
+        v=position(())
+        self.assertGreater(preparation_priority(ScoredChoice(c2,{"develop":10}),outcomes,{},v,60),
+                           preparation_priority(ScoredChoice(c1,{"develop":10}),outcomes,{},v,60))
+
+
     def test_prepare_judge_man_before_battle(self):
         ox=Card(5053103,3400,1000,4)
         dragon=Card(87564352,1500,800,4)

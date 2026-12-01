@@ -3,6 +3,7 @@ from dataclasses import replace
 from ai.decks.beatdown import score_choices as combat, ScoredChoice, capability_adjustments
 from ai.decks.yugi_set1 import score_choices as yugi
 from ai.early_effects import effect_score, monster_value, hand_value
+from ai.card_strength import hand_removal_score, ritual_search_bonus
 from ai.evaluation import strongest_attack, attack_power
 from ai.mass_removal import mass_removal_priority
 from ai.predictive import plan, initial, evaluate, equip_transition, battle_choice_values, harmful_borrowed_flip, CHANGE_OF_HEART, HEAVY_STORM, MESMERIC_CONTROL, EQUIPS, REBORN, CONTROL, POLY, RITUAL, BOARD, MESSAGES, TRAPS, FLIPS, FUSIONS, material_sets, SOUL_EXCHANGE, FIELD_RESET_FLIPS, combat_value, projected_battle, GRAVEKEEPERS_SERVANT, attack_cost, battle_restricted, SWORDS, THREATENING_ROAR, HAND_DISRUPTION, disruption_allowed
@@ -13,10 +14,11 @@ REMOVAL={71044499,17449108,79759861,5318639,18144506,18144507,19613556}
 NEGATION={77414722,3819470}
 HAND_CONTROL={44763025,17375316,42829885}
 FUSION_MATERIALS=set(x for r in FUSIONS.values() for x in r)|{50259460}
-WABOKU=14315573
+WABOKU=12607053
+NEGATE_ATTACK=14315573
 BIND={18807108,18807109}
 METALMORPH={68540058,68540059}
-DEFENSE={WABOKU}|BIND|METALMORPH
+DEFENSE={WABOKU,NEGATE_ATTACK,THREATENING_ROAR}|BIND|METALMORPH
 MORPHING_JAR=33508719
 BACKROW_CLEAR={19613556,18144506,18144507,1224927}
 SINGLE_BACKROW={17449108,5318639}
@@ -50,7 +52,7 @@ def fusion_opportunity(card,view,acquiring=False):
     return 0
 
 def search_value(card,v,profile):
-    score=utility(card,v,profile)
+    score=utility(card,v,profile)+ritual_search_bonus(card,v.hand)
     if profile in ("kaiba_fusion","kaiba_blueeyes","kaiba_gensaku"):
         score+=fusion_opportunity(card,v,acquiring=True)-fusion_opportunity(card,v)
     threat=strongest_attack(v.opposing)
@@ -289,6 +291,8 @@ def tactical(c,v,profile,mandatory):
             if a=="reposition" and any(m.slot==c.slot and not m.face_up for m in v.own):return 55
         if a=="normal_summon" and code==93013676 and any(x.code in EQUIPS for x in v.hand):return 65
     if a=="equip_target" and card:
+        if v.effect_code in CONTROL:
+            return 100+monster_value(card) if c.opposing_target else -10000
         if v.effect_code in METALMORPH:
             if c.opposing_target:return -10000
             target=next((m for m in v.own if m.slot==c.slot),None)
@@ -305,7 +309,7 @@ def tactical(c,v,profile,mandatory):
                 return 20*(evaluate(child,profile)-evaluate(state,profile))
         return (-80 if c.opposing_target else 40)+card.attack/100+(25 if code==93013676 else 0)
     if a in ("opponent_hand_target","hand_to_deck_target") and c.opposing_target:
-        return utility(card,v,profile) if card else 0
+        return hand_removal_score(card,v.known_opposing_hand,dict(v.card_types))
     if a=="search_card" and card:
         return search_value(card,v,profile)
     if a=="grave_target" and card:
@@ -367,6 +371,9 @@ def preparation_priority(item,outcomes,predictions,view,battle_score):
         return None
     if later.get("battle_restricted") or not later.get("battle_attacks"):
         return None
+    if c.action=="normal_summon" and c.card and dict(view.card_types).get(c.card.code,0)&0x200000:
+        # Do not let a speculative future plan override a flip monster's role.
+        return None
     if later.get("resolution_boundary") or later.get("uncertain") and not now.get("uncertain"):
         return None
     if later["gain"]<=.2:return None
@@ -385,7 +392,9 @@ def preparation_priority(item,outcomes,predictions,view,battle_score):
     merit=later["gain"]+max(0,extra_damage)/3000-max(0,extra_risk)/1800
     # The advantage must beat the actual immediate-BP score even on
     # a crowded board. Keep it well below explicit lethal/wipe priority.
-    return max(300,battle_score+1)+min(200,max(0,merit)*25)
+    # Smooth bounded, strictly increasing transform: no flat cap at 500.
+    merit=max(0,merit)
+    return max(300,battle_score+1)+200*merit/(8+merit)
 
 
 def score_choices(view,choices,profile,planning=False,diagnostics=None,plan_intents=None):
@@ -395,6 +404,10 @@ def score_choices(view,choices,profile,planning=False,diagnostics=None,plan_inte
     predictions=plan(view,choices,profile,diagnostics=diagnostics) if planning else {}
     outcomes=getattr(predictions,"outcomes",{})
     battle_values=battle_choice_values(view,choices) if any(c.action in ('battle_phase','attack','attack_target') for c in choices) else {}
+    # The legal prompt enumerates the revealed hand, including duplicates.
+    # This is more reliable than an earlier cached reveal.
+    revealed=tuple(c.card for c in choices if c.opposing_target and
+                   c.action in ("opponent_hand_target","hand_to_deck_target") and c.card is not None)
     result=[]
     for c in choices:
         parts=dict(base[c.index].contributions) if c.index in base else {}
@@ -402,6 +415,8 @@ def score_choices(view,choices,profile,planning=False,diagnostics=None,plan_inte
         special=tactical(c,view,profile,mandatory)
         if effect is not None:parts={"shared_effect":effect}
         if special is not None:parts={"tactical":special}
+        if c.opposing_target and c.action in ("opponent_hand_target","hand_to_deck_target"):
+            parts={"opponent_hand_strength":hand_removal_score(c.card,revealed or view.known_opposing_hand,dict(view.card_types))}
         if c.index in battle_values:
             parts={"battle_sequence":battle_values[c.index]}
         key=(c.action,c.card.code if c.card else c.source_code)

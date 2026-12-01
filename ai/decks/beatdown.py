@@ -5,6 +5,7 @@ from dataclasses import dataclass, replace
 from ..evaluation import attack_power, is_winning, strongest_attack
 from ..observation import Card, Choice, Monster, Observation
 from ..mass_removal import mass_removal_priority, MASS_TRAPS
+from ..card_strength import hand_removal_score
 
 HANE_HANE = 7089711
 MAN_EATER_BUG = 54652250
@@ -311,9 +312,12 @@ def score_choices(view: Observation, choices: tuple[Choice, ...]) -> list[Scored
     ))
     defending = threat > max((card.attack for card in attackers), default=0)
     protect_board = defending and not any(has_viable_target(card, view) for card in attackers)
+    revealed=tuple(c.card for c in choices if c.opposing_target and c.action in ("opponent_hand_target","hand_to_deck_target") and c.card is not None)
     scores = []
     for choice in choices:
         parts = contribution(choice, view, threat, defending, protect_board, attacking_summon_available)
+        if choice.opposing_target and choice.action in ("opponent_hand_target","hand_to_deck_target"):
+            parts={"opponent_hand_strength":hand_removal_score(choice.card,revealed or view.known_opposing_hand,dict(view.card_types))}
         priority = mass_removal_priority(choice, view)
         if priority is not None:
             parts = {"mass_destruction_priority": priority}
