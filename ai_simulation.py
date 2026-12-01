@@ -22,11 +22,63 @@ os.environ.setdefault("LOCALAPPDATA", str(ROOT / ".runtime" / "appdata"))
 os.environ.setdefault("APPDATA", os.environ["LOCALAPPDATA"])
 
 
+def retry_file_operation(operation, attempts=10):
+    """Retry transient Windows sharing/access violations, not arbitrary I/O errors."""
+    for attempt in range(attempts):
+        try:
+            return operation()
+        except OSError as exc:
+            if not (isinstance(exc, PermissionError) or getattr(exc,"winerror",None) in (5,32,33)):
+                raise
+            if attempt+1==attempts:
+                raise
+            time.sleep(min(.5,.05*2**attempt))
+
+
 def write_json(path, value):
     path = Path(path)
     temp = path.with_suffix(path.suffix + ".tmp")
-    temp.write_text(json.dumps(value, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    temp.replace(path)
+    payload=json.dumps(value, indent=2, ensure_ascii=False) + "\n"
+    retry_file_operation(lambda:temp.write_text(payload,encoding="utf-8"))
+    # Do not delete the destination or fall back to a non-atomic overwrite.
+    # Preserve the temporary data if a persistent lock prevents replacement.
+    retry_file_operation(lambda:temp.replace(path))
+
+
+def checkpoint_summary(path,value):
+    """Intermediate summaries are conveniences, not essential duel data."""
+    try:
+        write_json(path,value)
+    except OSError as exc:
+        print(f"Warning: summary checkpoint could not be saved ({exc}); continuing duels.",flush=True)
+        return False
+    return True
+
+
+def read_saved_result(path):
+    """Accept an intact worker result even if its final rename was blocked."""
+    path=Path(path)
+    temp=path.with_suffix(path.suffix+".tmp")
+    for candidate in (path,temp):
+        try:
+            value=retry_file_operation(lambda:json.loads(candidate.read_text(encoding="utf-8")))
+            if isinstance(value,dict) and "status" in value and "number" in value:
+                return value
+        except (OSError,ValueError):
+            continue
+    return None
+
+
+def collect_log_metadata(folder,result):
+    result={**result,"folder":folder.name}
+    result["logs"]=sorted(path.name for path in folder.glob("AI_Duel_*.jsonl"))
+    result["flags"]=[]
+    for log in result["logs"]:
+        try:
+            result["flags"].extend(log_flags(folder/log))
+        except (OSError,ValueError,KeyError) as exc:
+            result.setdefault("review_errors",[]).append(str(exc))
+    return result
 
 
 def run_worker(job_file):
@@ -93,21 +145,19 @@ def run_job(folder, job, timeout):
     except OSError as exc:
         failure = ("error",str(exc))
     result_file = folder / "result.json"
-    if result_file.exists():
-        result = json.loads(result_file.read_text(encoding="utf-8"))
-    else:
+    result=read_saved_result(result_file)
+    if result is None:
         status,error = failure or ("error","Worker did not publish a result")
         result = {k:job[k] for k in ("number","seed","decks","policies","sides")}
         result.update(status=status,error=error,seconds=round(time.perf_counter()-started,3))
-    result["folder"] = folder.name
-    result["logs"] = sorted(path.name for path in folder.glob("AI_Duel_*.jsonl"))
-    result["flags"] = []
-    for log in result["logs"]:
-        try:
-            result["flags"].extend(log_flags(folder/log))
-        except (OSError,ValueError,KeyError) as exc:
-            result.setdefault("review_errors",[]).append(str(exc))
-    write_json(result_file,result)
+    result=collect_log_metadata(folder,result)
+    try:
+        write_json(result_file,result)
+    except OSError as exc:
+        # The parent still has the result in memory; keep running and include
+        # it in the final summary. Any existing worker result stays intact.
+        result.setdefault("review_errors",[]).append(f"Result file update failed: {exc}")
+        print(f"Warning: duel {job['number']} result-file update failed; retaining result in summary.",flush=True)
     return result
 
 
@@ -163,8 +213,43 @@ def archive_batch(batch):
         bad=z.testzip()
         if bad is not None:
             raise RuntimeError(f"Archive verification failed for {bad}; retained {batch}")
-    temporary.replace(archive)
-    shutil.rmtree(batch)
+    retry_file_operation(lambda:temporary.replace(archive))
+    # Once the archive is verified and published, cleanup must not turn
+    # a successful batch into an error. A locked directory may remain.
+    try:
+        shutil.rmtree(batch)
+    except OSError as exc:
+        print(f"Warning: verified ZIP saved; could not remove all working files in {batch}: {exc}",flush=True)
+    return archive
+
+
+def recover_batch(batch):
+    """Package a stopped batch from persisted duel results without rerunning it.
+
+    Missing or unreadable results are recorded as incomplete, never counted
+    as completed duels. Preserve the original manifest and source fingerprint.
+    """
+    batch=Path(batch).resolve()
+    if not batch.is_dir():
+        raise SystemExit(f"Working batch folder not found: {batch}")
+    manifest=load_manifest(batch/"jobs.json")
+    results=[]
+    for job in manifest["jobs"]:
+        folder=batch/f"duel_{job['number']:05d}"
+        result=read_saved_result(folder/"result.json")
+        identity={k:job[k] for k in ("number","seed","decks","policies","sides")}
+        if result is None or any(result.get(k)!=v for k,v in identity.items()):
+            result={**identity,"status":"incomplete",
+                    "error":"No matching readable result was saved before recovery."}
+        result=collect_log_metadata(folder,result)
+        results.append(result)
+    summary={"seed":manifest["seed"],"fingerprint":manifest.get("fingerprint"),
+             "recovered":True,"expected_duels":len(manifest["jobs"]),
+             **summarize(results),"duels":sorted(results,key=lambda r:r["number"])}
+    write_json(batch/"summary.json",summary)
+    archive=archive_batch(batch)
+    print(f"Recovered: {summary['totals']}.",flush=True)
+    print("Upload this ZIP for analysis:\n"+str(archive),flush=True)
     return archive
 
 
@@ -184,7 +269,12 @@ def main():
     parser.add_argument("--max-turns",type=int,default=150)
     parser.add_argument("--output",type=Path,default=ROOT/"logs"/"ai-simulation")
     parser.add_argument("--jobs",type=Path,help="reuse an earlier batch ZIP or jobs.json")
+    parser.add_argument("--recover",type=Path,help="archive a stopped batch directory without replaying duels")
     args = parser.parse_args()
+    if args.recover:
+        if args.worker or args.jobs:parser.error("--recover cannot be combined with --worker or --jobs")
+        recover_batch(args.recover)
+        return
     if args.worker:
         run_worker(args.worker)
         return
@@ -243,19 +333,40 @@ def main():
                     {**job,"install":str(install),"imported":imported,
                      "detailed":True,"max_turns":args.max_turns,"timeout":args.timeout},args.timeout):job for job in jobs}
         for future in as_completed(futures):
-            result = future.result()
+            job=futures[future]
+            try:
+                result=future.result()
+            except Exception as exc:
+                folder=batch/f"duel_{job['number']:05d}"
+                # Even an unexpected per-job I/O failure need not discard the
+                # rest of the batch. Salvage a worker result when possible.
+                result=read_saved_result(folder/"result.json")
+                if result is None:
+                    result={k:job[k] for k in ("number","seed","decks","policies","sides")}
+                    result.update(status="error",error=str(exc),traceback=traceback.format_exc())
+                result=collect_log_metadata(folder,result)
+                result.setdefault("review_errors",[]).append(f"Parent job error: {exc}")
             results.append(result)
             print(f"[{len(results)}/{len(jobs)}] Duel {result['number']}: {result['status']} "
                   f"winner={result.get('winner')} turns={result.get('turns','?')} "
                   f"({result.get('seconds',0):.2f}s)",flush=True)
-            write_json(batch/"summary.json",{"seed":seed,"fingerprint":manifest["fingerprint"],
-                       **summarize(results),"duels":sorted(results,key=lambda r:r["number"])})
+            # Each duel already has an independent result file. Avoid
+            # rewriting a growing summary after every single completion.
+            if len(results)%10==0 and len(results)<len(jobs):
+                checkpoint_summary(batch/"summary.json",{"seed":seed,"fingerprint":manifest["fingerprint"],
+                           "expected_duels":len(jobs),**summarize(results),
+                           "duels":sorted(results,key=lambda r:r["number"])})
     elapsed = time.perf_counter()-started
     summary = {"seed":seed,"fingerprint":manifest["fingerprint"],"seconds":round(elapsed,3),
                "duels_per_minute":round(60*len(results)/max(elapsed,.001),2),
                **summarize(results),"duels":sorted(results,key=lambda r:r["number"])}
-    write_json(batch/"summary.json",summary)
-    archive = archive_batch(batch)
+    try:
+        write_json(batch/"summary.json",summary)
+        archive = archive_batch(batch)
+    except OSError as exc:
+        raise SystemExit(f"All duels have finished, but final output is locked or inaccessible: {exc}\n"
+                         f"Working logs retained at {batch}\n"
+                         f'After closing the program locking the files, run: Launch AI Simulation.bat --recover "{batch}"') from exc
     print(f"\nFinished: {summary['totals']}. {elapsed:.1f} seconds; {summary['duels_per_minute']} duels/minute.")
     print("Upload this ZIP for analysis:\n"+str(archive))
 

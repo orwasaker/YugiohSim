@@ -122,6 +122,14 @@ PowerShell examples (from the workspace):
 & .\.runtime\python-x86\tools\python.exe -B .\ai_simulation.py --duels 20 --player1 kaiba_gensaku --player2 kaiba_gensaku --policy2 beatdown
 ```
 
+If Windows temporarily locks a result or summary file, the runner retries atomic replacement. Intermediate summary failures no longer stop the batch. To package a stopped batch without rerunning it, first ensure its simulation has exited, then use (from the workspace):
+
+```powershell
+& '.\Launch AI Simulation.bat' --recover '.\logs\ai-simulation\batch_NAME'
+```
+
+Recovery reads the original manifest and each persisted duel result, preserves the original fingerprint, and explicitly marks missing results as incomplete. A verified ZIP remains valid even if Windows temporarily prevents removal of its working directory.
+
 The optional `beatdown` policy is the existing simple scorer, not an archived revision of the predictive AI. For before/after revision testing, retain the first batch and rerun its jobs manifest after pulling the update; direct cross-revision head-to-head would require archiving/loading both policy versions separately. Imported decks are embedded in the manifest for replay. Use `--install` for a non-default EDOPro path, `--timeout` for the per-duel process limit, and `--max-turns` for a turn cutoff. The detailed logs use the normal decision logger, so routine forced passes, placements and existing special-case automatic responses are omitted as in the playable game.
 
 
