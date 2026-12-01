@@ -11,7 +11,7 @@ from ai.predictive import plan, initial, evaluate, equip_transition, battle_choi
 
 SEARCHERS={26202165,78010363,83011277,83011278,95178994,23401839,57617178}
 RECOVERY={31560081,28933734}
-REMOVAL={71044499,17449108,79759861,5318639,18144506,18144507,19613556}
+REMOVAL={71044499,17449108,60082869,79759861,5318639,18144506,18144507,19613556}
 NEGATION={77414722,3819470}
 HAND_CONTROL={44763025,17375316,42829885}
 FUSION_MATERIALS=set(x for r in FUSIONS.values() for x in r)|{50259460}
@@ -22,7 +22,7 @@ METALMORPH={68540058,68540059}
 DEFENSE={WABOKU,NEGATE_ATTACK,THREATENING_ROAR}|BIND|METALMORPH
 MORPHING_JAR=33508719
 BACKROW_CLEAR={19613556,18144506,18144507,1224927}
-SINGLE_BACKROW={17449108,5318639}
+SINGLE_BACKROW={60082869,5318639}
 
 def utility(card,view,profile):
     if not card:return 10
@@ -286,7 +286,12 @@ def tactical(c,v,profile,mandatory):
             if code in BACKROW_CLEAR|SINGLE_BACKROW and SWORDS in v.opposing_backrow and (v.battle_available or (v.battle_active and not v.opponent_turn)) and not v.attack_declarations_blocked and not v.opposing_battle_protected and (any(m.card and m.card.attack>1000 for m in v.own) or (v.normal_available and any(h.level<=4 and h.attack>1000 for h in v.hand))):
                 return 90
             if code==71044499:return 55 if any(not m.face_up for m in v.opposing) else -30
-            if code in {17449108,5318639,18144506,18144507,19613556}:return 45 if v.opposing_backrow else -40
+            if code in SINGLE_GATE_REMOVAL:
+                gates=from_view(v).active
+                if any(g in gates for g in v.opposing_backrow) or ANTI_SPELL in gates or IMPERIAL_ORDER in gates:
+                    return 95
+                return 45 if v.opposing_backrow else -40
+            if code in {17449108,18144506,18144507,19613556}:return 45 if v.opposing_backrow else -40
             return 55 if threat>strength else -15
         if code in EQUIPS:return 35 if any(m.face_up and m.card and not m.cannot_attack for m in v.own) else -35
         if code==98239899: # The Shallow Grave: both players revive face-down.
@@ -360,7 +365,7 @@ def tactical(c,v,profile,mandatory):
                 return 20*(evaluate(child,profile)-evaluate(state,profile))
         return (-80 if c.opposing_target else 40)+card.attack/100+(25 if code==93013676 else 0)
     if a in ("opponent_hand_target","hand_to_deck_target") and c.opposing_target:
-        return hand_removal_score(card,v.known_opposing_hand,dict(v.card_types))
+        return hand_removal_score(card,v.known_opposing_hand,dict(v.card_types),len(v.hand))
     if a=="search_card" and card:
         return search_value(card,v,profile)
     if a=="grave_target" and card:
@@ -476,7 +481,7 @@ def score_choices(view,choices,profile,planning=False,diagnostics=None,plan_inte
         if effect is not None:parts={"shared_effect":effect}
         if special is not None:parts={"tactical":special}
         if c.opposing_target and c.action in ("opponent_hand_target","hand_to_deck_target"):
-            parts={"opponent_hand_strength":hand_removal_score(c.card,revealed or view.known_opposing_hand,dict(view.card_types))}
+            parts={"opponent_hand_strength":hand_removal_score(c.card,revealed or view.known_opposing_hand,dict(view.card_types),len(view.hand))}
         if c.index in battle_values:
             parts={"battle_sequence":battle_values[c.index]}
         key=(c.action,c.card.code if c.card else c.source_code)
@@ -599,11 +604,11 @@ def score_choices(view,choices,profile,planning=False,diagnostics=None,plan_inte
             # Preserve the explicit two-card wipe policy even when a
             # competing hypothetical lethal line exists.
             parts={"mass_destruction_priority":2000000+mass_priority}
-        if c.action=="activate" and key[1] in {19613556,18144506,18144507,17449108,5318639}:
+        if c.action=="activate" and key[1] in {19613556,18144506,18144507,60082869,5318639}:
             servants=view.opposing_backrow.count(GRAVEKEEPERS_SERVANT)
             if servants and view.battle_available and view.deck_count<=servants*max(1,len(view.own))+1:
                 parts={"remove_attack_cost_before_battle":3000000 if key[1] in {19613556,18144506,18144507} else 90000}
-        if c.action=="effect_target" and c.opposing_target and c.target_zone==8 and c.card and c.card.code==GRAVEKEEPERS_SERVANT and view.effect_code in {17449108,5318639}:
+        if c.action=="effect_target" and c.opposing_target and c.target_zone==8 and c.card and c.card.code==GRAVEKEEPERS_SERVANT and view.effect_code in SINGLE_BACKROW:
             if view.deck_count<=view.opposing_backrow.count(GRAVEKEEPERS_SERVANT)*max(1,len(view.own))+1:
                 parts={"remove_attack_cost_target":10000}
         if c.action=="effect_target" and c.opposing_target and c.target_zone==8 and c.card and c.card.code==SWORDS and view.effect_code in SINGLE_BACKROW and not view.attack_declarations_blocked and not view.opposing_battle_protected:

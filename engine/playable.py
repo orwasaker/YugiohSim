@@ -1738,7 +1738,7 @@ class PlayableDuel:
                                # chain-window answer even if not offered in
                                # the current idle command list.
                                battle_removal_available=any(
-                                   code in (5318639,17449108) and not face and
+                                   code in (5318639,60082869) and not face and
                                    self.backrow_set_turn.get((player,slot),-1)<self.state.turn
                                    for slot,(code,face) in self.spells[player].items())
                                    and any(m.card and m.in_attack and m.card.attack>1000 for m in view.own),

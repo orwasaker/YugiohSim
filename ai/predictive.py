@@ -31,7 +31,7 @@ HAND_DISRUPTION={DELINQUENT_DUO,CONFISCATION,FORCEFUL_SENTRY}
 # Valuable known last cards may justify the otherwise inefficient single
 # discard. These codes are public only when previously confirmed.
 CRITICAL_HAND_CARDS=REBORN|CONTROL|SWEEP|{55144522,79571449,53129443,72302403,24094653,77414722,3819470}
-SINGLE_BACKROW_REMOVAL={5318639,17449108}
+SINGLE_BACKROW_REMOVAL={5318639,60082869}
 POLY=24094653
 RITUAL=41426869
 RELINQUISHED=64631466
@@ -257,6 +257,7 @@ def harmful_borrowed_flip(card, opposing, hand_count, enemy_hand):
 
 
 def morph_targets(s):
+    if state_restrictions(s).spell_negated:return ()
     originals=dict(s.original_attacks)
     result=[]
     for source_enemy,enemy,slot,code in s.equips:
@@ -416,10 +417,10 @@ def ready_slots(own):
 
 def attack_cost(s):
     # The opposing backrow contains actual IDs only for face-up cards.
-    return s.other_back.count(GRAVEKEEPERS_SERVANT)
+    return 0 if state_restrictions(s).spell_negated else s.other_back.count(GRAVEKEEPERS_SERVANT)
 
 def battle_restricted(s):
-    return s.attack_declarations_blocked or s.opposing_battle_protected or SWORDS in s.other_back
+    return s.attack_declarations_blocked or s.opposing_battle_protected or (SWORDS in s.other_back and not state_restrictions(s).spell_negated)
 
 
 def projected_battle(s):
@@ -436,7 +437,7 @@ def opponent_reply(s, defenders):
     """Worst public-board counterattack, after actual projected casualties."""
     # The reply models the next turn. Current-turn lingering traps expire
     # before then; an active Swords remains relevant.
-    if SWORDS in s.own_face_up_backrow:
+    if SWORDS in s.own_face_up_backrow and not state_restrictions(s).spell_negated:
         return 0.0
     enemy = tuple(m for m in defenders if m.face_up)
     variants = [enemy, tuple(replace(m, in_attack=True) if not m.cannot_change_position else m for m in enemy)]

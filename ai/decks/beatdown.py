@@ -318,7 +318,7 @@ def score_choices(view: Observation, choices: tuple[Choice, ...]) -> list[Scored
     for choice in choices:
         parts = contribution(choice, view, threat, defending, protect_board, attacking_summon_available)
         if choice.opposing_target and choice.action in ("opponent_hand_target","hand_to_deck_target"):
-            parts={"opponent_hand_strength":hand_removal_score(choice.card,revealed or view.known_opposing_hand,dict(view.card_types))}
+            parts={"opponent_hand_strength":hand_removal_score(choice.card,revealed or view.known_opposing_hand,dict(view.card_types),len(view.hand))}
         priority = mass_removal_priority(choice, view)
         if priority is not None:
             parts = {"mass_destruction_priority": priority}

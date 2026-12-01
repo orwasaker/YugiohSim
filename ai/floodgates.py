@@ -113,9 +113,20 @@ def delayed_spell_value(card,v):
     if r.spell_prohibited or r.spell_negated or len(v.own_backrow)>=4:return -40
     if card.code in v.set_spell_codes:return -20
     # Don't expose an incomplete combo just to fill a zone.
-    for monster,spell in RITUAL_PAIRS.items():
-        if card.code==spell and not any(c.code==monster for c in v.hand):return -20
     rating=base_strength(card,dict(v.card_types))
+    for monster,spell in RITUAL_PAIRS.items():
+        if card.code==spell:
+            if not any(c.code==monster for c in v.hand):return -20
+            if not any(c.code!=monster and c.level>=1 and dict(v.card_types).get(c.code,0)&1 for c in v.hand) and not v.own and sum(c.code==monster for c in v.hand)<2:return -20
+            rating=85
+    if card.code==24094653:
+        from ai.predictive import initial, FUSIONS, material_sets
+        state=initial(v)
+        if any(f.code in FUSIONS and next(material_sets(state,FUSIONS[f.code]),None) is not None for f in state.extra):
+            rating=70
+    if card.code in (55144522,79571449) and v.deck_count<=(2 if card.code==55144522 else 3):return -30
+    if card.code in (4031928,45986603,12580477) and not v.opposing:rating*=.65
+    if card.code in (19613556,18144506,18144507,5318639) and not v.opposing_backrow and ANTI_SPELL not in r.active:rating*=.65
     if rating<35:return -15
     # Low-priority investment, generally after useful summons / attacks / traps.
     return 3+rating*.20-3*len(v.own_backrow)

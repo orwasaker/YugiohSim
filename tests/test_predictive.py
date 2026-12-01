@@ -125,6 +125,112 @@ class BattlePlanningTests(unittest.TestCase):
 
 
 class PlanHierarchyTests(unittest.TestCase):
+    def test_compositional_ratings_and_duo_context(self):
+        from ai.card_strength import base_strength, hand_removal_score, strength_components
+        duo=Card(44763025,0,0,0)
+        others=(Card(45986603,0,0,0),Card(70828912,0,0,0),Card(19613556,0,0,0))
+        self.assertEqual(hand_removal_score(duo,(duo,),{},0),0)
+        self.assertEqual(hand_removal_score(duo,(duo,),{},1),35)
+        for card in others:
+            self.assertGreater(base_strength(card,{}),hand_removal_score(duo,(duo,card),{},5))
+        fiend=Card(66362965,2200,1200,6)
+        normal=Card(12345678,2200,1200,6)
+        self.assertGreater(base_strength(fiend,{}),base_strength(normal,{}))
+        self.assertIn("summon_self",strength_components(fiend,{}))
+        self.assertGreater(base_strength(Card(51452091,0,0,0),{}),24)
+
+    def test_imperial_order_veto_even_lethal_and_mass_priority(self):
+        from ai.floodgates import IMPERIAL_ORDER
+        from ai.predictive import transitions
+        raigeki=Card(12580477,0,0,0)
+        view=replace(position((board(Card(99,3000,2000)),),hand=(raigeki,)),
+                     opposing=(board(ENEMY),board(WEAK,1)),opposing_life=2000,
+                     opposing_backrow=(IMPERIAL_ORDER,),card_types=((raigeki.code,2),))
+        clear=Choice(0,"activate",raigeki,origin_zone=2)
+        options=(clear,END,Choice(2,"battle_phase"))
+        self.assertFalse(any(key==("activate",raigeki.code) for key,_ in transitions(initial(view),dict(view.card_types))))
+        ranked=score_choices(view,options,PROFILE,planning=True)
+        self.assertNotEqual(max(ranked,key=lambda x:x.score).choice,clear)
+        self.assertIn("spell_effect_negated",next(x.contributions for x in ranked if x.choice==clear))
+        own_order=replace(view,opposing_backrow=(),own_face_up_backrow=(IMPERIAL_ORDER,),own_backrow=(IMPERIAL_ORDER,))
+        self.assertNotEqual(max(score_choices(own_order,options,PROFILE,planning=True),key=lambda x:x.score).choice,clear)
+
+    def test_decree_negates_order_and_anti_spell(self):
+        from ai.floodgates import IMPERIAL_ORDER, ROYAL_DECREE, ANTI_SPELL, from_view, card_activation_state
+        pot=Card(55144522,0,0,0)
+        view=replace(position((),hand=(pot,)),opposing_backrow=(IMPERIAL_ORDER,ANTI_SPELL,ROYAL_DECREE),
+                     card_types=((pot.code,2),))
+        limits=from_view(view)
+        self.assertTrue(limits.trap_negated)
+        self.assertFalse(limits.spell_negated)
+        self.assertFalse(limits.spell_delayed)
+        self.assertIsNone(card_activation_state(Choice(0,"activate",pot,origin_zone=2),view))
+        suppressed=replace(view,opposing_backrow=(IMPERIAL_ORDER,ROYAL_DECREE),disabled_floodgates=(ROYAL_DECREE,))
+        self.assertTrue(from_view(suppressed).spell_negated)
+
+    def test_jinzo_and_spell_canceller_prohibitions(self):
+        from ai.floodgates import JINZO,SPELL_CANCELLER,card_activation_state
+        trap=Card(44095762,0,0,0)
+        spell=Card(12580477,0,0,0)
+        view=replace(position((),hand=(spell,)),opposing=(board(Card(JINZO,2400,1500,6)),board(Card(SPELL_CANCELLER,1800,1600,5),1)),
+                     card_types=((spell.code,2),(trap.code,4)))
+        self.assertEqual(card_activation_state(Choice(0,"activate",spell,origin_zone=2),view),"spell_activation_prohibited")
+        self.assertEqual(card_activation_state(Choice(1,"chain",trap,origin_zone=8),view),"trap_activation_prohibited")
+        self.assertIsNone(card_activation_state(Choice(1,"chain",trap,origin_zone=16),view))
+
+    def test_anti_spell_sets_then_activates_on_later_turn(self):
+        from ai.floodgates import ANTI_SPELL,card_activation_state
+        from ai.predictive import transitions
+        pot=Card(55144522,0,0,0)
+        view=replace(position((),hand=(pot,)),opposing=(),opposing_backrow=(ANTI_SPELL,),
+                     card_types=((pot.code,2),),battle_available=False)
+        setting=Choice(0,"set_spell_trap",pot,origin_zone=2)
+        activation=Choice(2,"activate",pot,origin_zone=2)
+        self.assertEqual(card_activation_state(activation,view),"spell_activation_delayed")
+        self.assertEqual(max(score_choices(view,(setting,activation,END),PROFILE,planning=True),key=lambda x:x.score).choice,setting)
+        child=next(state for key,state in transitions(initial(view),dict(view.card_types)) if key==("set_spell_trap",pot.code))
+        self.assertFalse(any(key==("activate",pot.code) for key,_ in transitions(child,dict(view.card_types))))
+        later=replace(view,hand=(),own_backrow=(pot.code,),set_spell_codes=(pot.code,),ready_set_spells=(pot,),turn=view.turn+2)
+        old_set=Choice(0,"activate",pot,origin_zone=8,origin_slot=0)
+        self.assertIsNone(card_activation_state(old_set,later))
+        child=next(state for key,state in transitions(initial(later),dict(later.card_types)) if key==("activate",pot.code))
+        self.assertEqual(child.hand,())
+        self.assertEqual(child.back,())
+        self.assertEqual(child.unknown_draws,2)
+        self.assertEqual(child.grave.count(pot),1)
+        full=replace(view,own_backrow=(1,2,3,4))
+        self.assertEqual(max(score_choices(full,(setting,END),PROFILE,planning=True),key=lambda x:x.score).choice,END)
+
+    def test_anti_spell_does_not_block_faceup_effect_or_pending_gate(self):
+        from ai.floodgates import ANTI_SPELL,card_activation_state,from_view
+        spell=Card(16762927,0,0,0)
+        v=replace(position((),hand=()),opposing_backrow=(ANTI_SPELL,),card_types=((spell.code,2),))
+        self.assertIsNone(card_activation_state(Choice(0,"activate",spell,origin_zone=8,origin_slot=0,origin_face_up=True),v))
+        self.assertFalse(from_view(replace(v,active_opposing_backrow=())).spell_delayed)
+
+    def test_relinquished_no_absorption_target(self):
+        from ai.predictive import transitions
+        ritual=Card(64631466,0,0,1)
+        spell=Card(41426869,0,0,0)
+        v=replace(position((),hand=(ritual,spell,WEAK)),opposing=(),
+                  card_types=((ritual.code,161),(spell.code,130),(WEAK.code,17)))
+        activation=Choice(0,"activate",spell)
+        for opp in ((),(replace(board(ENEMY),effect_target_restricted=True),)):
+            view=replace(v,opposing=opp)
+            self.assertFalse(any(key==("activate",spell.code) for key,_ in transitions(initial(view),dict(view.card_types))))
+            self.assertEqual(max(score_choices(view,(activation,END),PROFILE,planning=True),key=lambda x:x.score).choice,END)
+
+    def test_block_attack_conserve_and_enable_battle(self):
+        block=Card(25880422,0,0,0)
+        view=replace(position((board(WALL,attack=False),),hand=(block,)),battle_available=False,main_phase_2=True,
+                     opposing=(board(Card(101,1300,1550)),),card_types=((block.code,2),))
+        choice=Choice(0,"activate",block)
+        self.assertEqual(max(score_choices(view,(choice,END),PROFILE,planning=True),key=lambda x:x.score).choice,END)
+        good=replace(view,own=(board(Card(102,1700,1200)),),opposing=(board(Card(103,2500,1000,6)),),
+                     main_phase_2=False,battle_available=True)
+        self.assertEqual(max(score_choices(good,(choice,END),PROFILE,planning=True),key=lambda x:x.score).choice,choice)
+
+
     def test_relinquished_ritual_and_absorption(self):
         from ai.predictive import transitions, projected_battle, intent_matches
         ritual=Card(64631466,0,0,1)
