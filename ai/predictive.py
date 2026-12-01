@@ -164,23 +164,33 @@ def harmful_borrowed_flip(card, opposing, hand_count, enemy_hand):
 def morph_targets(s):
     originals=dict(s.original_attacks)
     result=[]
-    for _,enemy,slot,code in s.equips:
+    for source_enemy,enemy,slot,code in s.equips:
         if code!=22046459:
             continue
         m=next((m for m in (s.opp if enemy else s.own) if m.slot==slot and m.card),None)
         if m is not None:
-            result.append((enemy,slot,originals.get(m.card.code,m.card.attack)))
+            result.append((source_enemy,enemy,slot,originals.get(m.card.code,m.card.attack)))
     return tuple(sorted(set(result)))
 
 def morph_adjust(row, enemy, morphs, old_life, old_enemy, life, enemy_life):
     """Update Megamorph when the LP comparison changes during a battle."""
     def boost(original, low, high):
         return original if low<high else -(original-original//2) if low>high else 0
-    updates={slot:boost(original,enemy_life if enemy else life,life if enemy else enemy_life)
-                  -boost(original,old_enemy if enemy else old_life,old_life if enemy else old_enemy)
-             for target_enemy,slot,original in morphs if target_enemy==enemy}
+    # "Your LP" refers to the controller of the Equip Spell, not the
+    # controller of the monster it is attached to.
+    updates={slot:boost(original,enemy_life if source_enemy else life,life if source_enemy else enemy_life)
+                  -boost(original,old_enemy if source_enemy else old_life,old_life if source_enemy else old_enemy)
+             for source_enemy,target_enemy,slot,original in morphs if target_enemy==enemy}
     return tuple(replace(m,card=replace(m.card,attack=max(0,m.card.attack+updates[m.slot])))
                  if m.card and updates.get(m.slot,0) else m for m in row)
+
+def change_life(s, life=None, enemy_life=None):
+    life=s.life if life is None else life
+    enemy_life=s.enemy_life if enemy_life is None else enemy_life
+    morphs=morph_targets(s)
+    return replace(s,life=life,enemy_life=enemy_life,
+                   own=morph_adjust(s.own,False,morphs,s.life,s.enemy_life,life,enemy_life),
+                   opp=morph_adjust(s.opp,True,morphs,s.life,s.enemy_life,life,enemy_life))
 
 def attack_step(own, opp, life, enemy_life, attacker, target, morphs=()):
     """Public-info, ordinary single attack. Never a native response."""
@@ -279,7 +289,7 @@ def opponent_reply(s, defenders):
                     for m in enemy if m.in_attack and not m.cannot_change_position)
     def reply_cost(row):
         result = battle_rollout(row,s.own,s.enemy_life,s.life,ready_slots(row),
-                                tuple((not enemy,slot,atk) for enemy,slot,atk in morph_targets(s)))
+                                tuple((not source,not enemy,slot,atk) for source,enemy,slot,atk in morph_targets(s)))
         pressure = battle_reward(result,s.enemy_life,s.life)
         if result.enemy_life <= 0:
             return 100.0
@@ -415,7 +425,7 @@ def transitions(s,types):
             for trib in combinations(pool,n):
                 own_slots=tuple(m.slot for enemy,m in trib if not enemy)
                 opp_slots=tuple(m.slot for enemy,m in trib if enemy)
-                if len(opp_slots)>1:continue
+                if len(opp_slots)>1 or (n and s.external_tributes and not opp_slots):continue
                 t=remove_field(s,own_slots,opp_slots)
                 t=replace(t,hand=remove(t.hand,c),normal=False,
                           grave=t.grave+tuple(m.card for enemy,m in trib if not enemy and m.card),
@@ -448,7 +458,8 @@ def transitions(s,types):
                 for target in sorted(set(grave),key=lambda c:c.code):
                     if not types.get(target.code,0)&1 or types.get(target.code,0)&(0x40|0x80|0x2000|0x800000|0x4000000|0x2000000):continue
                     t=spend(s,c)
-                    t=replace(t,grave=remove(t.grave,target) if not enemy else t.grave,other_grave=remove(t.other_grave,target) if enemy else t.other_grave,life=t.life-(800 if code==70828912 else 0))
+                    t=replace(t,grave=remove(t.grave,target) if not enemy else t.grave,other_grave=remove(t.other_grave,target) if enemy else t.other_grave)
+                    if code==70828912:t=change_life(t,life=t.life-800)
                     child=summon(t,target)
                     if child:
                         if code==70828912:
@@ -464,7 +475,7 @@ def transitions(s,types):
                     t=replace(t,grave=remove(t.grave,c),back=t.back+(code,),risk=t.risk+.7)
                 if code==87910978:
                     if t.life<=800 or not m.face_up:continue
-                    t=replace(t,life=t.life-800)
+                    t=change_life(t,life=t.life-800)
                 links=tuple((source,False,i,ec) if enemy and target_slot==m.slot else (source,enemy,target_slot,ec)
                             for source,enemy,target_slot,ec in t.equips)
                 if code in EQUIPPED_CONTROL:links+=((False,False,i,code),)
@@ -526,11 +537,14 @@ def transitions(s,types):
         elif code in (55144522,79571449,70368879):
             n=3 if code==79571449 else 2 if code==55144522 else 1
             if s.deck>=n:
-                yield ("activate",code),replace(spend(s,c),deck=s.deck-n,unknown_draws=s.unknown_draws+(1 if code==79571449 else n),enemy_life=s.enemy_life+(1000 if code==70368879 else 0))
+                t=replace(spend(s,c),deck=s.deck-n,unknown_draws=s.unknown_draws+(1 if code==79571449 else n))
+                if code==70368879:t=change_life(t,enemy_life=s.enemy_life+1000)
+                yield ("activate",code),t
         elif code in (44763025,17375316,42829885) and s.enemy_hand:
             cost=1000 if code in (44763025,17375316) else 0
             if s.life>cost:
-                yield ("activate",code),replace(spend(s,c),enemy_hand=max(0,s.enemy_hand-(2 if code==44763025 else 1)),life=s.life-cost)
+                t=replace(spend(s,c),enemy_hand=max(0,s.enemy_hand-(2 if code==44763025 else 1)))
+                yield ("activate",code),change_life(t,life=s.life-cost)
 
 class PlanScores(dict):
     """Relative resource gains plus independently ranked actual terminal outcomes."""

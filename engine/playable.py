@@ -413,6 +413,8 @@ class PlayableDuel:
             if self.turn_player in self.crush_watches:
                 self.crush_watches[self.turn_player]["remaining"] -= 1
             self.normal_placements.clear()
+            self.ai_plan_intents = [{}, {}]
+            self.ai_battle_allowed = [False,False]
             self.attacked_slots.clear()
             self.battle_source = self.battle_target = None
             self.confirmed_battle_damage.clear()

@@ -169,6 +169,25 @@ class PlanHierarchyTests(unittest.TestCase):
         # A boosted attacker who has already attacked is not allowed to attack again.
         self.assertEqual(len(result.moves),2)
 
+    def test_megamorph_uses_equip_controllers_life_points(self):
+        from ai.predictive import change_life
+        enemy=Card(89631139,1500,2500,8)
+        view=replace(position(()),opposing=(board(enemy),),life=8000,opposing_life=6000,
+                     equip_links=((False,True,0,22046459),),original_attacks=((enemy.code,3000),))
+        child=change_life(initial(view),life=5000)
+        self.assertEqual(child.opp[0].card.attack,6000)
+
+    def test_megamorph_on_second_attacker_changes_after_first_hit(self):
+        from ai.predictive import attack_step,morph_targets
+        boss=Card(89631139,6000,2500,8)
+        small=Card(123,1500,1000,4)
+        own=(board(boss),board(small,1))
+        view=replace(position(own),opposing=(),life=5500,opposing_life=6500,
+                     equip_links=((False,False,0,22046459),),original_attacks=((boss.code,3000),))
+        result=attack_step(own,(),5500,6500,own[1],None,morph_targets(initial(view)))
+        self.assertEqual(result.enemy_life,5000)
+        self.assertEqual(result.own[0].card.attack,1500)
+
     def test_negative_resource_plan_cannot_be_forced_by_tactical_bonus(self):
         reborn=Card(83764718,0,0,0)
         view=replace(position((board(ATTACKER),),hand=(reborn,),normal=False),own_grave=(WEAK,),
