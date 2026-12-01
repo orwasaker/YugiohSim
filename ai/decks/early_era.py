@@ -4,7 +4,7 @@ from ai.decks.beatdown import score_choices as combat, ScoredChoice, capability_
 from ai.decks.yugi_set1 import score_choices as yugi
 from ai.early_effects import effect_score, monster_value, hand_value
 from ai.card_strength import hand_removal_score, ritual_search_bonus, base_strength
-from ai.floodgates import card_activation_state, delayed_spell_value, from_view, gate_removal_target, BACKROW_GATES, SINGLE_GATE_REMOVAL, MONSTER_REMOVAL, IMPERIAL_ORDER, ROYAL_DECREE, ANTI_SPELL
+from ai.floodgates import card_activation_state, delayed_spell_value, from_view, gate_removal_target, gate_is_obstructing, BACKROW_GATES, SINGLE_GATE_REMOVAL, MONSTER_REMOVAL, IMPERIAL_ORDER, ROYAL_DECREE, ANTI_SPELL, SKILL_DRAIN
 from ai.evaluation import strongest_attack, attack_power
 from ai.mass_removal import mass_removal_priority
 from ai.predictive import plan, initial, evaluate, equip_transition, battle_choice_values, harmful_borrowed_flip, CHANGE_OF_HEART, HEAVY_STORM, MESMERIC_CONTROL, EQUIPS, REBORN, CONTROL, POLY, RITUAL, BOARD, MESSAGES, TRAPS, FLIPS, FUSIONS, material_sets, SOUL_EXCHANGE, FIELD_RESET_FLIPS, combat_value, projected_battle, GRAVEKEEPERS_SERVANT, attack_cost, battle_restricted, SWORDS, THREATENING_ROAR, HAND_DISRUPTION, disruption_allowed
@@ -258,7 +258,7 @@ def tactical(c,v,profile,mandatory):
         if code==BOARD:return 90 if len(v.own_backrow)<=1 else -30
         if code in MESSAGES:return 90 if BOARD in v.own_face_up_backrow else -100
         if code==3027001:return 60 if BOARD in v.own_face_up_backrow or v.chain_code in REMOVAL else -20
-        if code in {ROYAL_DECREE,IMPERIAL_ORDER,ANTI_SPELL}:
+        if code in {ROYAL_DECREE,IMPERIAL_ORDER,ANTI_SPELL,SKILL_DRAIN}:
             limits=from_view(v)
             if code in limits.active:return -100
             types=dict(v.card_types)
@@ -273,7 +273,14 @@ def tactical(c,v,profile,mandatory):
                 if not v.chain_is_own and types.get(v.chain_code,0)&4:return 90
                 if IMPERIAL_ORDER in limits.active and any(types.get(h.code,0)&2 for h in v.hand):return 80
                 return 25 if len(v.opposing_backrow)>len(v.own_backrow) else -25
-            return 35 if v.opponent_turn and sum(types.get(h.code,0)&2!=0 for h in v.hand)<=1 and v.opposing_hand_count>=2 else -20
+            if code==SKILL_DRAIN:
+                if v.life<=1000:return -10000
+                if v.chain_origin_zone==4 and not v.chain_is_own and any(m.face_up and m.card and m.card.code==v.chain_code for m in v.opposing):
+                    return 75 if v.life>1800 else 20
+                own=sum(m.face_up and m.card is not None and bool(types.get(m.card.code,0)&0x20) for m in v.own)
+                enemy=sum(m.face_up and m.card is not None and bool(types.get(m.card.code,0)&0x20) for m in v.opposing)
+                return 35 if enemy>=own+2 and v.life>2500 else -35
+            return 35 if v.opponent_turn and sum(bool(types.get(h.code,0)&2) for h in v.hand)<=1 and v.opposing_hand_count>=2 else -20
         if code==88279736:return 45 if strength>=1500 and v.opposing_hand_count else -10
         if code==16762927:return 35 if profile=="kaiba_deck" else 10
         if code==57728570:return 50 if threat>=1500 else -20
@@ -288,7 +295,7 @@ def tactical(c,v,profile,mandatory):
             if code==71044499:return 55 if any(not m.face_up for m in v.opposing) else -30
             if code in SINGLE_GATE_REMOVAL:
                 gates=from_view(v).active
-                if any(g in gates for g in v.opposing_backrow) or ANTI_SPELL in gates or IMPERIAL_ORDER in gates:
+                if any(gate_is_obstructing(g,v) for g in gates&BACKROW_GATES):
                     return 95
                 return 45 if v.opposing_backrow else -40
             if code in {17449108,18144506,18144507,19613556}:return 45 if v.opposing_backrow else -40
@@ -382,7 +389,7 @@ def tactical(c,v,profile,mandatory):
                          and card.attack>=a.card.attack>card.defense),default=0)
             return 70+benefit/50 if v.battle_available and benefit>0 else 35 if target.cannot_change_position else -50
         if card and gate_removal_target(card.code,v,v.effect_code):
-            return 10000 if c.opposing_target or card.code in (ANTI_SPELL,IMPERIAL_ORDER) else -50
+            return 10000
         if v.effect_code in BIND and c.opposing_target:
             return 1000 if c.slot==v.incoming_attacker_slot else monster_value(card)
         if v.effect_code in METALMORPH:
@@ -636,6 +643,10 @@ def score_choices(view,choices,profile,planning=False,diagnostics=None,plan_inte
         if c.action=="set_spell_trap" and c.card:
             deferred=delayed_spell_value(c.card,view)
             if deferred is not None:parts={"delayed_spell_preparation":deferred}
+        if not blocked and c.action=="activate" and c.origin_zone==8 and not c.origin_face_up and key[1] in view.set_spell_codes:
+            # When the same Spell is available from the hand or an old set,
+            # prefer using the old set, freeing a backrow slot.
+            parts["use_previously_set_spell"]=.25
         if plan_intents is not None and outcome and outcome["intent"] and not blocked:
             plan_intents[c.index]=outcome["intent"]
         if parts:

@@ -1773,6 +1773,7 @@ class PlayableDuel:
                                own_attack_target_slot=self.battle_target[1] if self.battle_target and self.battle_target[0]!=player else None,
                                battle_ready_slots=tuple(self.attack_ready) if self.phase[0]=='battle' else None,
                                chain_code=next(reversed(self.chain_visual_links.values()), {}).get('code', 0),
+                               chain_origin_zone=next(reversed(self.chain_visual_links.values()), {}).get('location',0),
                                chain_is_own=next(reversed(self.chain_visual_links.values()), {}).get('player') == player,
                                position_locks=tuple(slot for seat, slot in self.position_locks if seat == player),
                                extra_tribute_slots=tuple(slot for seat, slot in self.ai_extra_tributes if seat == player))
@@ -1834,7 +1835,7 @@ class PlayableDuel:
             # changes nothing. Repeated identical legal choices must not stall
             # a turn. Keep the guard separate from mandatory-chain ordering.
             repeat_signature=None
-            if self.is_ai(player) and kind in (IDLE,CHAIN) and any(x.choice.action in ("end_phase","battle_phase","pass_chain") for x in ranked):
+            if self.is_ai(player) and kind in (IDLE,CHAIN,BATTLE) and any(x.choice.action in ("end_phase","battle_phase","main_phase_2","pass_chain") for x in ranked):
                 repeat_signature=(player,self.phase[0],bytes(body),view.life,view.opposing_life,view.deck_count,
                                   view.opposing_deck_count,tuple(c.code for c in view.hand),
                                   tuple((m.slot,m.card.code if m.card else 0,m.face_up,m.in_attack,

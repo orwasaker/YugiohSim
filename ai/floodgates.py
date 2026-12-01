@@ -21,9 +21,8 @@ BACKROW_GATES={IMPERIAL_ORDER,ROYAL_DECREE,ANTI_SPELL,SKILL_DRAIN}
 MONSTER_GATES={JINZO,SPELL_CANCELLER}
 FLOODGATES=BACKROW_GATES|MONSTER_GATES
 # Known early-era removal that can break a continuous restriction.
-SINGLE_BACKROW_REMOVAL={5318639,60082869,17449108,79759861}
-# Only the first two are generic S/T destruction. Nobleman of Extermination
-# hits set cards, and Tribute to the Doomed hits monsters, not face-up gates.
+# Only MST and Dust Tornado are generic S/T destruction here. Nobleman
+# of Extermination cannot remove face-up restrictions.
 SINGLE_GATE_REMOVAL={5318639,60082869}
 MONSTER_REMOVAL={12580477,53129443,69162969,4031928,45986603,79759861,54652250}
 
@@ -90,18 +89,34 @@ def card_activation_state(choice,v):
     if typ&TRAP:
         if r.trap_prohibited:return "trap_activation_prohibited"
         if r.trap_negated and code!=ROYAL_DECREE:return "trap_effect_negated"
-    if zone==MZONE and any(m.slot==choice.origin_slot and m.disabled for m in v.own):
+    # Exiled Force leaves the field as its activation cost, so Skill Drain
+    # does not negate its effect resolving in the Graveyard.
+    if zone==MZONE and code!=74131780 and any(m.slot==choice.origin_slot and m.disabled for m in v.own):
         return "monster_effect_negated"
     return None
 
-def gate_removal_target(code,v,removal):
-    """Priority for a face-up target that can actually remove an active lock."""
-    r=from_view(v)
-    if removal in SINGLE_GATE_REMOVAL and code in BACKROW_GATES and code in r.active:
-        return True
-    if removal in MONSTER_REMOVAL and code in MONSTER_GATES and code in r.active:
-        return True
+def gate_is_obstructing(code,v):
+    """A symmetric floodgate is not automatically an enemy to destroy."""
+    if code not in from_view(v).active:return False
+    types=dict(v.card_types)
+    spells=any(types.get(c.code,0)&SPELL for c in (*v.hand,*v.ready_set_spells))
+    traps=any(types.get(c,0)&TRAP for c in v.own_backrow if c not in BACKROW_GATES)
+    if code in (IMPERIAL_ORDER,SPELL_CANCELLER):
+        return spells or any(not enemy and ec in v.own_face_up_backrow and types.get(ec,0)&SPELL
+                             for _,enemy,_,ec in v.equip_links)
+    if code==ANTI_SPELL:
+        return any(types.get(c.code,0)&SPELL for c in v.hand)
+    if code in (ROYAL_DECREE,JINZO):
+        return traps or any(types.get(c.code,0)&TRAP and c.code not in BACKROW_GATES for c in v.hand)
+    if code==SKILL_DRAIN:
+        return any(m.face_up and m.card and types.get(m.card.code,0)&0x20 for m in v.own)
     return False
+
+def gate_removal_target(code,v,removal):
+    """Priority for a face-up target whose removal restores our options."""
+    if not gate_is_obstructing(code,v):return False
+    if removal in SINGLE_GATE_REMOVAL and code in BACKROW_GATES:return True
+    return removal in MONSTER_REMOVAL and code in MONSTER_GATES
 
 def delayed_spell_value(card,v):
     """One-turn investment, not immediate board payoff; leave room for Traps."""
@@ -127,6 +142,8 @@ def delayed_spell_value(card,v):
     if card.code in (55144522,79571449) and v.deck_count<=(2 if card.code==55144522 else 3):return -30
     if card.code in (4031928,45986603,12580477) and not v.opposing:rating*=.65
     if card.code in (19613556,18144506,18144507,5318639) and not v.opposing_backrow and ANTI_SPELL not in r.active:rating*=.65
+    if card.code in (83764718,83764719,70828912) and not any(dict(v.card_types).get(c.code,0)&1 for c in v.own_grave+v.opposing_grave):
+        rating*=.65
     if rating<35:return -15
     # Low-priority investment, generally after useful summons / attacks / traps.
     return 3+rating*.20-3*len(v.own_backrow)

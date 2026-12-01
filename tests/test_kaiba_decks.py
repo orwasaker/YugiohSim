@@ -4,6 +4,13 @@ from engine.kaiba_decks import KAIBA_DECKS
 
 
 class KaibaDeckTests(unittest.TestCase):
+    def test_floodgate_stress_deck(self):
+        main=KAIBA_DECKS["kaiba_floodgate"][2]
+        self.assertEqual(len(main),40)
+        self.assertEqual(main.count(58921041),3)
+        for code in (61740673,51452091,77585513,84636823,82732705,60082869):
+            self.assertIn(code,main)
+
     def test_barrel_dragon_uses_standard_passcode(self):
         expected = {"kaiba_dragon": 2, "kaiba_k": 1, "kaiba_kk": 2, "kaiba_kkk": 2}
         actual = {}

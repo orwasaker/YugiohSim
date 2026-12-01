@@ -94,6 +94,7 @@ class Observation:
     set_spell_codes: tuple[int, ...] = ()
     ready_set_spells: tuple[Card, ...] = ()
     newly_set_backrow_slots: tuple[int, ...] = ()
+    chain_origin_zone: int = 0
 
 
 @dataclass(frozen=True)

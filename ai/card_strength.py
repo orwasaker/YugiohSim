@@ -29,7 +29,8 @@ EFFECT_WEIGHTS={
     "tribute":-15, "pay_1000_lp":-10, "pay_lp":-6,
     "opponent_lp_gain":-5, "maintenance":-8, "one_turn":-8,
     "flip_delay":-5, "random":-9, "decay":-6, "both_players":-6,
-    "topdeck_recovery":6, "mill":16, "battle_trigger":-6,
+    "topdeck_recovery":6, "optional_recovery":4, "flexible_timing":12,
+    "recover_spell":45, "recover_trap":36, "mill":16, "battle_trigger":-6,
 }
 
 # Each tuple is a composable collection of (trait, count). A repeated
@@ -48,7 +49,7 @@ CARD_TRAITS={
     53129443:(("wipe_monsters",1),("symmetric_wipe",1)),
     19613556:(("wipe_backrow",1),("symmetric_wipe",1)),
     18144506:(("wipe_backrow",1),),18144507:(("wipe_backrow",1),),
-    5318639:(("remove_backrow",1),("reusable",1)),
+    5318639:(("remove_backrow",1),("flexible_timing",1)),
     60082869:(("remove_backrow",1),), # Dust Tornado
     17449108:(("remove_backrow",1),("banish",1),("conditional",1)), # Nobleman of Extermination
     71044499:(("remove_monster",1),("banish",1),("conditional",1)),
@@ -66,8 +67,8 @@ CARD_TRAITS={
     34124316:(("board_reset",1),("summon_other",1),("both_players",1),("flip_delay",1)),
     78706415:(("board_reset",1),("hand_reset",1),("both_players",1),("flip_delay",1)),
     33508719:(("hand_reset",1),("draw",1),("both_players",1),("flip_delay",1)),
-    31560081:(("search_spell",1),("broad_search",1),("flip_delay",1)), # recovery from GY
-    28933734:(("search_spell",1),("flip_delay",1)), # recover a Trap
+    31560081:(("recover_spell",1),("broad_search",1),("flip_delay",1)),
+    28933734:(("recover_trap",1),("flip_delay",1)),
     54652250:(("remove_monster",1),("flip_delay",1)),
     7089711:(("remove_monster",1),("flip_delay",1),("conditional",1)),
     81480460:(("remove_monster",1),("reusable",1),("random",1)),
@@ -79,7 +80,7 @@ CARD_TRAITS={
     93013676:(("boost_500",1),("requires_partner",1)), # Maha Vailo
     50259460:(("requires_partner",1),), # Versago, Fusion substitute
     81843628:(("mill",2),("flip_delay",1)),
-    40619825:(("boost_1000",1),("topdeck_recovery",1),("tribute",1)), # Axe of Despair
+    40619825:(("boost_1000",1),("optional_recovery",1)), # Axe of Despair
     65169794:(("boost_500",1),("burn_500",1)), # Black Pendant
     98495314:(("boost_500",1),("topdeck_recovery",1)), # Sword of Deep-Seated
     64047146:(("boost_500",1.4),("topdeck_recovery",1)),

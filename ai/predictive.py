@@ -49,7 +49,7 @@ def requires_flip_resolution(card,types):
 
 def interrupts_battle(target):
     return target is not None and not target.face_up and target.card is not None and target.card.code in DISRUPTIVE_BATTLE_FLIPS
-TRAPS={12607053,36361633,14315573,77414722,3819470,83555666,68540058,68540059,57728570,51452091,61740673,18807108,18807109,88279736,3027001,BOARD,4206964,83887306}|MASS_TRAPS
+TRAPS={60082869,12607053,36361633,14315573,77414722,3819470,83555666,68540058,68540059,57728570,51452091,61740673,18807108,18807109,88279736,3027001,BOARD,4206964,83887306}|MASS_TRAPS|BACKROW_GATES
 
 @dataclass(frozen=True)
 class State:
@@ -114,7 +114,10 @@ def slot(s):
 def summon(s,c,attack=True):
     i=slot(s)
     if i is None:return None
-    return replace(s,own=s.own+(Monster(i,c,attack,attack),),position_locks=tuple(sorted(set(s.position_locks)|{i})))
+    # An already-active Skill Drain wins over a subsequently summoned Jinzo
+    # or Spell Canceller. New bodies do not silently bypass a public lock.
+    disabled=state_restrictions(s).monster_negated and bool(dict(s.types).get(c.code,0)&0x20)
+    return replace(s,own=s.own+(Monster(i,c,attack,attack,disabled=disabled),),position_locks=tuple(sorted(set(s.position_locks)|{i})))
 
 def spend(s,c):
     return replace(s,hand=remove(s.hand,c),grave=s.grave+(c,))
@@ -448,7 +451,7 @@ def opponent_reply(s, defenders):
     def reply_cost(row):
         result = battle_rollout(row,s.own,s.enemy_life,s.life,ready_slots(row),
                                 tuple((not source,not enemy,slot,atk) for source,enemy,slot,atk in morph_targets(s)),
-                                s.enemy_deck,s.own_face_up_backrow.count(GRAVEKEEPERS_SERVANT))
+                                s.enemy_deck,0 if state_restrictions(s).spell_negated else s.own_face_up_backrow.count(GRAVEKEEPERS_SERVANT))
         pressure = battle_reward(result,s.enemy_life,s.life)
         if result.enemy_life <= 0:
             return 100.0

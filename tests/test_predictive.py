@@ -201,6 +201,16 @@ class PlanHierarchyTests(unittest.TestCase):
         full=replace(view,own_backrow=(1,2,3,4))
         self.assertEqual(max(score_choices(full,(setting,END),PROFILE,planning=True),key=lambda x:x.score).choice,END)
 
+    def test_summoned_jinzo_does_not_override_active_skill_drain(self):
+        from ai.floodgates import JINZO,SKILL_DRAIN
+        from ai.predictive import summon,state_restrictions
+        jinzo=Card(JINZO,2400,1500,6)
+        root=initial(replace(position((),hand=()),opposing_backrow=(SKILL_DRAIN,),
+                             card_types=((JINZO,33),)))
+        state=summon(root,jinzo)
+        self.assertTrue(state.own[0].disabled)
+        self.assertFalse(state_restrictions(state).trap_prohibited)
+
     def test_anti_spell_does_not_block_faceup_effect_or_pending_gate(self):
         from ai.floodgates import ANTI_SPELL,card_activation_state,from_view
         spell=Card(16762927,0,0,0)
