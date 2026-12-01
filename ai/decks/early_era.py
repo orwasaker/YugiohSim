@@ -346,7 +346,7 @@ def conserve_single_defender_wipe(c,v):
             target.card.attack<=max(1500,strongest_attack(v.own)))
 
 
-def preparation_priority(item,outcomes,predictions,view):
+def preparation_priority(item,outcomes,predictions,view,battle_score):
     """Compare complete prepared attacks with the same baseline as BP.
 
     The ordinary battle score rewards attacking versus passing. Preparation
@@ -356,7 +356,9 @@ def preparation_priority(item,outcomes,predictions,view):
     c=item.choice
     if c.action not in ("normal_summon","set_monster","reposition","activate"):
         return None
-    if item.score<=0 or any(value<=-1000 for value in item.contributions.values()):
+    if any(value<=-1000 for value in item.contributions.values()):
+        return None
+    if c.action=="activate" and item.score<=0:
         return None
     key=(c.action,c.card.code if c.card else c.source_code)
     now=outcomes.get(("battle_phase",0))
@@ -381,7 +383,9 @@ def preparation_priority(item,outcomes,predictions,view):
     # Prefer the better whole line while making a meaningful increase in
     # this turn's damage matter (the Judge Man / 3400 ATK Ox case).
     merit=later["gain"]+max(0,extra_damage)/3000-max(0,extra_risk)/1800
-    return 300+min(200,max(0,merit)*25)
+    # The advantage must beat the actual immediate-BP score even on
+    # a crowded board. Keep it well below explicit lethal/wipe priority.
+    return max(300,battle_score+1)+min(200,max(0,merit)*25)
 
 
 def score_choices(view,choices,profile,planning=False,diagnostics=None,plan_intents=None):
@@ -555,9 +559,10 @@ def score_choices(view,choices,profile,planning=False,diagnostics=None,plan_inte
     if planning and view.battle_available and ("battle_phase",0) in outcomes:
         # Rank genuinely better MP1 preparations above immediate combat,
         # without disturbing mass-removal, lethal, or mandatory priorities.
+        immediate=max((item.score for item in result if item.choice.action=="battle_phase"),default=0)
         updated=[]
         for item in result:
-            priority=preparation_priority(item,outcomes,predictions,view)
+            priority=preparation_priority(item,outcomes,predictions,view,immediate)
             if priority is not None and item.score<priority:
                 item=ScoredChoice(item.choice,{**item.contributions,
                                   "prepare_superior_battle":priority-item.score})
