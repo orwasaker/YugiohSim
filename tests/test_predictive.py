@@ -125,6 +125,38 @@ class BattlePlanningTests(unittest.TestCase):
 
 
 class PolicyTests(unittest.TestCase):
+    def test_search_for_reset_when_outmatched(self):
+        jar=Card(34124316,900,900)
+        rat=Card(58528964,500,2000)
+        boss=Card(89631139,3000,2500,8)
+        view=replace(position(()),opposing=(board(boss),board(ENEMY,1)),life=2050)
+        options=(Choice(0,"search_card",jar),Choice(1,"search_card",rat))
+        self.assertEqual(self.winner(view,options),options[0])
+
+    def test_do_not_spend_reborn_on_weak_body_without_payoff(self):
+        reborn=Card(83764718,0,0,0)
+        view=replace(position((board(ENEMY),),hand=(reborn,)),own_grave=(WEAK,),
+                     card_types=((WEAK.code,17),(reborn.code,2)))
+        activate=Choice(0,"activate",reborn)
+        self.assertEqual(self.winner(view,(activate,END)),END)
+
+    def test_tribute_set_wall_using_external_tribute(self):
+        gadget=Card(44868397,1800,2000,6)
+        threat=Card(123,1800,1500)
+        view=replace(position((),hand=(gadget,),normal=True),opposing=(board(threat),board(threat,1)),
+                     extra_tribute_slots=(0,),battle_available=False)
+        summon=Choice(0,"normal_summon",gadget)
+        set_card=Choice(2,"set_monster",gadget)
+        self.assertEqual(self.winner(view,(summon,set_card,END)),set_card)
+
+    def test_equipped_control_used_as_tribute(self):
+        view=replace(position((board(ENEMY),board(WEAK,1))),equipped_control_slots=(0,))
+        tribute=(Choice(0,"tribute",ENEMY,slot=0),Choice(1,"tribute",WEAK,slot=1))
+        self.assertEqual(self.winner(view,tribute),tribute[0])
+
+    def test_main_phase_two_is_preferred(self):
+        self.assertEqual(self.winner(position(()),(Choice(0,"main_phase_2"),END)),Choice(0,"main_phase_2"))
+
     def winner(self,view,choices):
         return max(score_choices(view,choices,"kaiba_fusion",planning=False),key=lambda x:x.score).choice
 

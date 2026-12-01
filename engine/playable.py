@@ -22,7 +22,7 @@ from .core import (
 )
 from .smoke_duel import (
     ANNOUNCE_NUMBER, BATTLE, CHAIN, DAMAGE, IDLE, NEW_TURN, PAY_LPCOST, RECOVER, LPUPDATE, RETRY, WIN,
-    PLACE, SELECT_POSITION, SELECT_UNSELECT, SELECT_SUM, action_response, decode_prompt, messages, sum_combinations,
+    PLACE, SELECT_POSITION, SELECT_UNSELECT, SELECT_SUM, SORT_CHAIN, action_response, decode_prompt, messages, sum_combinations,
 )
 from .resources import TYPE_FIELD
 from .hand_presentation import HumanHandOrder
@@ -145,6 +145,7 @@ class PlayableDuel:
         self.decision_logs = (DecisionLog(player_deck, directory=log_dir, player=0) if self_play else None,
                               self.decision_log)
         self.ai_stolen_slots = set()
+        self.ai_equipped_control_slots = set()
         orders, extra_decks, cards = make_decks(decks, resources, Random(seed))
         self.deck_orders = tuple(tuple(order) for order in orders)
         self.initial_extra_decks = tuple(tuple(order) for order in extra_decks)
@@ -304,6 +305,7 @@ class PlayableDuel:
         if kind == MOVE:
             move = unpack("<IBBIIBBIII", body)
             code, old_player, old_location, slot, _, player, location, new_slot, _, reason = move
+            self.ensure_tracked_card(code)
             used_for_fusion = (reason & REASON_FUSION_MATERIAL) == REASON_FUSION_MATERIAL
             if used_for_fusion and self.fusion is not None and not self.fusion.get("marks_cleared"):
                 self.fusion["marks_cleared"] = True
@@ -319,6 +321,12 @@ class PlayableDuel:
         if kind == MOVE and self.resolving_chain_id in self.crush_initial_links and reason & REASON_DESTROY:
             self.record_crush_field_checks(self.resolving_origin[0])
         previous_lp = tuple(state.life) if kind == LPUPDATE else None
+        if kind == DRAW:
+            for code, _ in iter_unpack("<II", body[5:]):
+                self.ensure_tracked_card(code)
+        elif kind == SHUFFLE_HAND:
+            for (code,) in iter_unpack("<I", body[5:]):
+                self.ensure_tracked_card(code)
         state.record(kind, body)
         if kind == MOVE:
             # Track newly added instances by native hand index, including
@@ -949,6 +957,7 @@ class PlayableDuel:
                 self.presentation_base_stats.pop((old_player, slot), None)
                 if (old_player, old_location, slot) != (player, location, new_slot):
                     self.ai_stolen_slots.discard((old_player, slot))
+                    self.ai_equipped_control_slots.discard((old_player, slot))
                     self.revived_slots.discard((old_player, slot))
                     attacked = (old_player, slot) in self.attacked_slots
                     locked = (old_player, slot) in self.position_locks
@@ -1044,6 +1053,8 @@ class PlayableDuel:
                 self.ai_stolen_slots.discard((old_player, slot))
                 if self.resolving_code in (4031928, 87910978):
                     self.ai_stolen_slots.add((player, new_slot))
+                if self.resolving_code == 45986603:
+                    self.ai_equipped_control_slots.add((player, new_slot))
                 face_up = bool(pos & FACE_UP)
                 monster = state.monsters[player][new_slot]
                 card = self.describe_field_monster(player, monster) if face_up or player == 0 else None
@@ -1322,8 +1333,25 @@ class PlayableDuel:
             self.visual_events.append({"type": "deck_reveal", "player": player, "card": card,
                                        "keep_visible": True})
 
-    def decks_visible_card(self, code):
+    def catalog_card(self, code):
         card = self.state.cards.get(code)
+        if card is None:
+            record = self.resources.cards.get(code)
+            if record is not None:
+                card = Card(code, record.attack, record.defense, record.level & 0xFF)
+        return card
+
+    def ensure_tracked_card(self, code):
+        # Actual native moves/draws may introduce script-created cards or
+        # alternate passcodes that were not in the initial deck lists.
+        if code and code not in self.state.cards:
+            card = self.catalog_card(code)
+            if card is None:
+                raise RuntimeError(f"Native engine returned unknown card {code}.")
+            self.state.cards[code] = card
+
+    def decks_visible_card(self, code):
+        card = self.catalog_card(code)
         return self.describe(card) if card is not None else None
 
     def conceal_hand(self, player):
@@ -1394,6 +1422,12 @@ class PlayableDuel:
                 raise RuntimeError("The engine requested a response without a prompt.")
             kind, body = batch[-1]
             player, actions = decode_prompt(kind, body, include_cancel=True)
+            if kind == SORT_CHAIN:
+                # The engine requires rank bytes for simultaneous effects.
+                # Preserve native order for both seats.
+                response = actions[0].response
+                self.core.respond(self.duel.handle, response, len(response))
+                continue
             if self.self_play:
                 # The human debug menu is never a legal AI policy choice.
                 actions = [action for action in actions
@@ -1603,6 +1637,9 @@ class PlayableDuel:
                                stolen_slots=tuple(m.slot for m in view.own if
                                    ((player,m.slot) in self.ai_stolen_slots or self.ai_capabilities.get(player*16+m.slot, 0) & 256)
                                    and self.duel.card_owner(player, LOCATION_MZONE, m.slot) == 1-player),
+                               equipped_control_slots=tuple(m.slot for m in view.own if
+                                   (player,m.slot) in self.ai_equipped_control_slots
+                                   and self.duel.card_owner(player, LOCATION_MZONE, m.slot) == 1-player),
                                opposing_deck_count=self.deck_sizes[1-player],
                                extra_cards=self.ai_extra_by_seat[player],
                                card_types=tuple((code, self.resources.cards[code].type) for code in self.state.cards),
@@ -1758,7 +1795,7 @@ class PlayableDuel:
             presented["card_name"] = self.resources.cards[action.code].name
         if choice.action == "debug_take_card":
             presented["card"] = (self.describe_grave_card(location[0], location[2])
-                                 if location[1] == LOCATION_GRAVE else self.describe(self.state.cards[action.code]))
+                                 if location[1] == LOCATION_GRAVE else self.decks_visible_card(action.code))
         if choice.action == "effect_target" and selection_hint == 502:
             presented["prompt_text"] = "Designate a monster that you wish to destroy."
         return presented

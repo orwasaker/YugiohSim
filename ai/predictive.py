@@ -13,6 +13,7 @@ EQUIPPED_CONTROL={45986603}
 CONTROL=TEMPORARY_CONTROL|EQUIPPED_CONTROL
 SWEEP={12580477,19613556,18144506,18144507}
 CHANGE_OF_HEART=4031928
+SOUL_EXCHANGE=68005187
 HEAVY_STORM=19613556
 MESMERIC_CONTROL=48642904
 PROBE_THRESHOLD=1000
@@ -366,7 +367,26 @@ def transitions(s,types):
         code=c.code
         if types.get(code,0)&4 and len(s.back)<5:
             yield ("set_spell_trap",code),replace(s,hand=remove(s.hand,c),back=s.back+(code,))
-        if code in REBORN and slot(s)!=None and (code!=70828912 or s.life>800):
+        if code==SOUL_EXCHANGE and s.normal and s.opp:
+            # Evaluate the complete tribute setup; battle is forfeited.
+            excluded=0x40|0x80|0x2000|0x800000|0x4000000|0x2000000
+            for target in s.opp:
+                for boss in set(s.hand):
+                    if boss.level<=4 or not types.get(boss.code,0)&1 or types.get(boss.code,0)&excluded:
+                        continue
+                    needed=1 if boss.level>=7 else 0
+                    for trib in combinations(s.own,needed):
+                        t=spend(s,c)
+                        t=replace(t,hand=remove(t.hand,boss),normal=False,battle=False,
+                                  own=tuple(m for m in t.own if m not in trib),
+                                  opp=remove(t.opp,target),
+                                  grave=t.grave+tuple(m.card for m in trib if m.card),
+                                  other_grave=t.other_grave+((target.card,) if target.card else ()),
+                                  temporary=tuple(i for i in t.temporary if all(m.slot!=i for m in trib)))
+                        for attack in (True,False):
+                            child=summon(t,boss,attack)
+                            if child:yield ("activate",code),child
+        elif code in REBORN and slot(s)!=None and (code!=70828912 or s.life>800):
             for target in set(s.grave+(s.other_grave if code!=70828912 else ())):
                 if not types.get(target.code,0)&1 or types.get(target.code,0)&0xC0:continue
                 t=spend(s,c)
@@ -425,7 +445,7 @@ def plan(view,choices,profile,width=16,depth=4,diagnostics=None):
     base=evaluate(root,profile); best={}
     # Passing is a real baseline. Every modeled root action is evaluated
     # against retaining its resources, including actions with no useful target.
-    modeled={c.code for c in root.hand if c.code in set(EQUIPS)|REBORN|CONTROL|SWEEP|{POLY,RITUAL,55144522,79571449,70368879,44763025,17375316,42829885}}
+    modeled={c.code for c in root.hand if c.code in set(EQUIPS)|REBORN|CONTROL|SWEEP|{POLY,RITUAL,SOUL_EXCHANGE,55144522,79571449,70368879,44763025,17375316,42829885}}
     activation_keys={key for key in allowed if key[0]=='activate' and key[1] in modeled}
     best.update({key:-5.0 for key in activation_keys})
     # Track alternatives that keep each particular resource in hand, so a

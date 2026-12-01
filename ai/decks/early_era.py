@@ -5,7 +5,7 @@ from ai.decks.yugi_set1 import score_choices as yugi
 from ai.early_effects import effect_score, monster_value, hand_value
 from ai.evaluation import strongest_attack, attack_power
 from ai.mass_removal import mass_removal_priority
-from ai.predictive import plan, initial, evaluate, equip_transition, battle_choice_values, harmful_borrowed_flip, CHANGE_OF_HEART, HEAVY_STORM, MESMERIC_CONTROL, EQUIPS, REBORN, CONTROL, POLY, RITUAL, BOARD, MESSAGES, TRAPS, FLIPS, FUSIONS
+from ai.predictive import plan, initial, evaluate, equip_transition, battle_choice_values, harmful_borrowed_flip, CHANGE_OF_HEART, HEAVY_STORM, MESMERIC_CONTROL, EQUIPS, REBORN, CONTROL, POLY, RITUAL, BOARD, MESSAGES, TRAPS, FLIPS, FUSIONS, material_sets, SOUL_EXCHANGE
 
 SEARCHERS={26202165,78010363,83011277,83011278,95178994,23401839,57617178}
 RECOVERY={31560081,28933734}
@@ -21,13 +21,60 @@ def utility(card,view,profile):
     typ=dict(view.card_types).get(card.code,0)
     if typ&6:score=max(score,35)
     if card.code in REBORN|CONTROL|REMOVAL|HAND_CONTROL:score=max(score,65)
-    if profile in ("kaiba_fusion","kaiba_blueeyes","kaiba_gensaku") and card.code in FUSION_MATERIALS|{POLY}:score+=25
+    if profile in ("kaiba_fusion","kaiba_blueeyes","kaiba_gensaku"):
+        score+=fusion_opportunity(card,view)
     if profile=="kaiba_jj" and card.code in {64631466,RITUAL,23401839,57617178}:score+=45
     if profile=="kaiba_j" and card.code in MESSAGES|{BOARD}:score+=60
     if profile=="kaiba_equip" and card.code in set(EQUIPS)|{93013676}:score+=25
     return score
 
-SOUL_EXCHANGE=68005187
+def fusion_opportunity(card,view):
+    if card.code not in FUSION_MATERIALS|{POLY}:
+        return 0
+    state=initial(view)
+    if card not in view.hand:
+        state=replace(state,hand=state.hand+(card,))
+    if not any(c.code==POLY for c in state.hand):
+        return 0
+    for fusion in state.extra:
+        recipe=FUSIONS.get(fusion.code)
+        if recipe and any(card.code==POLY or any(item[2]==card for item in group)
+                          for group in material_sets(state,recipe)):
+            return 25
+    return 0
+
+def search_value(card,v,profile):
+    score=utility(card,v,profile)
+    threat=strongest_attack(v.opposing)
+    own=strongest_attack(v.own)
+    if card.code==34124316 and len(v.opposing)>=2 and len(v.opposing)>len(v.own) and threat>own:
+        score+=65+10*(len(v.opposing)-len(v.own))
+    if card.code==54652250 and v.opposing and threat>own:
+        score+=30
+    if card.level<=4 and card.code not in FLIPS and v.normal_available and card.attack>threat:
+        score+=12
+    return score
+
+def revival_value(card,v):
+    threat=strongest_attack(v.opposing)
+    if not v.opposing and v.battle_available and attack_power(v.own)+card.attack>=v.opposing_life:
+        return 12000
+    if card.attack>=1500 or card.defense>=1800 or (threat>0 and card.attack>threat):
+        return 65+max(card.attack,card.defense*.85)/100
+    if v.normal_available and any(h.level>4 and h.attack>max(threat,card.attack)
+                                  and dict(v.card_types).get(h.code,0)&1
+                                  and not dict(v.card_types).get(h.code,0)&(0x40|0x80|0x2000|0x800000|0x4000000|0x2000000)
+                                  and len(v.own)+1 >= (2 if h.level>=7 else 1)
+                                  for h in v.hand):
+        return 55
+    if not v.own and v.opposing and attack_power(v.opposing)>=v.life:
+        return 48
+    return -1000
+
+def revival_candidates(v,code):
+    types=dict(v.card_types)
+    grave=v.own_grave if code==70828912 else v.own_grave+v.opposing_grave
+    return tuple(c for c in grave if types.get(c.code,0)&1)
 
 def soul_exchange_followups(v):
     """Conservative prerequisite check: one opposing tribute, no extra Normal Summon."""
@@ -82,7 +129,10 @@ def tactical(c,v,profile,mandatory):
             best=max(max(x.attack,x.defense) for x in own)
             opposing=max(max(x.attack,x.defense) for x in enemy)
             return 65+(best-opposing)/100+(25 if not v.own else 0)
-        if code in REBORN|CONTROL:return 60 if len(v.own)<5 else -50
+        if code in REBORN:
+            if len(v.own)>=5:return -1000
+            return max((revival_value(c,v) for c in revival_candidates(v,code)),default=-1000)
+        if code in CONTROL:return 60 if len(v.own)<5 else -50
         if code in {POLY,RITUAL}:return 20
         if code==MESMERIC_CONTROL:
             strong=max((m.card.attack for m in v.own if m.card and m.face_up and m.in_attack and not m.cannot_attack),default=0)
@@ -108,14 +158,21 @@ def tactical(c,v,profile,mandatory):
             if target:
                 return 20*(evaluate(equip_transition(state,v.effect_code,target,c.opposing_target),profile)-evaluate(state,profile))
         return (-80 if c.opposing_target else 40)+card.attack/100+(25 if code==93013676 else 0)
-    if a in ("search_card","grave_target") and card:
-        return utility(card,v,profile)+(card.attack/120 if a=="grave_target" else 0)
+    if a=="search_card" and card:
+        return search_value(card,v,profile)
+    if a=="grave_target" and card:
+        if v.effect_code in REBORN:
+            return revival_value(card,v)+max(card.attack,card.defense*.85)/120
+        return utility(card,v,profile)+card.attack/120
     if a in ("effect_target","select_toggle") and c.target_zone in (4,8):
         if v.effect_code in RECOVERY|SEARCHERS:return utility(card,v,profile)
         if c.opposing_target:return 50+monster_value(card)
         return -utility(card,v,profile)
+    if a=="tribute" and c.opposing_target:
+        return 100+max(card.attack,card.defense)/100 if card else 115
     if a in ("select_toggle","tribute","discard") and not c.opposing_target:
-        return -utility(card,v,profile)+(100 if c.slot in v.stolen_slots and a=="tribute" else 0)
+        return -utility(card,v,profile)+(100 if c.slot in v.stolen_slots+v.equipped_control_slots and a=="tribute" else 0)
+    if a=="main_phase_2":return 0.1
     if a=="finish_selection":return 100
     if a=="unselect_toggle":return -100
     if a=="yes":return 30 if c.source_code in SEARCHERS|RECOVERY|FLIPS else (10 if mandatory else -5)
@@ -161,7 +218,23 @@ def score_choices(view,choices,profile,planning=False,diagnostics=None):
         # A legal native summon using an external tribute is the payoff of
         # the setup spell, even when our own monster count alone is insufficient.
         if c.action in ("normal_summon","set_monster") and c.card and c.card.level>4 and view.extra_tribute_slots:
-            parts["consume_external_tribute"]=110 if c.action=="normal_summon" else 85
+            remaining=sorted((m.card.attack for m in view.opposing if m.card and m.in_attack and m.slot not in view.extra_tribute_slots),reverse=True)
+            threat=remaining[0] if remaining else 0
+            prefer_defense=c.card.defense>c.card.attack and threat>=c.card.attack
+            parts={"consume_external_tribute":110,
+                   "external_tribute_position":35 if (c.action=="set_monster")==prefer_defense else 0,
+                   "summon_strength":max(c.card.attack,c.card.defense*.9)/100}
+        if c.action in ("normal_summon","set_monster") and c.card and c.card.level>4 and view.equipped_control_slots:
+            required=2 if c.card.level>=7 else 1
+            if len(view.own)>=required:
+                borrowed=[m for m in view.own if m.slot in view.equipped_control_slots and m.card]
+                if borrowed:
+                    if view.battle_available and any(m.face_up and m.in_attack and not m.cannot_attack for m in borrowed):
+                        parts["preserve_borrowed_attacks"]=-65
+                    elif not view.battle_available and c.action=="normal_summon" and c.card.attack>=strongest_attack(view.own):
+                        parts["convert_equipped_control"]=65
+        if c.action=="activate" and key[1] in REBORN and special is not None and special<=-1000:
+            parts={"conserve_revival_no_payoff":-10000}
         if c.action=="activate" and key[1]==22046459:
             # Megamorph is not a permanent boost: inflicting damage can
             # immediately reverse the LP comparison and halve the monster.
@@ -191,7 +264,7 @@ def score_choices(view,choices,profile,planning=False,diagnostics=None):
                 continue
             parts={"no_feasible_followup":-10000}
         if c.action=="discard_group":parts={"discard":-sum(utility(view.hand[i],view,profile) for i in c.slots)}
-        if c.action=="tribute_group":parts={"tribute":sum(100 if m.slot in view.stolen_slots else -utility(m.card,view,profile) for m in view.own if m.slot in c.slots)}
+        if c.action=="tribute_group":parts={"tribute":sum(100 if m.slot in view.stolen_slots+view.equipped_control_slots else -utility(m.card,view,profile) for m in view.own if m.slot in c.slots)}
         if c.action=="effect_group":parts={"cost":-sum(utility(m.card,view,profile) for m in view.own if m.slot in c.slots)}
         # Shared mass-removal policy takes precedence over ordinary development.
         mass_priority = mass_removal_priority(c,view)

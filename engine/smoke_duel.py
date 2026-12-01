@@ -18,6 +18,7 @@ SELECT_OPTION = 14
 SELECT_CARD, CHAIN, PLACE = 15, 16, 18
 SELECT_POSITION = 19
 TRIBUTE = 20
+SORT_CHAIN = 21
 SELECT_SUM = 23
 SORT_CARD = 25
 SELECT_UNSELECT = 26
@@ -283,6 +284,14 @@ def decode_prompt(kind, body, *, include_cancel=False):
             choices.append(Action("finish_selection", pack("<i", -1), variable_selection=minimum < maximum))
         elif include_cancel and cancelable:
             choices.append(Action("cancel_selection", pack("<i", -1)))
+    elif kind == SORT_CHAIN:
+        # Simultaneous mandatory effects, including multiple attack costs.
+        entries = cursor.entries("IBII")
+        if not entries or len(entries) > 127:
+            raise RuntimeError("Unsupported simultaneous-effect ordering prompt.")
+        choices = [Action("sort_chain", bytes(range(len(entries))),
+                          targets=tuple(tuple(entry[1:4]) for entry in entries),
+                          candidate_codes=tuple(entry[0] for entry in entries))]
     elif kind == SORT_CARD:
         entries = cursor.entries("IBII")
         if not entries or len(entries) > 127 or any(location != LOCATION_DECK for _, _, location, _ in entries):

@@ -63,6 +63,7 @@ class Observation:
     original_attacks: tuple[tuple[int, int], ...] = ()
     attack_lock_sources: tuple[tuple[bool, int, int], ...] = ()
     battle_ready_slots: tuple[int, ...] | None = None
+    equipped_control_slots: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)

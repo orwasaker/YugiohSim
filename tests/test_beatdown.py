@@ -5,10 +5,24 @@ import unittest
 from ai.decks.beatdown import HANE_HANE, MAN_EATER_BUG, score_choices
 from ai.observation import Card, Choice, Monster, Observation
 from engine.beatdown_match import FLIP_SUMMONING, NormalMonsterState, POS_CHANGE, scoped_choices
-from engine.smoke_duel import Action, TRIBUTE, decode_prompt
+from engine.smoke_duel import Action, TRIBUTE, SORT_CHAIN, decode_prompt, action_response
 
 
 class BeatdownTests(unittest.TestCase):
+    def test_native_sort_chain_from_failed_batch(self):
+        body=bytes.fromhex("00020000002fc8ff000108000000000000002fc8ff00010800000001000000")
+        player,actions=decode_prompt(SORT_CHAIN,body)
+        self.assertEqual(player,0)
+        self.assertEqual(actions[0].candidate_codes,(16762927,16762927))
+        self.assertEqual(actions[0].targets,((1,8,0),(1,8,1)))
+        self.assertEqual(action_response(actions[0]),b"\x00\x01")
+
+    def test_main_phase_two_before_end(self):
+        view=Observation((),(),(),0,8000,8000,3)
+        main2=Choice(0,"main_phase_2")
+        end=Choice(1,"end_phase")
+        self.assertEqual(max(score_choices(view,(main2,end)),key=lambda x:x.score).choice,main2)
+
     def test_confirmed_set_identity_is_viewer_scoped_and_expires_on_shuffle(self):
         card=Card(10,500,2000)
         state=NormalMonsterState({10:card})
