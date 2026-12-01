@@ -1942,7 +1942,7 @@ func refresh_equip_stats(event: Dictionary, board: Array) -> void:
 	else:
 		pending_equip_stat_keys[equip_key] = remaining
 	if event.has("post_equip_stats"):
-		apply_live_stat_event(event.post_equip_stats, false, true)
+		apply_live_stat_event(event.post_equip_stats)
 		return
 	if remaining > 0:
 		return
@@ -2429,11 +2429,11 @@ func stat_caption_matches(caption: DuelStats, card: Dictionary) -> bool:
 	return caption.card_id == int(card.id) and caption.attack.to_int() == int(card.attack) and caption.defense.to_int() == int(card.defense) and caption.base_attack == stat_base(card, "attack") and caption.base_defense == stat_base(card, "defense")
 
 
-func apply_live_stat_event(event: Dictionary, wait_for_finish := false, after_equip := false) -> void:
+func apply_live_stat_event(event: Dictionary, wait_for_finish := false) -> void:
+	# The engine has already attached equip-related early telemetry to the
+	# equip landing. Independent effects must still play at their own timing.
 	var seat := int(event.player)
 	var key := stat_zone_key(seat, int(event.slot))
-	if pending_equip_stat_keys.has(key) and not after_equip:
-		return
 	var caption := stat_caption(key)
 	if not is_instance_valid(caption) or not caption.visible or caption.card_id != int(event.card_id):
 		return
