@@ -50,9 +50,11 @@ class State:
     types: tuple=()
     original_attacks: tuple=()
     position_locks: tuple=()
+    equips: tuple=()
+    external_tributes: tuple=()
 
 def initial(v):
-    return State(v.hand,v.own,v.opposing,v.own_grave,v.opposing_grave,v.own_backrow,v.opposing_backrow,v.normal_available,v.life,v.opposing_life,v.deck_count,v.opposing_deck_count,v.opposing_hand_count,v.extra_cards,v.stolen_slots,battle=v.battle_available,types=v.card_types,original_attacks=v.original_attacks,position_locks=v.position_locks)
+    return State(v.hand,v.own,v.opposing,v.own_grave,v.opposing_grave,v.own_backrow,v.opposing_backrow,v.normal_available,v.life,v.opposing_life,v.deck_count,v.opposing_deck_count,v.opposing_hand_count,v.extra_cards,v.stolen_slots,battle=v.battle_available,types=v.card_types,original_attacks=v.original_attacks,position_locks=v.position_locks,equips=v.equip_links,external_tributes=v.extra_tribute_slots)
 
 def remove(seq,item):
     a=list(seq); a.remove(item); return tuple(a)
@@ -75,12 +77,31 @@ def material_sets(s,recipe):
         if sum(missing.values())<=1 and (not missing or any(x[2].code==SUB for x in group)):
             yield group
 
+def remove_field(s, own_slots=(), enemy_slots=()):
+    """Remove bodies and the equipment actually attached to those bodies."""
+    own_slots, enemy_slots = set(own_slots), set(enemy_slots)
+    back, other_back = list(s.back), list(s.other_back)
+    links = []
+    for source_enemy,target_enemy,slot,code in s.equips:
+        if slot in (enemy_slots if target_enemy else own_slots):
+            row = other_back if source_enemy else back
+            if code in row:
+                row.remove(code)
+        else:
+            links.append((source_enemy,target_enemy,slot,code))
+    return replace(s,own=tuple(m for m in s.own if m.slot not in own_slots),
+                   opp=tuple(m for m in s.opp if m.slot not in enemy_slots),
+                   back=tuple(back),other_back=tuple(other_back),equips=tuple(links),
+                   temporary=tuple(i for i in s.temporary if i not in own_slots),
+                   position_locks=tuple(i for i in s.position_locks if i not in own_slots),
+                   external_tributes=tuple(i for i in s.external_tributes if i not in enemy_slots))
+
 def material_spend(s,group):
-    h=list(s.hand); own=s.own
+    h=list(s.hand)
     for where,i,c in sorted(group,key=lambda x:x[1],reverse=True):
         if where=="h":h.pop(i)
-        else:own=tuple(m for m in own if m.slot!=i)
-    return replace(s,hand=tuple(h),own=own,grave=s.grave+tuple(x[2] for x in group))
+    t=remove_field(s,tuple(i for where,i,c in group if where=="f"))
+    return replace(t,hand=tuple(h),grave=t.grave+tuple(x[2] for x in group))
 
 def reserve_value(c, types, profile):
     """Value retained options, not just the number of cards in hand."""
@@ -140,8 +161,30 @@ def harmful_borrowed_flip(card, opposing, hand_count, enemy_hand):
     return card.code in {54652250,7089711} and not opposing
 
 
-def attack_step(own, opp, life, enemy_life, attacker, target):
+def morph_targets(s):
+    originals=dict(s.original_attacks)
+    result=[]
+    for _,enemy,slot,code in s.equips:
+        if code!=22046459:
+            continue
+        m=next((m for m in (s.opp if enemy else s.own) if m.slot==slot and m.card),None)
+        if m is not None:
+            result.append((enemy,slot,originals.get(m.card.code,m.card.attack)))
+    return tuple(sorted(set(result)))
+
+def morph_adjust(row, enemy, morphs, old_life, old_enemy, life, enemy_life):
+    """Update Megamorph when the LP comparison changes during a battle."""
+    def boost(original, low, high):
+        return original if low<high else -(original-original//2) if low>high else 0
+    updates={slot:boost(original,enemy_life if enemy else life,life if enemy else enemy_life)
+                  -boost(original,old_enemy if enemy else old_life,old_life if enemy else old_enemy)
+             for target_enemy,slot,original in morphs if target_enemy==enemy}
+    return tuple(replace(m,card=replace(m.card,attack=max(0,m.card.attack+updates[m.slot])))
+                 if m.card and updates.get(m.slot,0) else m for m in row)
+
+def attack_step(own, opp, life, enemy_life, attacker, target, morphs=()):
     """Public-info, ordinary single attack. Never a native response."""
+    old_life,old_enemy=life,enemy_life
     atk = stat(attacker, True)
     lost = removed = False
     gain = 0.0
@@ -168,6 +211,9 @@ def attack_step(own, opp, life, enemy_life, attacker, target):
         if lost:
             own = remove(own, attacker)
             gain -= combat_value(attacker)
+    if morphs:
+        own=morph_adjust(own,False,morphs,old_life,old_enemy,life,enemy_life)
+        opp=morph_adjust(opp,True,morphs,old_life,old_enemy,life,enemy_life)
     return BattleResult(own, opp, life, enemy_life, gain,
                         ((attacker.slot, target.slot if target is not None else None),))
 
@@ -181,7 +227,7 @@ def possible_targets(attacker, defenders):
 
 
 @lru_cache(maxsize=16384)
-def battle_rollout(own, opp, life, enemy_life, ready):
+def battle_rollout(own, opp, life, enemy_life, ready, morphs=()):
     """Search attack order, target order and stopping, with each slot used once.
 
     Five monster zones bound the depth. Memoization merges equivalent attack
@@ -197,13 +243,13 @@ def battle_rollout(own, opp, life, enemy_life, ready):
         for target in possible_targets(attacker, opp):
             if unknown_set(target) and stat(attacker,True)<=PROBE_THRESHOLD:
                 continue
-            step = attack_step(own, opp, life, enemy_life, attacker, target)
+            step = attack_step(own, opp, life, enemy_life, attacker, target,morphs)
             if step.life <= 0:
                 continue
             if step.own == own and step.opp == opp and step.life == life and step.enemy_life == enemy_life:
                 continue
             rest = battle_rollout(step.own, step.opp, step.life, step.enemy_life,
-                                  tuple(i for i in ready if i != attacker.slot))
+                                  tuple(i for i in ready if i != attacker.slot),morphs)
             result = replace(rest, gain=step.gain+rest.gain, moves=step.moves+rest.moves)
             score = battle_reward(result, life, enemy_life)
             if score > best_score + 1e-8:
@@ -214,6 +260,9 @@ def battle_rollout(own, opp, life, enemy_life, ready):
 def ready_slots(own):
     return tuple(m.slot for m in own if m.face_up and m.in_attack and not m.cannot_attack)
 
+
+def projected_battle(s):
+    return battle_rollout(s.own,s.opp,s.life,s.enemy_life,ready_slots(s.own),morph_targets(s))
 
 def battle_gain(attackers, defenders, life, enemy_life):
     result = battle_rollout(attackers, defenders, life, enemy_life, ready_slots(attackers))
@@ -229,7 +278,8 @@ def opponent_reply(s, defenders):
     variants.extend(tuple(replace(x,in_attack=False) if x==m else x for x in enemy)
                     for m in enemy if m.in_attack and not m.cannot_change_position)
     def reply_cost(row):
-        result = battle_rollout(row,s.own,s.enemy_life,s.life,ready_slots(row))
+        result = battle_rollout(row,s.own,s.enemy_life,s.life,ready_slots(row),
+                                tuple((not enemy,slot,atk) for enemy,slot,atk in morph_targets(s)))
         pressure = battle_reward(result,s.enemy_life,s.life)
         if result.enemy_life <= 0:
             return 100.0
@@ -241,7 +291,9 @@ def opponent_reply(s, defenders):
 
 
 def after_battle(s, result):
-    return replace(s,own=result.own,opp=result.opp,life=result.life,enemy_life=result.enemy_life)
+    t=remove_field(s,tuple(m.slot for m in s.own if all(x.slot!=m.slot for x in result.own)),
+                   tuple(m.slot for m in s.opp if all(x.slot!=m.slot for x in result.opp)))
+    return replace(t,own=result.own,opp=result.opp,life=result.life,enemy_life=result.enemy_life)
 
 
 def outcome_value(s, result):
@@ -265,7 +317,7 @@ def battle_choice_values(view, choices):
     values = {}
     for c in choices:
         if c.action == "battle_phase":
-            result = battle_rollout(s.own,s.opp,s.life,s.enemy_life,ready_slots(s.own))
+            result = projected_battle(s)
             value=(outcome_value(s,result)-passing)*20 if result.moves else -.5
             if any(stat(m,True)>PROBE_THRESHOLD and
                    any(unknown_set(target) for target in possible_targets(m,s.opp))
@@ -293,9 +345,9 @@ def battle_choice_values(view, choices):
             if unknown_set(target) and stat(attacker,True)<=PROBE_THRESHOLD:
                 scores.append(-1000.0)
                 continue
-            step=attack_step(s.own,s.opp,s.life,s.enemy_life,attacker,target)
+            step=attack_step(s.own,s.opp,s.life,s.enemy_life,attacker,target,morph_targets(s))
             rest=battle_rollout(step.own,step.opp,step.life,step.enemy_life,
-                                tuple(i for i in ready if i!=attacker.slot))
+                                tuple(i for i in ready if i!=attacker.slot),morph_targets(s))
             result=replace(rest,gain=step.gain+rest.gain,moves=step.moves+rest.moves)
             value=(outcome_value(s,result)-passing)*20
             if unknown_set(target):
@@ -322,7 +374,7 @@ def evaluate(s,profile):
     excess=max(0,len(s.hand)+s.unknown_draws-6)
     score-=sum(sorted([reserve_value(c,types,profile) for c in s.hand]+[1.65]*s.unknown_draws)[:excess])
     passing=BattleResult(s.own,s.opp,s.life,s.enemy_life)
-    combat=battle_rollout(s.own,s.opp,s.life,s.enemy_life,ready_slots(s.own)) if s.battle else passing
+    combat=projected_battle(s) if s.battle else passing
     score+=max(outcome_value(s,passing),outcome_value(s,combat))
     # Small positioning term retains sensible development even on empty boards.
     score+=sum(stat(m,m.in_attack)/9000 for m in s.own)
@@ -343,6 +395,7 @@ def equip_transition(s,code,m,opposing=False):
     # Opponent can switch position or tribute the target; committed equips
     # have a modest exposure cost even when their immediate effect is useful.
     return replace(s,**{"opp" if opposing else "own":changed},
+                   equips=s.equips+((False,opposing,m.slot,code),),
                    risk=s.risk+(.25 if opposing else .1))
 
 def transitions(s,types):
@@ -355,11 +408,18 @@ def transitions(s,types):
         yield ('reposition',m.card.code),replace(s,own=tuple(changed if x==m else x for x in s.own),position_locks=tuple(sorted(set(s.position_locks)|{m.slot})))
     if s.normal:
         for c in sorted(set(s.hand),key=lambda c:c.code):
-            if not types.get(c.code,0)&1 or types.get(c.code,0)&0xC0:continue
+            if not types.get(c.code,0)&1 or types.get(c.code,0)&(0x40|0x80|0x2000|0x800000|0x4000000|0x2000000):continue
             n=0 if c.level<=4 else 1 if c.level<=6 else 2
-            if len(s.own)<n:continue
-            for trib in combinations(s.own,n):
-                t=replace(s,hand=remove(s.hand,c),own=tuple(m for m in s.own if m not in trib),normal=False,grave=s.grave+tuple(m.card for m in trib if m.card),temporary=tuple(i for i in s.temporary if all(m.slot!=i for m in trib)))
+            # A granted enemy tribute is a real option, not a controlled monster.
+            pool=tuple((False,m) for m in s.own)+tuple((True,m) for m in s.opp if m.slot in s.external_tributes)
+            for trib in combinations(pool,n):
+                own_slots=tuple(m.slot for enemy,m in trib if not enemy)
+                opp_slots=tuple(m.slot for enemy,m in trib if enemy)
+                if len(opp_slots)>1:continue
+                t=remove_field(s,own_slots,opp_slots)
+                t=replace(t,hand=remove(t.hand,c),normal=False,
+                          grave=t.grave+tuple(m.card for enemy,m in trib if not enemy and m.card),
+                          other_grave=t.other_grave+tuple(m.card for enemy,m in trib if enemy and m.card))
                 for atk in (True,False):
                     q=summon(t,c,atk)
                     if q:yield ("normal_summon" if atk else "set_monster",c.code),q
@@ -367,7 +427,7 @@ def transitions(s,types):
         code=c.code
         if types.get(code,0)&4 and len(s.back)<5:
             yield ("set_spell_trap",code),replace(s,hand=remove(s.hand,c),back=s.back+(code,))
-        if code==SOUL_EXCHANGE and s.normal and s.opp:
+        if code==SOUL_EXCHANGE and s.normal and s.opp and s.battle and not s.external_tributes:
             # Evaluate the complete tribute setup; battle is forfeited.
             excluded=0x40|0x80|0x2000|0x800000|0x4000000|0x2000000
             for target in s.opp:
@@ -376,22 +436,25 @@ def transitions(s,types):
                         continue
                     needed=1 if boss.level>=7 else 0
                     for trib in combinations(s.own,needed):
-                        t=spend(s,c)
+                        t=remove_field(spend(s,c),tuple(m.slot for m in trib),(target.slot,))
                         t=replace(t,hand=remove(t.hand,boss),normal=False,battle=False,
-                                  own=tuple(m for m in t.own if m not in trib),
-                                  opp=remove(t.opp,target),
                                   grave=t.grave+tuple(m.card for m in trib if m.card),
-                                  other_grave=t.other_grave+((target.card,) if target.card else ()),
-                                  temporary=tuple(i for i in t.temporary if all(m.slot!=i for m in trib)))
+                                  other_grave=t.other_grave+((target.card,) if target.card else ()))
                         for attack in (True,False):
                             child=summon(t,boss,attack)
                             if child:yield ("activate",code),child
         elif code in REBORN and slot(s)!=None and (code!=70828912 or s.life>800):
-            for target in set(s.grave+(s.other_grave if code!=70828912 else ())):
-                if not types.get(target.code,0)&1 or types.get(target.code,0)&0xC0:continue
-                t=spend(s,c)
-                t=replace(t,grave=remove(t.grave,target) if target in s.grave else t.grave,other_grave=remove(t.other_grave,target) if target not in s.grave else t.other_grave,life=t.life-(800 if code==70828912 else 0))
-                yield ("activate",code),summon(t,target)
+            for enemy,grave in ((False,s.grave),(True,s.other_grave if code!=70828912 else ())):
+                for target in sorted(set(grave),key=lambda c:c.code):
+                    if not types.get(target.code,0)&1 or types.get(target.code,0)&(0x40|0x80|0x2000|0x800000|0x4000000|0x2000000):continue
+                    t=spend(s,c)
+                    t=replace(t,grave=remove(t.grave,target) if not enemy else t.grave,other_grave=remove(t.other_grave,target) if enemy else t.other_grave,life=t.life-(800 if code==70828912 else 0))
+                    child=summon(t,target)
+                    if child:
+                        if code==70828912:
+                            child=replace(child,grave=remove(child.grave,c),back=child.back+(code,),
+                                          equips=child.equips+((False,False,slot(s),code),))
+                        yield ("activate",code),child
         elif code in CONTROL and slot(s)!=None:
             for m in s.opp:
                 if not m.card and code!=CHANGE_OF_HEART:continue
@@ -402,7 +465,11 @@ def transitions(s,types):
                 if code==87910978:
                     if t.life<=800 or not m.face_up:continue
                     t=replace(t,life=t.life-800)
-                t=replace(t,opp=remove(t.opp,m),own=t.own+(replace(m,slot=i,protected_against=()),),temporary=t.temporary+((i,) if code in TEMPORARY_CONTROL else ()))
+                links=tuple((source,False,i,ec) if enemy and target_slot==m.slot else (source,enemy,target_slot,ec)
+                            for source,enemy,target_slot,ec in t.equips)
+                if code in EQUIPPED_CONTROL:links+=((False,False,i,code),)
+                t=replace(t,opp=remove(t.opp,m),own=t.own+(replace(m,slot=i,protected_against=()),),equips=links,
+                          temporary=t.temporary+((i,) if code in TEMPORARY_CONTROL else ()))
                 yield ("activate",code),t
         elif code in EQUIPS and len(s.back)<5:
             committed=replace(s,hand=remove(s.hand,c),back=s.back+(code,))
@@ -427,9 +494,35 @@ def transitions(s,types):
                     q=summon(t,r)
                     if q:yield ("activate",code),q
         elif code==12580477 and s.opp:
-            yield ("activate",code),replace(spend(s,c),opp=())
+            yield ("activate",code),remove_field(spend(s,c),enemy_slots=tuple(m.slot for m in s.opp if not m.effect_protection))
         elif code in SWEEP and code!=12580477 and s.other_back:
-            yield ("activate",code),replace(spend(s,c),other_back=(),back=() if code==19613556 else s.back)
+            # Do not project stale equipped ATK after destroying the equip.
+            # Ordinary printed stats are a conservative approximation here.
+            cleared=tuple(link for link in s.equips if link[0] or code==19613556)
+            originals=dict(s.original_attacks)
+            def restore(row,enemy):
+                affected={i for _,target,i,ec in cleared if target==enemy and ec in EQUIPS}
+                return tuple(replace(m,card=replace(m.card,attack=originals.get(m.card.code,m.card.attack)))
+                             if m.card and m.slot in affected else m for m in row)
+            # If a sweep breaks a control/revival equip, its monster may
+            # leave the field. Avoid treating this as a proven lethal line.
+            t=spend(s,c)
+            t=replace(t,other_back=(),back=() if code==19613556 else s.back,
+                      own=restore(t.own,False),opp=restore(t.opp,True),
+                      equips=tuple(link for link in t.equips if link not in cleared))
+            for source,enemy,i,ec in cleared:
+                if ec==70828912:
+                    t=remove_field(t,() if enemy else (i,),(i,) if enemy else ())
+                elif ec==45986603:
+                    row=t.opp if enemy else t.own
+                    m=next((m for m in row if m.slot==i),None)
+                    if m:
+                        dest=t.own if enemy else t.opp
+                        new_slot=next((j for j in range(5) if all(x.slot!=j for x in dest)),None)
+                        t=remove_field(t,() if enemy else (i,),(i,) if enemy else ())
+                        if new_slot is not None:
+                            t=replace(t,**{"own" if enemy else "opp":dest+(replace(m,slot=new_slot,protected_against=()),)})
+            yield ("activate",code),t
         elif code in (55144522,79571449,70368879):
             n=3 if code==79571449 else 2 if code==55144522 else 1
             if s.deck>=n:
@@ -439,35 +532,105 @@ def transitions(s,types):
             if s.life>cost:
                 yield ("activate",code),replace(spend(s,c),enemy_hand=max(0,s.enemy_hand-(2 if code==44763025 else 1)),life=s.life-cost)
 
+class PlanScores(dict):
+    """Relative resource gains plus independently ranked actual terminal outcomes."""
+    def __init__(self):
+        super().__init__()
+        self.outcomes={}
+
+
+def action_intent(before, after, key):
+    """Describe only the concrete native sub-choice of a modeled first action."""
+    action,code=key
+    old_own={m.slot:m for m in before.own}
+    new_own={m.slot:m for m in after.own}
+    removed=tuple(m.slot for m in before.own if m.slot not in new_own or
+                  new_own[m.slot].card!=m.card)
+    removed_enemy=tuple(m.slot for m in before.opp if all(x.slot!=m.slot for x in after.opp))
+    if action in ("normal_summon","set_monster"):
+        # A summoned monster can reuse one of the tribute slots.
+        # The newly summoned slot is explicitly locked by summon().
+        if code in [m.card.code for m in before.own if m.card]:
+            # Same-code replacement is ambiguous; leave native tribute ranking.
+            return {}
+        return {"role":"tribute","slots":removed,"enemy_slots":removed_enemy}
+    if action=="activate" and code in REBORN:
+        own=Counter(c.code for c in before.grave)-Counter(c.code for c in after.grave)
+        enemy=Counter(c.code for c in before.other_grave)-Counter(c.code for c in after.other_grave)
+        for opposing,counts in ((False,own),(True,enemy)):
+            if counts:
+                return {"role":"revive","code":min(counts),"opposing":opposing}
+    if action=="activate" and code in EQUIPS:
+        if after.equips:
+            _,enemy,slot,ec=after.equips[-1]
+            if ec==code:return {"role":"equip","slot":slot,"opposing":enemy}
+    if action=="activate" and code in CONTROL|{SOUL_EXCHANGE} and len(removed_enemy)==1:
+        return {"role":"control","slot":removed_enemy[0],"opposing":True}
+    return {}
+
+
+def intent_matches(choice, intent):
+    role=intent.get("role")
+    if role=="revive":
+        return choice.action=="grave_target" and choice.card is not None and choice.card.code==intent["code"] and choice.opposing_target==intent["opposing"]
+    if role=="equip":
+        return choice.action=="equip_target" and choice.slot==intent["slot"] and choice.opposing_target==intent["opposing"]
+    if role=="control":
+        return choice.action in ("effect_target","select_toggle") and choice.target_zone==4 and choice.opposing_target and choice.slot==intent["slot"]
+    if role=="tribute":
+        if choice.action=="tribute_group":
+            return not intent.get("enemy_slots") and set(choice.slots)==set(intent["slots"])
+        if choice.action=="tribute":
+            return choice.slot in intent["enemy_slots" if choice.opposing_target else "slots"]
+    return False
+
+
 def plan(view,choices,profile,width=16,depth=4,diagnostics=None):
     root=initial(view); types=dict(view.card_types)
+    # Native legal actions are authoritative. In particular, Main Phase 1
+    # does not by itself establish the right to conduct a Battle Phase.
     allowed={(c.action,c.card.code if c.card else c.source_code) for c in choices}
-    base=evaluate(root,profile); best={}
-    # Passing is a real baseline. Every modeled root action is evaluated
-    # against retaining its resources, including actions with no useful target.
+    base=evaluate(root,profile); best=PlanScores()
     modeled={c.code for c in root.hand if c.code in set(EQUIPS)|REBORN|CONTROL|SWEEP|{POLY,RITUAL,SOUL_EXCHANGE,55144522,79571449,70368879,44763025,17375316,42829885}}
     activation_keys={key for key in allowed if key[0]=='activate' and key[1] in modeled}
     best.update({key:-5.0 for key in activation_keys})
-    # Track alternatives that keep each particular resource in hand, so a
-    # good follow-up summon cannot by itself justify an unnecessary spell.
     retained={key:0.0 for key in activation_keys}
     spent_best={key:float('-inf') for key in activation_keys}
     root_counts=Counter(c.code for c in root.hand)
     paths={}; spent_paths={}; retained_paths={}
-    frontier=[(root,None,())]
+    frontier=[(root,None,(),{},0)]
+    def terminal(state,score,length,intent,uncertain):
+        battle=projected_battle(state) if state.battle else BattleResult(state.own,state.opp,state.life,state.enemy_life)
+        unknown=uncertain or any(unknown_set(m) and any(target==m.slot for _,target in battle.moves) for m in state.opp)
+        return {"lethal":battle.enemy_life<=0 and battle.life>0,"uncertain":bool(unknown),
+                "length":length,"remaining_lp":battle.enemy_life,"own_lp":battle.life,
+                "gain":score,"intent":intent,"battle_attacks":battle.moves}
+    def rank(outcome):
+        if outcome["lethal"]:
+            return (2 if not outcome["uncertain"] else 1,-outcome["length"],outcome["gain"])
+        return (0,0,outcome["gain"])
+    if ("battle_phase",0) in allowed and root.battle:
+        best.outcomes["battle_phase",0]=terminal(root,0,0,{},False)
     for level in range(depth):
         next_nodes=[]
-        for state,first,history in frontier:
+        for state,first,history,first_intent,uncertain in frontier:
             for key,child in transitions(state,types):
                 if child is None or (first is None and key not in allowed):continue
+                # Do not use cards the engine currently forbids at the root.
                 origin=first or key
+                intent=first_intent if first is not None else action_intent(state,child,key)
+                # Unknown flip effects and unknown sets are never facts.
+                # A known battle-destroyed monster with a triggered effect may
+                # still alter the plan; native resolutions always replan.
                 score=evaluate(child,profile)-base-.12*level
+                outcome=terminal(child,score,level+1,intent,uncertain)
+                old=best.outcomes.get(origin)
+                if old is None or rank(outcome)>rank(old):
+                    best.outcomes[origin]=outcome
                 if diagnostics is not None:
-                    step={"action":key[0], "code":key[1], "own_after":[{"slot":m.slot,"code":m.card.code if m.card else None,"attack":m.card.attack if m.card else None,"defense":m.card.defense if m.card else None,"in_attack":m.in_attack,"face_up":m.face_up} for m in child.own], "opposing_after":[{"slot":m.slot,"code":m.card.code if m.card else None,"attack":m.card.attack if m.card else None,"in_attack":m.in_attack,"face_up":m.face_up} for m in child.opp], "life":child.life,"opposing_life":child.enemy_life,"evaluation_gain":score}
+                    step={"action":key[0],"code":key[1],"own_after":[{"slot":m.slot,"code":m.card.code if m.card else None,"attack":m.card.attack if m.card else None,"defense":m.card.defense if m.card else None,"in_attack":m.in_attack,"face_up":m.face_up} for m in child.own],"opposing_after":[{"slot":m.slot,"code":m.card.code if m.card else None,"attack":m.card.attack if m.card else None,"in_attack":m.in_attack,"face_up":m.face_up} for m in child.opp],"life":child.life,"opposing_life":child.enemy_life,"evaluation_gain":score}
                     if child.battle:
-                        battle=battle_rollout(child.own,child.opp,child.life,child.enemy_life,ready_slots(child.own))
-                        step["battle_preview"]={"attacks":battle.moves,"life":battle.life,"opposing_life":battle.enemy_life,
-                            "estimated_unknown_targets":any(unknown_set(m) and any(target==m.slot for _,target in battle.moves) for m in child.opp)}
+                        step["battle_preview"]={"attacks":outcome["battle_attacks"],"life":outcome["own_lp"],"opposing_life":outcome["remaining_lp"],"estimated_unknown_targets":outcome["uncertain"]}
                     history_next=history+(step,)
                     if score>best.get(origin,-1000):paths[origin]=history_next
                 else:history_next=()
@@ -480,13 +643,17 @@ def plan(view,choices,profile,width=16,depth=4,diagnostics=None):
                     elif origin==activation:
                         if diagnostics is not None and score>spent_best[activation]:spent_paths[activation]=history_next
                         spent_best[activation]=max(spent_best[activation],score)
-                next_nodes.append((score,child,origin,history_next))
+                next_nodes.append((rank(outcome),child,origin,history_next,intent,uncertain))
         next_nodes.sort(key=lambda x:x[0],reverse=True)
-        seen=set();frontier=[]
-        for _,child,origin,history in next_nodes:
+        seen=set();frontier=[];origins=set()
+        # Keep diversity across first actions so one attractive spell cannot
+        # crowd out all alternate orderings before their payoff is visible.
+        for _,child,origin,history,intent,uncertain in next_nodes:
             if (child,origin) in seen:continue
-            seen.add((child,origin));frontier.append((child,origin,history))
-            if len(frontier)>=width:break
+            if len(frontier)>=width and origin in origins:continue
+            seen.add((child,origin));origins.add(origin)
+            frontier.append((child,origin,history,intent,uncertain))
+            if len(frontier)>=width*2:break
         if not frontier:break
     for activation in activation_keys:
         best[activation]=max(-10.0,spent_best[activation]-retained[activation])
@@ -495,5 +662,8 @@ def plan(view,choices,profile,width=16,depth=4,diagnostics=None):
             record={"gain":gain,"sequence":spent_paths.get(key,()) if key in activation_keys else paths.get(key,())}
             if key in activation_keys:
                 record.update(retain_sequence=retained_paths.get(key,()),retain_gain=retained[key],spend_gain=spent_best[key] if spent_best[key]!=float('-inf') else None)
+            if key in best.outcomes:record["outcome"]=best.outcomes[key]
             diagnostics[key]=record
+        if ("battle_phase",0) in best.outcomes:
+            diagnostics["battle_phase",0]={"gain":0,"sequence":(),"outcome":best.outcomes["battle_phase",0]}
     return best

@@ -183,11 +183,12 @@ def tactical(c,v,profile,mandatory):
     if a=="no":return 0
     return None
 
-def score_choices(view,choices,profile,planning=False,diagnostics=None):
+def score_choices(view,choices,profile,planning=False,diagnostics=None,plan_intents=None):
     base={s.choice.index:s for s in (yugi(view,choices) if profile=="yugi_cpu01" else combat(view,choices))}
     voluntary={"end_phase","battle_phase","main_phase_2","pass_chain","no","cancel_selection"}
     mandatory=not any(c.action in voluntary for c in choices)
     predictions=plan(view,choices,profile,diagnostics=diagnostics) if planning else {}
+    outcomes=getattr(predictions,"outcomes",{})
     battle_values=battle_choice_values(view,choices) if any(c.action in ('battle_phase','attack','attack_target') for c in choices) else {}
     result=[]
     for c in choices:
@@ -202,11 +203,9 @@ def score_choices(view,choices,profile,planning=False,diagnostics=None):
         if key in predictions:
             gain=predictions[key]
             if c.action=="activate":
-                # A modeled optional activation must earn its cost against
-                # waiting; legacy heuristics cannot force a negative-value play.
-                parts["predicted_sequence"]=max(-30,min(100,gain*24-2))
+                parts["predicted_sequence"]=max(-120,min(120,gain*24-2))
             else:
-                parts["predicted_sequence"]=max(-30,min(80,gain*7))
+                parts["predicted_sequence"]=max(-120,min(160,gain*12))
         if c.action == 'reposition' and c.card and any(m.slot==c.slot and not m.face_up for m in view.own) and view.life<view.opposing_life and any(h.code==22046459 for h in view.hand) and c.card.attack*2>strongest_attack(view.opposing):
             parts['prepare_megamorph']=35
         if c.action in ("normal_summon","set_monster") and c.card and c.card.level>4 and view.stolen_slots:
@@ -268,7 +267,13 @@ def score_choices(view,choices,profile,planning=False,diagnostics=None):
                 continue
             parts={"no_feasible_followup":-10000}
         if c.action=="discard_group":parts={"discard":-sum(utility(view.hand[i],view,profile) for i in c.slots)}
-        if c.action=="tribute_group":parts={"tribute":sum(100 if m.slot in view.stolen_slots+view.equipped_control_slots else -utility(m.card,view,profile) for m in view.own if m.slot in c.slots)}
+        if c.action=="tribute_group":
+            parts={"tribute":sum(100 if m.slot in view.stolen_slots+view.equipped_control_slots else -utility(m.card,view,profile) for m in view.own if m.slot in c.slots),
+                   "equipment_lost":-15*sum(not source and not enemy and slot in c.slots and code not in {70828912,45986603}
+                                          for source,enemy,slot,code in view.equip_links)}
+        if c.action=="tribute" and not c.opposing_target and c.slot not in view.stolen_slots+view.equipped_control_slots:
+            parts["equipment_lost"]=-15*sum(not source and not enemy and slot==c.slot and code not in {70828912,45986603}
+                                            for source,enemy,slot,code in view.equip_links)
         if c.action=="effect_group":parts={"cost":-sum(utility(m.card,view,profile) for m in view.own if m.slot in c.slots)}
         # Shared mass-removal policy takes precedence over ordinary development.
         mass_priority = mass_removal_priority(c,view)
@@ -291,6 +296,26 @@ def score_choices(view,choices,profile,planning=False,diagnostics=None):
                     parts={"avoid_harmful_borrowed_flip":-10000}
                 elif view.battle_available and not borrowed.cannot_attack:
                     parts={"flip_borrowed_monster_for_extra_damage":15000}
+        # Use the terminal result, not a capped relative-value bonus, to
+        # compare winning sequences. Re-plan after every native resolution.
+        outcome=outcomes.get(key)
+        modeled_resource=key[1] in (set(EQUIPS)|REBORN|CONTROL|{POLY,RITUAL,SOUL_EXCHANGE})
+        if c.action=="activate" and modeled_resource and key in predictions and mass_priority is None:
+            if predictions[key]<=0:
+                parts={"retain_resource_predicted_no_gain":-10000}
+            elif outcome and not outcome["lethal"]:
+                # Positive payoff must still compete on actual gain, not
+                # on the old large activation constants.
+                parts={"predicted_resource_payoff":min(120, predictions[key]*24)}
+        if outcome and outcome["lethal"]:
+            # Immediate or shorter lethal beats spending extra cards. A line
+            # relying on an unknown set ranks below a known-board line.
+            # Preserve explicit mass-clear priority among winning lines.
+            lethal=1000000+(0 if outcome["uncertain"] else 10000)-1000*outcome["length"]
+            if mass_priority is not None:lethal+=2000
+            parts={"predicted_lethal":lethal,"terminal_value":max(-100,min(100,outcome["gain"]))}
+        if plan_intents is not None and outcome and outcome["intent"]:
+            plan_intents[c.index]=outcome["intent"]
         if parts:
             parts.update(capability_adjustments(c,view))
             if c.action == 'activate' and (c.card.code if c.card else c.source_code) in EQUIPS and not (key[1]==22046459 and view.life>view.opposing_life and any(m.face_up and m.card for m in view.opposing)) and not any(m.face_up and m.card and not m.cannot_attack for m in view.own):

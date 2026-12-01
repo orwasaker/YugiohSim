@@ -124,6 +124,60 @@ class BattlePlanningTests(unittest.TestCase):
         self.assertEqual(max(ranked,key=lambda x:x.score).choice,choice)
 
 
+class PlanHierarchyTests(unittest.TestCase):
+    def test_duel_88_summon_before_megamorph(self):
+        # Recorded public position at duel 88, turn 16, decision 58.
+        rat=Card(549481,500,2000,4)
+        tomato=Card(83011278,1400,1100,4)
+        boss=Card(89631139,3000,2500,8)
+        morph=Card(22046459,0,0,0)
+        poly=Card(24094653,0,0,0)
+        enemies=(Card(14898066,1900,1200,4),Card(68516705,1300,1550,4),
+                 Card(26202165,1000,600,3),Card(54912977,900,1400,3))
+        view=Observation((board(rat,attack=False),board(tomato,1)),
+            tuple(board(c,i) for i,c in enumerate(enemies)),(boss,poly,morph,poly),4,1600,3200,16,
+            normal_available=True,battle_available=True,position_locks=(1,),
+            own_backrow=(70828912,),equip_links=((False,False,1,70828912),),
+            card_types=((boss.code,17),(morph.code,0x40002),(poly.code,2),(rat.code,17),(tomato.code,33)),
+            original_attacks=((boss.code,3000),(tomato.code,1400),(rat.code,500)))
+        choices=(Choice(0,"normal_summon",boss),Choice(2,"reposition",rat,slot=0),
+                 Choice(3,"set_monster",boss),Choice(4,"activate",morph),Choice(5,"battle_phase"),END)
+        details={};intents={}
+        ranked=score_choices(view,choices,"kaiba_blueeyes",planning=True,diagnostics=details,plan_intents=intents)
+        self.assertEqual(max(ranked,key=lambda x:x.score).choice,choices[0])
+        self.assertTrue(details[("normal_summon",boss.code)]["outcome"]["lethal"])
+        self.assertFalse(details[("activate",morph.code)]["outcome"]["lethal"])
+        self.assertEqual(set(intents[0]["slots"]),{0,1})
+
+    def test_tribute_destroys_attached_equipment_only(self):
+        from ai.predictive import remove_field
+        view=replace(position((board(ATTACKER),board(WEAK,1))),
+                     own_backrow=(22046459,22046459,70828912),
+                     equip_links=((False,False,0,22046459),(False,False,1,22046459),(False,False,0,70828912)))
+        child=remove_field(initial(view),(0,))
+        self.assertEqual(child.back,(22046459,))
+        self.assertEqual(child.equips,((False,False,1,22046459),))
+
+    def test_megamorph_recalculates_between_attacks(self):
+        boss=Card(89631139,6000,2500,8)
+        small=Card(123,1500,1000,4)
+        view=replace(position((board(boss),board(small,1))),opposing=(),life=3000,opposing_life=7000,
+                     equip_links=((False,False,0,22046459),),original_attacks=((boss.code,3000),))
+        from ai.predictive import projected_battle
+        result=projected_battle(initial(view))
+        self.assertLessEqual(result.enemy_life,0)
+        # A boosted attacker who has already attacked is not allowed to attack again.
+        self.assertEqual(len(result.moves),2)
+
+    def test_negative_resource_plan_cannot_be_forced_by_tactical_bonus(self):
+        reborn=Card(83764718,0,0,0)
+        view=replace(position((board(ATTACKER),),hand=(reborn,),normal=False),own_grave=(WEAK,),
+                     card_types=((reborn.code,2),(WEAK.code,17)))
+        activation=Choice(0,"activate",reborn)
+        self.assertEqual(max(score_choices(view,(activation,END),"kaiba_fusion",planning=True),
+                             key=lambda x:x.score).choice,END)
+
+
 class PolicyTests(unittest.TestCase):
     def test_search_for_reset_when_outmatched(self):
         jar=Card(34124316,900,900)

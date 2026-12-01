@@ -146,6 +146,8 @@ class PlayableDuel:
                               self.decision_log)
         self.ai_stolen_slots = set()
         self.ai_equipped_control_slots = set()
+        self.ai_plan_intents = [{}, {}]
+        self.ai_battle_allowed = [False,False]
         orders, extra_decks, cards = make_decks(decks, resources, Random(seed))
         self.deck_orders = tuple(tuple(order) for order in orders)
         self.initial_extra_decks = tuple(tuple(order) for order in extra_decks)
@@ -1462,6 +1464,7 @@ class PlayableDuel:
                 continue
             if kind in (IDLE, BATTLE):
                 self.pending_tribute = False
+                self.ai_plan_intents[player] = {}
                 self.activating_code = None
                 self.special_summon_pending = False
                 self.summon_tribute_picks.clear()
@@ -1628,17 +1631,25 @@ class PlayableDuel:
             if self.is_ai(player):
                 # Query the public equip relationship as well as recorded moves:
                 # control can be applied on a later adjust, after chain resolution.
-                snatch_targets = {self.duel.equip_target(seat, slot)
-                                  for seat in (0, 1)
-                                  for slot, (code, face) in self.spells[seat].items()
-                                  if face and code == 45986603}
+                equip_links=[]
+                snatch_targets=set()
+                for seat in (0,1):
+                    for slot,(code,face) in self.spells[seat].items():
+                        if not face:continue
+                        target=self.duel.equip_target(seat,slot)
+                        if target is not None:
+                            equip_links.append((seat!=player,target[0]!=player,target[1],code))
+                            if code==45986603:snatch_targets.add(target)
+                if kind==IDLE:
+                    self.ai_battle_allowed[player]=any(choice.action=="battle_phase" for choice in choices)
                 view = replace(view, own_grave=tuple(self.state.graves[player]),
                                opposing_grave=tuple(self.state.graves[1-player]),
                                own_backrow=tuple(code for code, _ in self.spells[player].values()),
                                opposing_backrow=tuple(code if face else None for code, face in self.spells[1-player].values()),
                                effect_code=self.resolving_code or self.activating_code or 0,
                                normal_available=player not in self.normal_placements and self.turn_player == player,
-                               battle_available=self.turn_player == player and self.phase[0] == "main" and self.state.turn > 1,
+                               battle_available=self.turn_player == player and self.phase[0] == "main" and self.ai_battle_allowed[player],
+                               equip_links=tuple(sorted(equip_links)),
                                deck_count=self.deck_sizes[player],
                                races=tuple((code, self.resources.cards[code].race) for code in self.state.cards),
                                stolen_slots=tuple(m.slot for m in view.own if
@@ -1663,13 +1674,23 @@ class PlayableDuel:
                 profile = self.ai_profiles[player]
                 planning = kind == IDLE and (profile == YUGI_DECK_ID or profile in KAIBA_DECKS)
                 predictions = {} if self.detailed_ai_logs else None
+                plan_intents = {}
                 if self.ai_policies[player] == "beatdown":
                     planning = False
                     ranked = score_choices(view, choices)
                     if not ranked:
                         ranked = score_early(view, choices, profile, planning=False)
                 else:
-                    ranked = score_early(view, choices, profile, planning=planning, diagnostics=predictions)
+                    ranked = score_early(view, choices, profile, planning=planning, diagnostics=predictions,plan_intents=plan_intents)
+                    if not planning and self.ai_plan_intents[player]:
+                        from ai.predictive import intent_matches
+                        intent=self.ai_plan_intents[player]
+                        # Never force an illegal response. A vanished or
+                        # changed target simply falls back to native ranking.
+                        if (intent.get("role")=="tribute" and self.pending_tribute or
+                            intent.get("role")!="tribute" and view.effect_code==intent.get("source")):
+                            ranked=[replace(item,contributions={**item.contributions,"continue_predicted_plan":1000000})
+                                    if intent_matches(item.choice,intent) else item for item in ranked]
             else:
                 ranked = score_choices(view, choices)
             if not ranked:
@@ -1688,6 +1709,9 @@ class PlayableDuel:
             else:
                 best = max(ranked, key=lambda option: (option.score, -(option.choice.slot or 0))).choice
             if self.is_ai(player):
+                if planning:
+                    intent=plan_intents.get(best.index,{})
+                    self.ai_plan_intents[player]={**intent,"source":best.card.code if best.card else best.source_code} if intent else {}
                 self.decision_logs[player].record(view, choices, ranked, best, self.phase, kind, planning, self.resources, tribute_priority, predictions)
             if (not self.self_play and player == 1 and best.action == "tribute" and hint == RELEASE_SELECTION_HINT
                     and self.resolving_code == SHARE_THE_PAIN
