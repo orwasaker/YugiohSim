@@ -1,6 +1,6 @@
 """One human seat and one Beatdown seat, backed by the authoritative duel."""
 
-from collections import deque
+from collections import Counter, deque
 from pathlib import Path
 from random import Random
 from struct import iter_unpack, unpack, unpack_from
@@ -148,6 +148,7 @@ class PlayableDuel:
         self.ai_equipped_control_slots = set()
         self.ai_plan_intents = [{}, {}]
         self.ai_battle_allowed = [False,False]
+        self.forced_prompt_counts = Counter()
         orders, extra_decks, cards = make_decks(decks, resources, Random(seed))
         self.deck_orders = tuple(tuple(order) for order in orders)
         self.initial_extra_decks = tuple(tuple(order) for order in extra_decks)
@@ -245,7 +246,9 @@ class PlayableDuel:
         self.fusion_graves = ([], [])
         self.duel.__enter__()
         try:
-            for name in ("duel_debug.lua", "duel_presentation.lua"):
+            # Do not register human-only debug commands in self-play.
+            scripts=("duel_presentation.lua",) if self.self_play else ("duel_debug.lua","duel_presentation.lua")
+            for name in scripts:
                 script = Path(__file__).with_name(name).read_bytes()
                 if not self.core.load_script(self.duel.handle, script, len(script), name.encode("ascii")):
                     raise RuntimeError(f"Could not load {name}.")
@@ -413,6 +416,7 @@ class PlayableDuel:
             if self.turn_player in self.crush_watches:
                 self.crush_watches[self.turn_player]["remaining"] -= 1
             self.normal_placements.clear()
+            self.forced_prompt_counts.clear()
             self.ai_plan_intents = [{}, {}]
             self.ai_battle_allowed = [False,False]
             self.attacked_slots.clear()
@@ -1697,6 +1701,21 @@ class PlayableDuel:
                 ranked = score_choices(view, choices)
             if not ranked:
                 raise RuntimeError(f"Beatdown cannot answer engine prompt {kind}.")
+            if self.is_ai(player) and kind==CHAIN and not any(action.label=="pass_chain" for action in actions):
+                # Required operations are not optional ignition effects.
+                # Prefer a physical card's operation over anonymous bookkeeping.
+                forced=[item for item in ranked if actions[item.choice.index].label=="chain"]
+                if forced:
+                    first=min(forced,key=lambda item:(not bool(actions[item.choice.index].code),item.choice.index))
+                    ranked=[replace(item,contributions={**item.contributions,"mandatory_chain_order":2000000})
+                            if item.choice.index==first.choice.index else item for item in ranked]
+                signature=(player,self.phase[0],bytes(body),tuple(self.state.life),tuple(self.deck_sizes),
+                           tuple(tuple(c.code for c in hand) for hand in self.state.hands),
+                           tuple(tuple((slot,m.card.code,m.face_up,m.in_attack) for slot,m in sorted(row.items())) for row in self.state.monsters),
+                           tuple(tuple(sorted(row.items())) for row in self.spells))
+                self.forced_prompt_counts[signature]+=1
+                if self.forced_prompt_counts[signature]>24:
+                    raise RuntimeError(f"Repeated mandatory chain without state progress: turn={self.state.turn}, player={player}, phase={self.phase[0]}, prompt={body.hex()}")
             tribute_priority = None
             if self.is_ai(player) and self.pending_tribute and view.extra_tribute_slots:
                 # The native candidates, not board counts, decide what can actually

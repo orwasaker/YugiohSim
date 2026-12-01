@@ -25,6 +25,15 @@ SUB=50259460
 MESSAGES={31893528,67287533,94772232,30170981}
 BOARD=94212438
 FLIPS={54652250,81843628,33508719,34124316,31560081,28933734,54912977}
+FIELD_RESET_FLIPS={34124316,79106360,78706415}
+DISRUPTIVE_BATTLE_FLIPS=FIELD_RESET_FLIPS|{54652250,7089711,93920745,54912977,33508719}
+
+def requires_flip_resolution(card,types):
+    return card is not None and (card.code in (FLIPS-{54912977})|FIELD_RESET_FLIPS|{7089711,93920745}
+                                 or bool(types.get(card.code,0)&0x200000))
+
+def interrupts_battle(target):
+    return target is not None and not target.face_up and target.card is not None and target.card.code in DISRUPTIVE_BATTLE_FLIPS
 TRAPS={14315573,77414722,3819470,83555666,68540058,68540059,57728570,51452091,61740673,18807108,18807109,88279736,3027001,BOARD,4206964,83887306}|MASS_TRAPS
 
 @dataclass(frozen=True)
@@ -108,7 +117,9 @@ def reserve_value(c, types, profile):
     typ=types.get(c.code,0)
     if typ&1:
         return 1.0+min(3000,max(c.attack,c.defense))/2500
-    if c.code in REBORN|CONTROL|SWEEP:
+    if c.code in REBORN:
+        return 3.3
+    if c.code in CONTROL|SWEEP:
         return 2.5
     if c.code in EQUIPS:
         return 2.1
@@ -119,8 +130,16 @@ def reserve_value(c, types, profile):
     return 1.8 if typ&6 else 1.3
 
 def combat_value(m):
-    # A card's existence matters much more than an unused numerical boost.
-    return (2.8+(.3 if m.card and m.card.code in FLIPS else 0)) * (.65 if m.cannot_attack else 1.0)
+    # Evaluate usable board presence rather than only the number of bodies.
+    if m.card is None:
+        return 2.6
+    current=stat(m,m.in_attack)
+    alternate=stat(m,not m.in_attack)
+    if m.in_attack and m.cannot_attack:
+        current*=.45
+    flexibility=.25*min(3000,alternate)/3000 if not m.cannot_change_position else 0
+    flip_value=.6 if not m.face_up and m.card.code in FLIPS|FIELD_RESET_FLIPS else 0
+    return 2.0+min(4000,current)/1300+flexibility+flip_value
 
 def stat(m, attack):
     if m.card is None:
@@ -258,9 +277,14 @@ def battle_rollout(own, opp, life, enemy_life, ready, morphs=()):
                 continue
             if step.own == own and step.opp == opp and step.life == life and step.enemy_life == enemy_life:
                 continue
-            rest = battle_rollout(step.own, step.opp, step.life, step.enemy_life,
-                                  tuple(i for i in ready if i != attacker.slot),morphs)
-            result = replace(rest, gain=step.gain+rest.gain, moves=step.moves+rest.moves)
+            if interrupts_battle(target):
+                # Stop at an unmodeled mandatory effect; the real board
+                # after it resolves may no longer support any later attacks.
+                result=step
+            else:
+                rest = battle_rollout(step.own, step.opp, step.life, step.enemy_life,
+                                      tuple(i for i in ready if i != attacker.slot),morphs)
+                result = replace(rest, gain=step.gain+rest.gain, moves=step.moves+rest.moves)
             score = battle_reward(result, life, enemy_life)
             if score > best_score + 1e-8:
                 best, best_score = result, score
@@ -356,9 +380,12 @@ def battle_choice_values(view, choices):
                 scores.append(-1000.0)
                 continue
             step=attack_step(s.own,s.opp,s.life,s.enemy_life,attacker,target,morph_targets(s))
-            rest=battle_rollout(step.own,step.opp,step.life,step.enemy_life,
-                                tuple(i for i in ready if i!=attacker.slot),morph_targets(s))
-            result=replace(rest,gain=step.gain+rest.gain,moves=step.moves+rest.moves)
+            if interrupts_battle(target):
+                result=step
+            else:
+                rest=battle_rollout(step.own,step.opp,step.life,step.enemy_life,
+                                    tuple(i for i in ready if i!=attacker.slot),morph_targets(s))
+                result=replace(rest,gain=step.gain+rest.gain,moves=step.moves+rest.moves)
             value=(outcome_value(s,result)-passing)*20
             if unknown_set(target):
                 value=max(1.0,value)
@@ -412,6 +439,10 @@ def transitions(s,types):
     # Every transition is a prediction, never a native response.
     for m in s.own:
         if not m.card or m.slot in s.position_locks or m.cannot_change_position:continue
+        if not m.face_up and requires_flip_resolution(m.card,types):
+            # Unmodeled flip resolutions remain native/tactical choices,
+            # but cannot supply fictitious ATK to a predicted lethal line.
+            continue
         if not m.face_up and m.slot in s.temporary and harmful_borrowed_flip(m.card,s.opp,len(s.hand),s.enemy_hand):
             continue
         changed=replace(m,face_up=True,in_attack=not m.in_attack)
@@ -460,12 +491,15 @@ def transitions(s,types):
                     t=spend(s,c)
                     t=replace(t,grave=remove(t.grave,target) if not enemy else t.grave,other_grave=remove(t.other_grave,target) if enemy else t.other_grave)
                     if code==70828912:t=change_life(t,life=t.life-800)
-                    child=summon(t,target)
-                    if child:
-                        if code==70828912:
-                            child=replace(child,grave=remove(child.grave,c),back=child.back+(code,),
-                                          equips=child.equips+((False,False,slot(s),code),))
-                        yield ("activate",code),child
+                    for attack in ((True,) if code==70828912 else (True,False)):
+                        child=summon(t,target,attack)
+                        if child:
+                            if not attack:
+                                child=replace(child,own=tuple(replace(m,face_up=True) if m.slot==slot(s) else m for m in child.own))
+                            if code==70828912:
+                                child=replace(child,grave=remove(child.grave,c),back=child.back+(code,),
+                                              equips=child.equips+((False,False,slot(s),code),))
+                            yield ("activate",code),child
         elif code in CONTROL and slot(s)!=None:
             for m in s.opp:
                 if not m.card and code!=CHANGE_OF_HEART:continue
@@ -573,7 +607,10 @@ def action_intent(before, after, key):
         enemy=Counter(c.code for c in before.other_grave)-Counter(c.code for c in after.other_grave)
         for opposing,counts in ((False,own),(True,enemy)):
             if counts:
-                return {"role":"revive","code":min(counts),"opposing":opposing}
+                target=min(counts)
+                revived=next((m for m in after.own if m.slot not in old_own and m.card and m.card.code==target),None)
+                return {"role":"revive","code":target,"opposing":opposing,
+                        "attack":revived.in_attack if revived is not None else True}
     if action=="activate" and code in EQUIPS:
         if after.equips:
             _,enemy,slot,ec=after.equips[-1]
@@ -586,7 +623,9 @@ def action_intent(before, after, key):
 def intent_matches(choice, intent):
     role=intent.get("role")
     if role=="revive":
-        return choice.action=="grave_target" and choice.card is not None and choice.card.code==intent["code"] and choice.opposing_target==intent["opposing"]
+        if choice.card is None or choice.card.code!=intent["code"]:return False
+        if choice.action=="grave_target":return choice.opposing_target==intent["opposing"]
+        return choice.action==("summon_attack" if intent.get("attack",True) else "summon_defense")
     if role=="equip":
         return choice.action=="equip_target" and choice.slot==intent["slot"] and choice.opposing_target==intent["opposing"]
     if role=="control":
@@ -618,7 +657,8 @@ def plan(view,choices,profile,width=16,depth=4,diagnostics=None):
         unknown=uncertain or any(unknown_set(m) and any(target==m.slot for _,target in battle.moves) for m in state.opp)
         return {"lethal":battle.enemy_life<=0 and battle.life>0,"uncertain":bool(unknown),
                 "length":length,"remaining_lp":battle.enemy_life,"own_lp":battle.life,
-                "gain":score,"intent":intent,"battle_attacks":battle.moves}
+                "gain":score,"intent":intent,"battle_attacks":battle.moves,
+                "resolution_boundary":any(interrupts_battle(m) and any(target==m.slot for _,target in battle.moves) for m in state.opp)}
     def rank(outcome):
         if outcome["lethal"]:
             return (2 if not outcome["uncertain"] else 1,-outcome["length"],outcome["gain"])

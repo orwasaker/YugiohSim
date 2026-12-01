@@ -5,7 +5,7 @@ from ai.decks.yugi_set1 import score_choices as yugi
 from ai.early_effects import effect_score, monster_value, hand_value
 from ai.evaluation import strongest_attack, attack_power
 from ai.mass_removal import mass_removal_priority
-from ai.predictive import plan, initial, evaluate, equip_transition, battle_choice_values, harmful_borrowed_flip, CHANGE_OF_HEART, HEAVY_STORM, MESMERIC_CONTROL, EQUIPS, REBORN, CONTROL, POLY, RITUAL, BOARD, MESSAGES, TRAPS, FLIPS, FUSIONS, material_sets, SOUL_EXCHANGE
+from ai.predictive import plan, initial, evaluate, equip_transition, battle_choice_values, harmful_borrowed_flip, CHANGE_OF_HEART, HEAVY_STORM, MESMERIC_CONTROL, EQUIPS, REBORN, CONTROL, POLY, RITUAL, BOARD, MESSAGES, TRAPS, FLIPS, FUSIONS, material_sets, SOUL_EXCHANGE, FIELD_RESET_FLIPS, combat_value, projected_battle
 
 SEARCHERS={26202165,78010363,83011277,83011278,95178994,23401839,57617178}
 RECOVERY={31560081,28933734}
@@ -56,6 +56,17 @@ def search_value(card,v,profile):
     if card.level<=4 and card.code not in FLIPS and v.normal_available and card.attack>threat:
         score+=12
     return score
+
+def reset_flip_value(card,v,slot):
+    # Board resets are comeback tools, not extra attackers.
+    friendly=tuple(m for m in v.own if m.slot!=slot)
+    own_value=sum(combat_value(m) for m in friendly)
+    enemy_value=sum(combat_value(m) for m in v.opposing)
+    if not v.opposing or (v.battle_available and projected_battle(initial(v)).enemy_life<=0):
+        return -10000
+    if enemy_value>own_value+1.5 or (attack_power(v.opposing)>=v.life and strongest_attack(v.opposing)>strongest_attack(friendly)):
+        return 75+min(35,10*(enemy_value-own_value))
+    return -10000
 
 def revival_value(card,v):
     threat=strongest_attack(v.opposing)
@@ -314,6 +325,11 @@ def score_choices(view,choices,profile,planning=False,diagnostics=None,plan_inte
             lethal=1000000+(0 if outcome["uncertain"] else 10000)-1000*outcome["length"]
             if mass_priority is not None:lethal+=2000
             parts={"predicted_lethal":lethal,"terminal_value":max(-100,min(100,outcome["gain"]))}
+        if c.action=="reposition" and c.card and any(m.slot==c.slot and not m.face_up for m in view.own):
+            if c.card.code in FIELD_RESET_FLIPS:
+                parts={"board_reset_context":reset_flip_value(c.card,view,c.slot)}
+            elif c.card.code in {54652250,7089711} and not view.opposing:
+                parts={"avoid_friendly_mandatory_removal":-10000}
         if plan_intents is not None and outcome and outcome["intent"]:
             plan_intents[c.index]=outcome["intent"]
         if parts:

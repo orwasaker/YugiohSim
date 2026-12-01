@@ -125,6 +125,36 @@ class BattlePlanningTests(unittest.TestCase):
 
 
 class PlanHierarchyTests(unittest.TestCase):
+    def test_cyber_jar_is_not_a_free_lethal_attacker(self):
+        jar=Card(34124316,900,900,3)
+        vorse=Card(14898066,1900,1200)
+        dragon=Card(87564352,1500,800)
+        view=replace(position((board(vorse),Monster(1,jar,False,False),board(dragon,2)),hand=()),
+                     opposing=(),life=2400,opposing_life=4000,
+                     card_types=((jar.code,0x200021),(vorse.code,17),(dragon.code,17)))
+        flip=Choice(0,"reposition",jar,slot=1)
+        battle=Choice(2,"battle_phase")
+        details={}
+        ranked=score_choices(view,(flip,battle,END),PROFILE,planning=True,diagnostics=details)
+        self.assertEqual(max(ranked,key=lambda x:x.score).choice,battle)
+        self.assertFalse(details.get(("reposition",jar.code),{}).get("outcome",{}).get("lethal",False))
+
+    def test_known_reset_stops_predicted_followup_attacks(self):
+        jar=Card(34124316,900,900,3)
+        own=(board(Card(1,1900,1000)),board(Card(2,3000,2500),1))
+        result=battle_rollout(own,(Monster(0,jar,False,False),),8000,2000,(0,1))
+        self.assertGreater(result.enemy_life,0)
+
+    def test_revival_prefers_useful_body_over_faceup_cyber_jar(self):
+        jar=Card(34124316,900,900,3)
+        judge=Card(30113682,2200,1500,6)
+        reborn=Card(83764719,0,0,0)
+        view=replace(position((board(ATTACKER),),hand=(reborn,)),opposing=(),battle_available=False,
+                     own_grave=(jar,judge),card_types=((jar.code,0x200021),(judge.code,17),(reborn.code,2)))
+        result=plan(view,(Choice(0,"activate",reborn),END),PROFILE)
+        self.assertEqual(result.outcomes[("activate",reborn.code)]["intent"]["code"],judge.code)
+
+
     def test_duel_88_summon_before_megamorph(self):
         # Recorded public position at duel 88, turn 16, decision 58.
         rat=Card(549481,500,2000,4)
