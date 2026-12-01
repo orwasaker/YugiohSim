@@ -125,6 +125,41 @@ class BattlePlanningTests(unittest.TestCase):
 
 
 class PlanHierarchyTests(unittest.TestCase):
+    def test_skill_drain_considers_future_monsters_in_hand(self):
+        from ai.floodgates import SKILL_DRAIN,SPELL_CANCELLER,floodgate_activation_value,hand_monster_effect_delta
+        drain=Card(SKILL_DRAIN,0,0,0)
+        canceller=Card(SPELL_CANCELLER,1800,1600,5)
+        lamp=Card(54912977,900,1400,3)
+        bug=Card(54652250,450,600,2)
+        v=replace(position((board(Card(14898066,1900,1200)),),hand=(canceller,canceller,bug,WALL),normal=True),
+                  life=3600,opposing_life=4500,opposing=(board(lamp),),
+                  own_backrow=(SKILL_DRAIN,14315573,58921041),battle_available=False,
+                  card_types=((SKILL_DRAIN,0x20004),(SPELL_CANCELLER,33),(lamp.code,33),(bug.code,0x200021),(WALL.code,17)))
+        self.assertGreater(hand_monster_effect_delta(v),30)
+        self.assertLess(floodgate_activation_value(SKILL_DRAIN,v),floodgate_activation_value(SKILL_DRAIN,replace(v,hand=())))
+        chain=Choice(0,"chain",drain,origin_zone=8,origin_slot=0)
+        passing=Choice(1,"pass_chain")
+        self.assertEqual(max(score_choices(v,(chain,passing),PROFILE),key=lambda x:x.score).choice,passing)
+
+    def test_future_monster_options_do_not_penalize_normal_or_offfield_effects(self):
+        from ai.floodgates import future_monster_options,SPELL_CANCELLER
+        germ=Card(95178994,1000,100,2)
+        canceller=Card(SPELL_CANCELLER,1800,1600,5)
+        types={WALL.code:17,germ.code:33,canceller.code:33}
+        self.assertEqual(future_monster_options((WALL,germ),types,2,True),0)
+        one=future_monster_options((canceller,),types,2,True)
+        two=future_monster_options((canceller,canceller),types,2,True)
+        self.assertGreater(two,one)
+        self.assertLess(two,2*one)
+        self.assertLess(future_monster_options((canceller,),types,0,False),one)
+
+    def test_costly_floodgates_have_nontrivial_activation_margin(self):
+        from ai.floodgates import SKILL_DRAIN,IMPERIAL_ORDER,ANTI_SPELL,FLOODGATE_COMMIT_MARGIN
+        self.assertGreaterEqual(FLOODGATE_COMMIT_MARGIN[SKILL_DRAIN],10)
+        self.assertGreater(FLOODGATE_COMMIT_MARGIN[IMPERIAL_ORDER],0)
+        self.assertNotIn(ANTI_SPELL,FLOODGATE_COMMIT_MARGIN)
+
+
     def test_removing_skill_drain_restores_spell_canceller(self):
         from ai.floodgates import SKILL_DRAIN,SPELL_CANCELLER,gate_removal_projection,gate_removal_value
         from ai.predictive import transitions,state_restrictions

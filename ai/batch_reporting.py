@@ -10,10 +10,16 @@ def make_jobs(count, seed, left, right, pool, swap=True, policies=("current", "c
         raise ValueError("At least one duel and one available deck are required.")
     rng = Random(seed)
     jobs = []
+    used_seeds = set()
     for i in range(count):
-        if not swap or i % 2 == 0:
-            decks = tuple(rng.choice(pool) if deck == "random" else deck for deck in (left, right))
+        # Independent deck selection and shuffle for every duel. Alternating
+        # starters is independent of the RNG stream. A fixed batch seed
+        # still reproduces this exact manifest, including every duel seed.
+        decks = tuple(rng.choice(pool) if deck == "random" else deck for deck in (left, right))
+        match_seed = rng.getrandbits(64)
+        while match_seed in used_seeds:
             match_seed = rng.getrandbits(64)
+        used_seeds.add(match_seed)
         reversed_seats = swap and i % 2 == 1
         jobs.append({"number": i+1, "seed": match_seed,
                      "decks": list(decks[::-1] if reversed_seats else decks),

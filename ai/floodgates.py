@@ -141,6 +141,64 @@ def gate_removal_projection(v,code,opposing):
     return project_gate_change(own,opp,from_view(v),own_face,enemy_face,v.disabled_floodgates)[2]
 
 
+# Initial tuning margins, in the same score units as net_floodgate_value.
+# Free continuous traps retain their previous threshold; LP-costing locks
+# need a more substantial advantage than a marginally positive score.
+FLOODGATE_COMMIT_MARGIN={SKILL_DRAIN:12.0,IMPERIAL_ORDER:8.0}
+FIELD_EFFECT_ON_SUMMON={23401839,57617178}
+# These effects activate in the hand, Graveyard or after leaving the field
+# and are not generally lost just because Skill Drain is active.
+OFF_FIELD_EFFECTS={31786629,66362965,74131780,78010363,26202165,95178994,83011277,83011278,95956346}
+
+def future_monster_options(hand,types,field_size,normal_available=False):
+    """Discounted value of effects a player can deploy in future turns.
+
+    Only on-field effects are lost to Skill Drain. Tribute requirements,
+    unavailable Normal Summons, incomplete Ritual combos and duplicate
+    copies reduce their present opportunity cost, without making it zero.
+    The input hand must be own or publicly confirmed opponent identities.
+    """
+    from collections import Counter
+    from ai.card_strength import CARD_TRAITS,EFFECT_WEIGHTS,RITUAL_PAIRS
+    counts=Counter(c.code for c in hand if c is not None)
+    used=Counter()
+    total=0.0
+    for card in hand:
+        if card is None:continue
+        code=card.code
+        typ=types.get(code,0)
+        if not typ&1 or not typ&0x20 or code in OFF_FIELD_EFFECTS:continue
+        if code in MONSTER_GATES:
+            effect=48.0 # Jinzo / Spell Canceller's main strategic function
+        elif code==64631466:
+            effect=55.0 if counts[RITUAL_PAIRS[code]] else 15.0
+        elif code in FIELD_EFFECT_ON_SUMMON:
+            effect=30.0
+        else:
+            effect=min(40.0,max(8.0,sum(max(0,EFFECT_WEIGHTS.get(k,0))*n
+                                      for k,n in CARD_TRAITS.get(code,()))*.55))
+        # A future body is less certain than a currently face-up monster.
+        factor=.65
+        if card.level>4:
+            tribute_count=2 if card.level>=7 else 1
+            if field_size<tribute_count:factor*=.65
+        if not normal_available:factor*=.85
+        factor/=1+.5*used[code]
+        total+=effect*factor
+        used[code]+=1
+    return total
+
+
+def hand_monster_effect_delta(v,hand=None):
+    """Positive if negating prospective monster effects hurts us more."""
+    types=dict(v.card_types)
+    own=future_monster_options(v.hand if hand is None else hand,types,len(v.own),v.normal_available)
+    # No estimates of hidden opponent monster identities. Known cards were
+    # previously revealed; discount their less certain future deployment.
+    enemy=.8*future_monster_options(v.known_opposing_hand,types,len(v.opposing),v.opponent_turn)
+    return own-enemy
+
+
 def restriction_option_value(v,r,spent_code=0):
     """Value usable options for both players, without reading hidden cards.
 
@@ -172,7 +230,8 @@ def restriction_option_value(v,r,spent_code=0):
                    min(35,sum(max(0,EFFECT_WEIGHTS.get(k,0))*n for k,n in CARD_TRAITS.get(m.card.code,()))*.45)
                    for m in row if m.face_up and m.card and types.get(m.card.code,0)&0x20 and
                    m.card.code not in MONSTER_GATES|{23401839,57617178,78010363,26202165,95178994,83011277,83011278,95956346})
-    if r.monster_negated:result+=monster_effects(v.opposing)-monster_effects(v.own)
+    if r.monster_negated:
+        result+=monster_effects(v.opposing)-monster_effects(v.own)-hand_monster_effect_delta(v,hand)
     return result
 
 
@@ -282,7 +341,9 @@ def floodgate_activation_value(code,v):
     score=-12.0
     score+=spell_delta*(6*v.opposing_hand_count+enemy_back_options(SPELL)-hand_options(SPELL)-own_back_options(SPELL))
     score+=trap_delta*(enemy_back_options(TRAP)+3*v.opposing_hand_count-hand_options(TRAP)-own_back_options(TRAP))
-    score+=monster_delta*(sum(monster_effect_value(m) for m in v.opposing)-sum(monster_effect_value(m) for m in v.own))
+    score+=monster_delta*(sum(monster_effect_value(m) for m in v.opposing)
+                          -sum(monster_effect_value(m) for m in v.own)
+                          -hand_monster_effect_delta(v))
     score+=delay_delta*(5*v.opposing_hand_count-.35*hand_options(SPELL)-.15*own_back_options(SPELL))
     # Losing an established lock also surrenders the control advantage it
     # provides beyond the currently visible hand/field. In particular,
@@ -296,6 +357,7 @@ def floodgate_activation_value(code,v):
     if code==SKILL_DRAIN:
         score-=14+14000/max(1000,v.life-1000)
     if code==IMPERIAL_ORDER:score-=5+3500/max(1000,v.life)
+    score-=FLOODGATE_COMMIT_MARGIN.get(code,0)
     # Immediate chain benefit is separate from ongoing restriction value.
     chain=v.chain_code
     typ=types.get(chain,0)

@@ -298,7 +298,8 @@ def main():
         args.player2 = pick_deck("Player 2 deck",menu,args.player2)
         args.duels = pick_int("Number of duels",args.duels,1,10000)
         args.workers = pick_int("Parallel workers",args.workers,1,32)
-        # Always pair alternating starters and include forward predictions.
+        # Alternate starters while giving every new duel an independent seed.
+        # Always include forward predictions.
         # New interactive runs use a fresh seed; old batches can be replayed.
         args.seed = None
     if not 1 <= args.workers <= 32 or args.timeout < 1 or args.max_turns < 2:
@@ -320,13 +321,17 @@ def main():
         imported = {deck:IMPORTED[deck] for deck in used if deck in IMPORTED}
     batch = args.output.resolve()/("batch_"+datetime.now().strftime("%Y%m%d-%H%M%S")+"_"+secrets.token_hex(3))
     batch.mkdir(parents=True)
+    # Replayed manifests keep their exact jobs (including any legacy
+    # duplicate seeds). Only new batches generate independent duel seeds.
     manifest = {"schema":1,"seed":seed,"fingerprint":code_fingerprint(),
+                "unique_duel_seeds":len({job["seed"] for job in jobs}),
                 "jobs":jobs,"imported":imported,"detailed":True,
                 "max_turns":args.max_turns,"timeout":args.timeout}
     write_json(batch/"jobs.json",manifest)
     started = time.perf_counter()
     results = []
-    print(f"\nRunning {len(jobs)} duels using {args.workers} workers. Seed: {seed}",flush=True)
+    print(f"\nRunning {len(jobs)} duels using {args.workers} workers. Batch seed: {seed}",flush=True)
+    print(f"Unique duel seeds: {manifest['unique_duel_seeds']}/{len(jobs)}",flush=True)
     print(f"Logs: {batch}",flush=True)
     with ThreadPoolExecutor(max_workers=args.workers) as executor:
         futures = {executor.submit(run_job,batch/f"duel_{job['number']:05d}",
