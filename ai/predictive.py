@@ -362,7 +362,9 @@ def battle_gain(attackers, defenders, life, enemy_life):
 
 def opponent_reply(s, defenders):
     """Worst public-board counterattack, after actual projected casualties."""
-    if SWORDS in s.own_face_up_backrow or s.own_battle_protected or s.opposing_attack_declarations_blocked:
+    # The reply models the next turn. Current-turn lingering traps expire
+    # before then; an active Swords remains relevant.
+    if SWORDS in s.own_face_up_backrow:
         return 0.0
     enemy = tuple(m for m in defenders if m.face_up)
     variants = [enemy, tuple(replace(m, in_attack=True) if not m.cannot_change_position else m for m in enemy)]
@@ -753,13 +755,33 @@ def intent_matches(choice, intent):
 def fusion_material_priority(intent, choice, selected, player):
     """Match only native legal candidates to the predicted material group."""
     if intent.get("role")!="fusion":return False
-    planned=Counter(tuple(x) for x in intent["materials"])
-    picked=Counter((target[1],target[2],code) for target,code in selected if target[0]==player)
+    # Activating Poly can shift hand indices. Identical hand copies are
+    # interchangeable, while field material slots identify distinct bodies.
+    def key(zone,slot,code):
+        return (zone,-1 if zone==2 else slot,code)
+    planned=Counter(key(*x) for x in intent["materials"])
+    picked=Counter(key(target[1],target[2],code) for target,code in selected if target[0]==player)
     if picked-planned:return False
     if choice.action=="finish_selection":return bool(picked) and picked==planned
-    if choice.action=="select_toggle" and not choice.opposing_target and choice.card is not None:
-        return (planned-picked)[choice.target_zone,choice.slot,choice.card.code]>0
+    if choice.action in ("select_toggle","discard","effect_target") and not choice.opposing_target and choice.card is not None:
+        return (planned-picked)[key(choice.target_zone,choice.slot,choice.card.code)]>0
     return False
+
+
+def fusion_group_indices(intent,targets,codes,player,bounds):
+    if intent.get("role")!="fusion":return None
+    def key(zone,slot,code):
+        return (zone,-1 if zone==2 else slot,code)
+    needed=Counter(key(*x) for x in intent["materials"])
+    picked=[]
+    for i,(target,code) in enumerate(zip(targets,codes)):
+        item=key(target[1],target[2],code)
+        if target[0]==player and needed[item]>0:
+            needed[item]-=1
+            picked.append(i)
+    if any(needed.values()) or not bounds[0]<=len(picked)<=bounds[1]:
+        return None
+    return tuple(picked)
 
 
 def plan(view,choices,profile,width=16,depth=4,diagnostics=None,budget=None):
@@ -788,6 +810,8 @@ def _plan(view,choices,profile,width,depth,diagnostics):
     allowed={(c.action,c.card.code if c.card else c.source_code) for c in choices}
     base=evaluate(root,profile); best=PlanScores()
     modeled={c.code for c in root.hand if c.code in set(EQUIPS)|REBORN|CONTROL|SWEEP|{POLY,RITUAL,SOUL_EXCHANGE,55144522,79571449,70368879,44763025,17375316,42829885,5318639}}
+    if SWORDS not in root.other_back:
+        modeled.discard(5318639)
     activation_keys={key for key in allowed if key[0]=='activate' and key[1] in modeled}
     best.update({key:-5.0 for key in activation_keys})
     retained={key:0.0 for key in activation_keys}

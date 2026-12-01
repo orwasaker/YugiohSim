@@ -250,7 +250,7 @@ def tactical(c,v,profile,mandatory):
         if code==83555666:return 120 if threat>=v.opposing_life and v.life>threat else 35 if threat>strength and v.life>threat+800 else -30
         if code in HAND_CONTROL:return 65 if v.opposing_hand_count and v.life>2000 else -40
         if code in REMOVAL:
-            if code in BACKROW_CLEAR|SINGLE_BACKROW and SWORDS in v.opposing_backrow and v.battle_available and not v.attack_declarations_blocked and not v.opposing_battle_protected and (any(m.card and m.card.attack>1000 for m in v.own) or (v.normal_available and any(h.level<=4 and h.attack>1000 for h in v.hand))):
+            if code in BACKROW_CLEAR|SINGLE_BACKROW and SWORDS in v.opposing_backrow and (v.battle_available or (v.battle_active and not v.opponent_turn)) and not v.attack_declarations_blocked and not v.opposing_battle_protected and (any(m.card and m.card.attack>1000 for m in v.own) or (v.normal_available and any(h.level<=4 and h.attack>1000 for h in v.hand))):
                 return 90
             if code==71044499:return 55 if any(not m.face_up for m in v.opposing) else -30
             if code in {17449108,5318639,18144506,18144507,19613556}:return 45 if v.opposing_backrow else -40
@@ -487,7 +487,10 @@ def score_choices(view,choices,profile,planning=False,diagnostics=None,plan_inte
         if plan_intents is not None and outcome and outcome["intent"]:
             plan_intents[c.index]=outcome["intent"]
         if parts:
-            parts.update(capability_adjustments(c,view))
+            adjustments=capability_adjustments(c,view)
+            if c.action=="battle_phase" and view.battle_removal_available and SWORDS in view.opposing_backrow and not view.attack_declarations_blocked and not view.opposing_battle_protected:
+                adjustments.pop("no_usable_attackers",None)
+            parts.update(adjustments)
             if c.action == 'activate' and (c.card.code if c.card else c.source_code) in EQUIPS and not (key[1]==22046459 and view.life>view.opposing_life and any(m.face_up and m.card for m in view.opposing)) and not any(m.face_up and m.card and not m.cannot_attack for m in view.own):
                 parts['no_usable_equip_target'] = -200
             result.append(ScoredChoice(c,parts))

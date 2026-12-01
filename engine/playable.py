@@ -1670,6 +1670,14 @@ class PlayableDuel:
                                opposing_battle_protected=1-player in self.ai_lingering_waboku,
                                own_battle_protected=player in self.ai_lingering_waboku,
                                opposing_attack_declarations_blocked=player in self.ai_lingering_roar,
+                               # An older set MST/Dust Tornado is a real
+                               # chain-window answer even if not offered in
+                               # the current idle command list.
+                               battle_removal_available=any(
+                                   code in (5318639,17449108) and not face and
+                                   self.backrow_set_turn.get((player,slot),-1)<self.state.turn
+                                   for slot,(code,face) in self.spells[player].items())
+                                   and any(m.card and m.in_attack and m.card.attack>1000 for m in view.own),
                                swords_locked_slots=tuple(m.slot for m in view.own if m.cannot_attack and
                                    any(victim==player*16+m.slot and source//16!=player and
                                        self.spells[1-player].get(source%16)==(SWORDS_OF_REVEALING_LIGHT,True)
@@ -1713,7 +1721,7 @@ class PlayableDuel:
                 else:
                     ranked = score_early(view, choices, profile, planning=planning, diagnostics=predictions,plan_intents=plan_intents)
                     if not planning and self.ai_plan_intents[player]:
-                        from ai.predictive import intent_matches, fusion_material_priority
+                        from ai.predictive import intent_matches, fusion_material_priority, fusion_group_indices
                         intent=self.ai_plan_intents[player]
                         # Never force an illegal response. A vanished or
                         # changed target simply falls back to native ranking.
@@ -1725,6 +1733,16 @@ class PlayableDuel:
                                      self.fusion["code"] in (0,intent.get("code")) and
                                      fusion_material_priority(intent,item.choice,self.fusion["selected"],player))
                                     else item for item in ranked]
+                            if self.fusion_material_prompt and intent.get("role")=="fusion" and self.fusion is not None and self.fusion["code"] in (0,intent["code"]):
+                                # Some scripts request the complete group
+                                # instead of one material at a time.
+                                for i,item in enumerate(ranked):
+                                    raw=actions[item.choice.index]
+                                    if item.choice.action!="select_group" or raw.selection_bounds is None:continue
+                                    indices=fusion_group_indices(intent,raw.targets,raw.candidate_codes,player,raw.selection_bounds)
+                                    if indices is not None:
+                                        ranked[i]=replace(item,choice=replace(item.choice,slots=indices),
+                                            contributions={**item.contributions,"continue_predicted_plan":1000000})
             else:
                 ranked = score_choices(view, choices)
             if not ranked:
@@ -1945,6 +1963,9 @@ class PlayableDuel:
             self.ritual = self.describe(choice.card)
         if choice.action == "fusion_target":
             self.start_fusion(player, raw.code)
+        elif self.fusion_material_prompt and choice.action=="select_group":
+            picked=choice.slots if self.is_ai(player) else slots
+            self.fusion["selected"]=[(raw.targets[i],raw.candidate_codes[i]) for i in picked]
         elif self.fusion_material_prompt and choice.action in ("select_toggle", "unselect_toggle"):
             if choice.action == "select_toggle":
                 self.fusion["selected"].append((raw.target, raw.code))

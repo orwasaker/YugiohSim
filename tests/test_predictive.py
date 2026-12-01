@@ -159,6 +159,10 @@ class PlanHierarchyTests(unittest.TestCase):
         intent=action_intent(root,child,("activate",poly.code))
         self.assertTrue(intent_matches(Choice(0,"fusion_target",fusion),intent))
         self.assertTrue(fusion_material_priority(intent,Choice(1,"select_toggle",thunder,slot=1,target_zone=2),[],0))
+        # Spell activation and other legal hand movements may shift slots.
+        self.assertTrue(fusion_material_priority(intent,Choice(1,"select_toggle",thunder,slot=4,target_zone=2),[],0))
+        from ai.predictive import fusion_group_indices
+        self.assertEqual(fusion_group_indices(intent,((0,2,2),(0,2,3),(0,2,4)),(thunder.code,123,thunder.code),0,(2,2)),(0,2))
         self.assertFalse(fusion_material_priority(intent,Choice(2,"finish_selection"),[],0))
         self.assertTrue(fusion_material_priority(intent,Choice(2,"finish_selection"),[((0,2,0),thunder.code),((0,2,1),thunder.code)],0))
 
