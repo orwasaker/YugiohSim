@@ -1774,6 +1774,13 @@ class PlayableDuel:
                                battle_ready_slots=tuple(self.attack_ready) if self.phase[0]=='battle' else None,
                                chain_code=next(reversed(self.chain_visual_links.values()), {}).get('code', 0),
                                chain_origin_zone=next(reversed(self.chain_visual_links.values()), {}).get('location',0),
+                               backrow_slots=tuple((seat!=player,slot,code if face or seat==player else None,face)
+                                                   for seat in (player,1-player)
+                                                   for slot,(code,face) in sorted(self.spells[seat].items())),
+                               chain_sources=tuple((link["player"]!=player,link["location"],link["slot"],link["code"])
+                                                   for link in self.chain_visual_links.values()
+                                                   if link.get("player") in (0,1) and link.get("location") is not None
+                                                   and link.get("slot") is not None and link.get("code")),
                                chain_is_own=next(reversed(self.chain_visual_links.values()), {}).get('player') == player,
                                position_locks=tuple(slot for seat, slot in self.position_locks if seat == player),
                                extra_tribute_slots=tuple(slot for seat, slot in self.ai_extra_tributes if seat == player))

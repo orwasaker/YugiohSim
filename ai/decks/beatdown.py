@@ -6,7 +6,8 @@ from ..evaluation import attack_power, is_winning, strongest_attack
 from ..observation import Card, Choice, Monster, Observation
 from ..mass_removal import mass_removal_priority, MASS_TRAPS
 from ..card_strength import hand_removal_score
-from ..floodgates import card_activation_state, delayed_spell_value
+from ..floodgates import card_activation_state, delayed_spell_value, floodgate_activation_value, BACKROW_GATES
+from ..backrow_removal import removal_activation_value, removal_target_value
 
 HANE_HANE = 7089711
 MAN_EATER_BUG = 54652250
@@ -324,8 +325,18 @@ def score_choices(view: Observation, choices: tuple[Choice, ...]) -> list[Scored
             parts = {"mass_destruction_priority": priority}
         elif choice.action == "set_spell_trap" and choice.card and choice.card.code in MASS_TRAPS:
             parts = {"set_mass_removal_trap": 28}
+        voluntary=any(c.action in ("end_phase","battle_phase","main_phase_2","pass_chain","no","cancel_selection") for c in choices)
+        removal=removal_activation_value(choice,view)
+        if removal is not None and (removal>0 or voluntary):
+            parts={"meaningful_backrow_removal":removal}
+        target=removal_target_value(choice,view)
+        if target is not None:
+            parts={"backrow_target_value":target}
+        code=choice.card.code if choice.card else choice.source_code
+        if choice.action in ("activate","chain") and code in BACKROW_GATES and voluntary:
+            parts={"net_floodgate_value":floodgate_activation_value(code,view)}
         blocked=card_activation_state(choice,view)
-        if blocked and any(c.action in ("end_phase","battle_phase","main_phase_2","pass_chain","no","cancel_selection") for c in choices):
+        if blocked and voluntary:
             parts={blocked:-10000000}
         if choice.action=="set_spell_trap" and choice.card:
             delayed=delayed_spell_value(choice.card,view)

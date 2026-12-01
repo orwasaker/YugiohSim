@@ -125,6 +125,76 @@ class BattlePlanningTests(unittest.TestCase):
 
 
 class PlanHierarchyTests(unittest.TestCase):
+    def test_destroying_one_shot_spell_does_not_negate(self):
+        from ai.backrow_removal import removal_activation_value
+        dust=Card(60082869,0,0,0)
+        mst=Card(5318639,0,0,0)
+        pot=Card(55144522,0,0,0)
+        v=replace(position((),hand=()),opposing=(),opposing_backrow=(pot.code,),
+                  own_backrow=(dust.code,),card_types=((dust.code,4),(mst.code,0x10002),(pot.code,2)),
+                  chain_code=pot.code,chain_origin_zone=8,chain_is_own=False,
+                  backrow_slots=((False,0,dust.code,False),(True,0,pot.code,True)),
+                  chain_sources=((True,8,0,pot.code),))
+        passing=Choice(1,"pass_chain")
+        chain=Choice(0,"chain",dust,origin_zone=8,origin_slot=0)
+        self.assertLess(removal_activation_value(chain,v),0)
+        self.assertEqual(max(score_choices(v,(chain,passing),PROFILE),key=lambda x:x.score).choice,passing)
+        # Another copy, still set, is a real target.
+        v=replace(v,opposing_backrow=(pot.code,None),
+                  backrow_slots=v.backrow_slots+((True,1,None,False),))
+        self.assertGreater(removal_activation_value(chain,v),0)
+        a=Choice(0,"effect_target",pot,slot=0,opposing_target=True,target_zone=8)
+        b=Choice(1,"effect_target",None,slot=1,opposing_target=True,target_zone=8)
+        self.assertEqual(max(score_choices(replace(v,effect_code=dust.code),(a,b),PROFILE),key=lambda x:x.score).choice,b)
+
+    def test_continuous_and_equip_chain_targets_remain_useful(self):
+        from ai.backrow_removal import removal_activation_value
+        mst=Card(5318639,0,0,0)
+        for code,typ in ((45986603,0x40002),(61740673,0x20004),(72302403,2),(12345,0x80002)):
+            v=replace(position((),hand=(mst,)),opposing_backrow=(code,),
+                      card_types=((mst.code,0x10002),(code,typ)),
+                      chain_sources=((True,8,0,code),),backrow_slots=((True,0,code,True),))
+            self.assertGreater(removal_activation_value(Choice(0,"chain",mst,origin_zone=2),v),0)
+
+    def test_mass_wipe_ignores_spent_chain_cards(self):
+        from ai.mass_removal import mass_removal_priority
+        v=replace(position((),hand=()),opposing_backrow=(55144522,5318639),
+                  chain_sources=((True,8,0,55144522),(True,8,1,5318639)),
+                  backrow_slots=((True,0,55144522,True),(True,1,5318639,True)),
+                  card_types=((55144522,2),(5318639,0x10002)))
+        storm=Choice(0,"activate",Card(19613556,0,0,0))
+        self.assertIsNone(mass_removal_priority(storm,v))
+
+    def test_skill_drain_preserves_spell_canceller_against_senju(self):
+        from ai.floodgates import SKILL_DRAIN,SPELL_CANCELLER,floodgate_activation_value
+        canceller=Card(SPELL_CANCELLER,1800,1600,5)
+        senju=Card(23401839,1400,1000)
+        drain=Card(SKILL_DRAIN,0,0,0)
+        v=replace(position((board(canceller),board(ATTACKER,1)),hand=()),life=8000,opposing_life=1200,
+                  opposing=(board(senju),),own_backrow=(SKILL_DRAIN,),chain_code=senju.code,chain_origin_zone=4,
+                  card_types=((canceller.code,33),(senju.code,33),(drain.code,0x20004)))
+        self.assertLess(floodgate_activation_value(SKILL_DRAIN,v),0)
+        chain=Choice(0,"chain",drain,origin_zone=8,origin_slot=0)
+        passing=Choice(1,"pass_chain")
+        self.assertEqual(max(score_choices(v,(chain,passing),PROFILE),key=lambda x:x.score).choice,passing)
+
+    def test_skill_drain_can_stop_relinquished(self):
+        from ai.floodgates import SKILL_DRAIN,floodgate_activation_value
+        ritual=Card(64631466,0,0,1)
+        v=replace(position((board(ATTACKER),),hand=()),opposing=(board(ritual),),
+                  own_backrow=(SKILL_DRAIN,),chain_code=ritual.code,chain_origin_zone=4,
+                  card_types=((ritual.code,0xa1),(SKILL_DRAIN,0x20004),(ATTACKER.code,17)))
+        self.assertGreater(floodgate_activation_value(SKILL_DRAIN,v),0)
+
+    def test_decree_does_not_disable_own_mirror_force_for_unrelated_search(self):
+        from ai.floodgates import ROYAL_DECREE,floodgate_activation_value
+        witch=Card(78010363,1100,1200)
+        v=replace(position((),hand=()),opposing=(board(witch),),own_backrow=(ROYAL_DECREE,44095762),
+                  opposing_backrow=(58921041,None,None),chain_code=witch.code,chain_origin_zone=16,
+                  card_types=((ROYAL_DECREE,0x20004),(44095762,4),(58921041,0x20004),(witch.code,33)))
+        self.assertLess(floodgate_activation_value(ROYAL_DECREE,v),0)
+
+
     def test_compositional_ratings_and_duo_context(self):
         from ai.card_strength import base_strength, hand_removal_score, strength_components
         duo=Card(44763025,0,0,0)

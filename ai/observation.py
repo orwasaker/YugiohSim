@@ -95,6 +95,11 @@ class Observation:
     ready_set_spells: tuple[Card, ...] = ()
     newly_set_backrow_slots: tuple[int, ...] = ()
     chain_origin_zone: int = 0
+    # (opposing controller, slot, public code or None, face-up).
+    # Our own set card identities are known; opposing sets remain anonymous.
+    backrow_slots: tuple[tuple[bool, int, int | None, bool], ...] = ()
+    # Actual public chain source locations; duplicates are distinct cards.
+    chain_sources: tuple[tuple[bool, int, int, int], ...] = ()
 
 
 @dataclass(frozen=True)

@@ -3,6 +3,8 @@
 The registry specifies the affected zone/position, rather than treating every
 destruction effect as a wipe. Extend it for additional archetype-specific wipes.
 """
+from ai.backrow_removal import worthwhile_opposing_backrow
+
 HEAVY_STORM = 19613556
 FEATHER_DUSTER = 18144506
 LIGHTNING_STORM = 14532163
@@ -22,7 +24,7 @@ def mass_removal_priority(choice, view):
     Heavy Storm retains the user's unconditional two-opposing-backrow rule.
     """
     code = choice.card.code if choice.card else choice.source_code
-    backrow = len(view.opposing_backrow)
+    backrow = worthwhile_opposing_backrow(view)
     monsters = sum(not m.effect_protection for m in view.opposing)
     faceup = sum(m.face_up and not m.effect_protection for m in view.opposing)
     attackers = sum(m.in_attack and not m.effect_protection for m in view.opposing)

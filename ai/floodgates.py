@@ -118,6 +118,95 @@ def gate_removal_target(code,v,removal):
     if removal in SINGLE_GATE_REMOVAL and code in BACKROW_GATES:return True
     return removal in MONSTER_REMOVAL and code in MONSTER_GATES
 
+def floodgate_activation_value(code,v):
+    """Estimate the net change in useful options on both sides.
+
+    Uses known public/own resources and a modest estimate for unknown
+    opposing cards. This is not a full chain simulation; the core is final.
+    """
+    from dataclasses import replace
+    from ai.card_strength import base_strength, CARD_TRAITS, EFFECT_WEIGHTS
+    from ai.observation import Card
+    if code not in BACKROW_GATES:return None
+    before=from_view(v)
+    if code in before.active or before.trap_negated:return -10000
+    if code==SKILL_DRAIN and v.life<=1000:return -10000
+    types=dict(v.card_types)
+    own_face=v.own_face_up_backrow if v.active_own_backrow is None else v.active_own_backrow
+    enemy_face=tuple(x for x in (v.opposing_backrow if v.active_opposing_backrow is None else v.active_opposing_backrow) if x is not None)
+    # An already-live Spell Canceller loses its field effect when Skill
+    # Drain resolves. Royal Decree can likewise disable other Trap locks.
+    own=v.own; opp=v.opposing
+    if code==SKILL_DRAIN:
+        own=tuple(replace(m,disabled=True) if m.face_up and m.card and types.get(m.card.code,0)&0x20 else m for m in own)
+        opp=tuple(replace(m,disabled=True) if m.face_up and m.card and types.get(m.card.code,0)&0x20 else m for m in opp)
+    after=restrictions(own,opp,tuple(own_face)+(code,),enemy_face,
+                       tuple(x for x in v.disabled_floodgates if x!=code))
+    if code not in after.active:return -10000
+    def rating(c):
+        return base_strength(c,types)
+    def back_rating(c):
+        return rating(Card(c,0,0,0))
+    def hand_options(flag):
+        return sum(.40*rating(c) for c in v.hand if types.get(c.code,0)&flag)
+    def own_back_options(flag):
+        return sum((.80 if c in own_face else .48)*back_rating(c)
+                   for c in v.own_backrow if c!=code and c not in BACKROW_GATES and types.get(c,0)&flag)
+    def enemy_back_options(flag):
+        # Do not infer the hidden identities of opposing set cards.
+        return sum(.70*back_rating(c) for c in enemy_face if c not in BACKROW_GATES and types.get(c,0)&flag)+8*sum(c is None for c in v.opposing_backrow)
+    def monster_effect_value(m):
+        if not (m.face_up and m.card and not m.disabled and types.get(m.card.code,0)&0x20):return 0
+        if m.card.code in MONSTER_GATES:return 0 # separately account for losing these locks
+        if m.card.code==64631466:return 55 if m.absorbed_card>=0 or v.own else 35
+        # Printed stats alone are not effects. Searchers whose effects have
+        # already resolved or trigger off field are not worth shutting down.
+        if m.card.code in (23401839,57617178,78010363,26202165,95178994,83011277,83011278,95956346):
+            return 0
+        return min(35,max(6,sum(max(0,EFFECT_WEIGHTS.get(k,0))*n for k,n in CARD_TRAITS.get(m.card.code,()))*.45))
+    # Positive means the restriction hurts the opponent more than us.
+    spell_delta=int(after.spell_negated)-int(before.spell_negated)
+    trap_delta=int(after.trap_negated)-int(before.trap_negated)
+    monster_delta=int(after.monster_negated)-int(before.monster_negated)
+    delay_delta=int(after.spell_delayed and not after.spell_negated)-int(before.spell_delayed and not before.spell_negated)
+    score=-12.0
+    score+=spell_delta*(6*v.opposing_hand_count+enemy_back_options(SPELL)-hand_options(SPELL)-own_back_options(SPELL))
+    score+=trap_delta*(enemy_back_options(TRAP)+3*v.opposing_hand_count-hand_options(TRAP)-own_back_options(TRAP))
+    score+=monster_delta*(sum(monster_effect_value(m) for m in v.opposing)-sum(monster_effect_value(m) for m in v.own))
+    score+=delay_delta*(5*v.opposing_hand_count-.35*hand_options(SPELL)-.15*own_back_options(SPELL))
+    # Losing an established lock also surrenders the control advantage it
+    # provides beyond the currently visible hand/field. In particular,
+    # do not disable our Spell Canceller just to stop Senju's search.
+    gate_loss=before.active-after.active
+    own_gates=set(own_face)|{m.card.code for m in v.own if m.face_up and m.card and not m.disabled}
+    enemy_gates=set(enemy_face)|{m.card.code for m in v.opposing if m.face_up and m.card and not m.disabled}
+    for gate in gate_loss:
+        if gate in own_gates:score-=45 if gate in MONSTER_GATES else 22
+        if gate in enemy_gates:score+=35 if gate in MONSTER_GATES else 15
+    if code==SKILL_DRAIN:
+        score-=14+14000/max(1000,v.life-1000)
+    if code==IMPERIAL_ORDER:score-=5+3500/max(1000,v.life)
+    # Immediate chain benefit is separate from ongoing restriction value.
+    chain=v.chain_code
+    typ=types.get(chain,0)
+    zone=v.chain_origin_zone
+    stops=(code==IMPERIAL_ORDER and typ&SPELL and zone in (0,HAND,SZONE,FZONE)
+           or code==ROYAL_DECREE and typ&TRAP and zone in (0,HAND,SZONE)
+           or code==SKILL_DRAIN and zone==MZONE and chain!=74131780 and
+                any(m.face_up and m.card and m.card.code==chain and not m.disabled for m in (v.own if v.chain_is_own else v.opposing)))
+    if stops:
+        if v.chain_is_own:return -10000
+        immediate=25 if chain in (23401839,57617178) else 95 if chain==64631466 else 15+.65*back_rating(chain)
+        score+=immediate
+        # A lethal current attack can justify sacrificing our other locks
+        # to stop an opposing effect; do not infer hidden or unconfirmed damage.
+        if chain in (44095762,83555666,12580477,53129443,4031928,45986603):
+            if v.own and v.life<=max((m.card.attack for m in v.opposing if m.card and m.face_up and m.in_attack),default=0):
+                score+=50
+    # On a quiet board, avoid an unnecessary long-term commitment.
+    return score
+
+
 def delayed_spell_value(card,v):
     """One-turn investment, not immediate board payoff; leave room for Traps."""
     from ai.card_strength import base_strength, RITUAL_PAIRS
