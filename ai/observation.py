@@ -87,6 +87,13 @@ class Observation:
     known_opposing_hand: tuple[Card, ...] = ()
     original_defenses: tuple[tuple[int, int], ...] = ()
     relinquished_used_slots: tuple[int, ...] = ()
+    # Public continuous-effect sources, excluding unresolved activations.
+    active_own_backrow: tuple[int, ...] | None = None
+    active_opposing_backrow: tuple[int, ...] | None = None
+    disabled_floodgates: tuple[int, ...] = ()
+    set_spell_codes: tuple[int, ...] = ()
+    ready_set_spells: tuple[Card, ...] = ()
+    newly_set_backrow_slots: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -100,3 +107,6 @@ class Choice:
     opposing_target: bool = False
     source_code: int = 0
     target_zone: int = 0
+    origin_zone: int = 0
+    origin_slot: int | None = None
+    origin_face_up: bool = False

@@ -206,6 +206,9 @@ class PlayableDuel:
         self.hand_activations = set()
         self.confirmed_targets = set()
         self.ai_capabilities = {}
+        self.ai_disabled_backrow = set()
+        self.ai_optional_repeats = Counter()
+        self.ai_pending_gate_links = {}
         self.presentation_stats = {}
         self.presentation_base_stats = {}
         self.pending_attack_costs = []
@@ -358,9 +361,12 @@ class PlayableDuel:
                     self.visual_events.append({"type": "race_badge", "player": seat, "slot": slot, "race_mask": value})
             elif hint == HINT_MESSAGE and value == 0x5953480000000000:
                 self.ai_capabilities.clear()
+                self.ai_disabled_backrow.clear()
                 self.ai_battle_protection.clear()
                 self.ai_attack_locks.clear()
                 self.ai_extra_tributes.clear()
+            elif hint == HINT_MESSAGE and value >> 40 == 0x59534f:
+                self.ai_disabled_backrow.add(divmod(value & 0xFF,16))
             elif hint == HINT_MESSAGE and value >> 40 == 0x59534e:
                 seat, slot = divmod((value >> 32) & 0xFF, 16)
                 monster = state.monsters[seat].get(slot)
@@ -420,6 +426,7 @@ class PlayableDuel:
                 self.crush_watches[self.turn_player]["remaining"] -= 1
             self.normal_placements.clear()
             self.forced_prompt_counts.clear()
+            self.ai_optional_repeats.clear()
             self.ai_plan_intents = [{}, {}]
             self.ai_battle_allowed = [False,False]
             self.ai_lingering_roar.clear()
@@ -715,6 +722,8 @@ class PlayableDuel:
                 self.ai_relinquished_used.add((player,slot))
             chain_id, = unpack_from("<I", body, 28)
             self.chain_origins[chain_id] = (player, location, slot)
+            if code in (61740673,51452091,58921041,82732705) and location==LOCATION_SZONE:
+                self.ai_pending_gate_links[chain_id]=(player,slot,code)
             if location == LOCATION_SZONE:
                 self.backrow_arrivals.pop((player, slot), None)
             self.chain_visual_links[chain_id] = {"link": chain_id, "player": player,
@@ -792,6 +801,7 @@ class PlayableDuel:
                 self.visual_events.append({"type": "chain_negate", **origin})
             self.negated_chains.add(body[0])
         elif kind == CHAIN_SOLVED:
+            self.ai_pending_gate_links.pop(body[0],None)
             if body[0] not in self.negated_chains:
                 link=self.chain_visual_links.get(body[0],{})
                 seat,code=link.get("player"),link.get("code")
@@ -847,6 +857,7 @@ class PlayableDuel:
             self.resolving_code = None
             self.revived_slots.clear()
             self.chain_origins.clear()
+            self.ai_pending_gate_links.clear()
             self.coin_calls.clear()
             self.chain_spell_sources.clear()
             self.negated_chains.clear()
@@ -1683,7 +1694,35 @@ class PlayableDuel:
                              opposing=tuple(replace(m,absorbed_card=absorbed.get((1-player,m.slot),-1)) for m in view.opposing))
                 if kind==IDLE:
                     self.ai_battle_allowed[player]=any(choice.action=="battle_phase" for choice in choices)
-                view = replace(view, own_grave=tuple(self.state.graves[player]),
+                pending=set(self.ai_pending_gate_links.values())
+                active_backrows=tuple(tuple(code for slot,(code,face) in self.spells[seat].items()
+                                           if face and (seat,slot,code) not in pending)
+                                      for seat in (player,1-player))
+                set_spells=tuple((slot,code) for slot,(code,face) in self.spells[player].items()
+                                 if not face and code in self.resources.cards and self.resources.cards[code].type&2)
+                # The native engine enforces the actual next-own-turn rule.
+                # Old set spells are only projected during our own main phase.
+                ready_spells=tuple(self.state.cards[code] for slot,code in set_spells
+                                   if code in self.state.cards and self.turn_player==player
+                                   and self.backrow_set_turn.get((player,slot),-1)<self.state.turn)
+                # Decree/Jinzo disabled traps can become active after the
+                # suppressor leaves; don't label those permanently disabled.
+                from ai.floodgates import JINZO, ROYAL_DECREE, BACKROW_GATES
+                jinzo_live=any(m.face_up and m.card and m.card.code==JINZO and not m.disabled
+                               for m in (*view.own,*view.opposing))
+                decree_live=any(code==ROYAL_DECREE and face and (seat,slot) not in self.ai_disabled_backrow
+                                and (seat,slot,code) not in pending
+                                for seat in (0,1) for slot,(code,face) in self.spells[seat].items())
+                disabled=tuple(code for seat,slot in self.ai_disabled_backrow
+                               for code,face in (self.spells[seat].get(slot,(0,False)),)
+                               if face and code in BACKROW_GATES and not (jinzo_live or decree_live and code!=ROYAL_DECREE))
+                view = replace(view,
+                               active_own_backrow=active_backrows[0],active_opposing_backrow=active_backrows[1],
+                               disabled_floodgates=disabled,
+                               set_spell_codes=tuple(code for _,code in set_spells),
+                               ready_set_spells=ready_spells,
+                               newly_set_backrow_slots=tuple(slot for slot,code in set_spells
+                                                           if self.backrow_set_turn.get((player,slot))==self.state.turn), own_grave=tuple(self.state.graves[player]),
                                opposing_grave=tuple(self.state.graves[1-player]),
                                own_backrow=tuple(code for code, _ in self.spells[player].values()),
                                opposing_backrow=tuple(code if face else None for code, face in self.spells[1-player].values()),
@@ -1791,6 +1830,23 @@ class PlayableDuel:
                 self.forced_prompt_counts[signature]+=1
                 if self.forced_prompt_counts[signature]>24:
                     raise RuntimeError(f"Repeated mandatory chain without state progress: turn={self.state.turn}, player={player}, phase={self.phase[0]}, prompt={body.hex()}")
+            # A native prompt can offer an optional effect whose resolution
+            # changes nothing. Repeated identical legal choices must not stall
+            # a turn. Keep the guard separate from mandatory-chain ordering.
+            repeat_signature=None
+            if self.is_ai(player) and kind in (IDLE,CHAIN) and any(x.choice.action in ("end_phase","battle_phase","pass_chain") for x in ranked):
+                repeat_signature=(player,self.phase[0],bytes(body),view.life,view.opposing_life,view.deck_count,
+                                  view.opposing_deck_count,tuple(c.code for c in view.hand),
+                                  tuple((m.slot,m.card.code if m.card else 0,m.face_up,m.in_attack,
+                                         m.card.attack if m.card else 0,m.card.defense if m.card else 0)
+                                        for row in (view.own,view.opposing) for m in row),
+                                  tuple(tuple(sorted(row.items())) for row in self.spells),
+                                  tuple(c.code for c in view.own_grave),tuple(c.code for c in view.opposing_grave),
+                                  tuple((link.get("player"),link.get("code")) for link in self.chain_visual_links.values()))
+                ranked=[replace(item,contributions={"repeated_optional_activation_no_progress":-1000000000})
+                        if item.choice.action in ("activate","chain") and
+                           self.ai_optional_repeats[repeat_signature,actions[item.choice.index].response]>=2
+                        else item for item in ranked]
             tribute_priority = None
             if self.is_ai(player) and self.pending_tribute and view.extra_tribute_slots:
                 # The native candidates, not board counts, decide what can actually
@@ -1805,6 +1861,8 @@ class PlayableDuel:
             else:
                 best = max(ranked, key=lambda option: (option.score, -(option.choice.slot or 0))).choice
             if self.is_ai(player):
+                if repeat_signature is not None and best.action in ("activate","chain"):
+                    self.ai_optional_repeats[repeat_signature,actions[best.index].response]+=1
                 if planning:
                     intent=plan_intents.get(best.index,{})
                     self.ai_plan_intents[player]={**intent,"source":best.card.code if best.card else best.source_code} if intent else {}
@@ -1853,6 +1911,10 @@ class PlayableDuel:
             slots = tuple(sorted((target[2] for target in raw.targets), key=lambda slot: utility(view.hand[slot], view, self.ai_profiles[player]))[:raw.selection_count])
         return replace(choice, card=card, slot=raw.target[2] if raw.target else choice.slot, slots=slots, source_code=raw.code if raw.label == "select_option" or (raw.origin and raw.origin[0] == player) else 0,
                        target_zone=raw.target[1] if raw.target else 0,
+                       origin_zone=raw.origin[1] if raw.origin else 0,
+                       origin_slot=raw.origin[2] if raw.origin else None,
+                       origin_face_up=bool(raw.origin and raw.origin[1]==LOCATION_SZONE and
+                                           self.spells[raw.origin[0]].get(raw.origin[2],(0,False))[1]),
                        opposing_target=raw.target[0] != player if raw.target else choice.opposing_target)
 
     def present(self, choice, action, selection_hint=None):

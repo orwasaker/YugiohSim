@@ -95,6 +95,16 @@ ai_caps:SetOperation(function()
             end
         end
     end
+    -- Track disabled public floodgates as well. A disabled continuous
+    -- Trap must not be mistaken for an active restriction.
+    local gates=Duel.GetMatchingGroup(Card.IsFaceup,0,LOCATION_SZONE,LOCATION_SZONE,nil)
+    for c in aux.Next(gates) do
+        local code=c:GetCode()
+        if (code==61740673 or code==51452091 or code==58921041 or code==82732705) and c:IsDisabled() then
+            local loc=c:GetControler()*16+c:GetSequence()
+            Duel.Hint(HINT_MESSAGE,0,0x59534f0000000000|loc)
+        end
+    end
     local monsters=Duel.GetMatchingGroup(Card.IsFaceup,0,LOCATION_MZONE,LOCATION_MZONE,nil)
     for c in aux.Next(monsters) do
         local flags=0

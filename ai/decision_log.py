@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from ai.observation import Card, Monster, Observation, Choice
 
-CATALOG_KEYS = ("card_types", "races", "original_attacks")
+CATALOG_KEYS = ("card_types", "races", "original_attacks", "original_defenses")
 
 LOG_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "YugiohSim" / "logs"
 
@@ -90,8 +90,8 @@ def replay(entry):
     data = {k: _tuples(v) for k,v in entry["observation"].items()}
     for key in ("own", "opposing"):
         data[key] = tuple(_monster(v) for v in data[key])
-    for key in ("hand", "own_grave", "opposing_grave", "extra_cards"):
-        data[key] = tuple(_card(v) for v in data[key])
+    for key in ("hand", "own_grave", "opposing_grave", "extra_cards", "known_opposing_hand", "ready_set_spells"):
+        if key in data:data[key] = tuple(_card(v) for v in data[key])
     data["attacking"] = _monster(data["attacking"])
     view = Observation(**data)
     choices = tuple(Choice(**{**{k:_tuples(v) for k,v in c.items()}, "card":_card(c["card"])}) for c in entry["choices"])

@@ -4,6 +4,7 @@ from ai.decks.beatdown import score_choices as combat, ScoredChoice, capability_
 from ai.decks.yugi_set1 import score_choices as yugi
 from ai.early_effects import effect_score, monster_value, hand_value
 from ai.card_strength import hand_removal_score, ritual_search_bonus, base_strength
+from ai.floodgates import card_activation_state, delayed_spell_value, from_view, gate_removal_target, BACKROW_GATES, SINGLE_GATE_REMOVAL, MONSTER_REMOVAL, IMPERIAL_ORDER, ROYAL_DECREE, ANTI_SPELL
 from ai.evaluation import strongest_attack, attack_power
 from ai.mass_removal import mass_removal_priority
 from ai.predictive import plan, initial, evaluate, equip_transition, battle_choice_values, harmful_borrowed_flip, CHANGE_OF_HEART, HEAVY_STORM, MESMERIC_CONTROL, EQUIPS, REBORN, CONTROL, POLY, RITUAL, BOARD, MESSAGES, TRAPS, FLIPS, FUSIONS, material_sets, SOUL_EXCHANGE, FIELD_RESET_FLIPS, combat_value, projected_battle, GRAVEKEEPERS_SERVANT, attack_cost, battle_restricted, SWORDS, THREATENING_ROAR, HAND_DISRUPTION, disruption_allowed
@@ -227,6 +228,9 @@ def tactical(c,v,profile,mandatory):
     a=c.action; card=c.card; code=card.code if card else c.source_code
     threat=strongest_attack(v.opposing); strength=strongest_attack(v.own)
     if a=="set_spell_trap":
+        deferred=delayed_spell_value(card,v)
+        if deferred is not None:return deferred
+        if dict(v.card_types).get(code,0)&4 and from_view(v).trap_negated:return -40
         if code in MESSAGES:return -100
         if profile=="kaiba_j" and len(v.own_backrow)>=1 and code!=BOARD:return -40
         if code==BOARD:return 80 if not any(x==BOARD for x in v.own_backrow) else -80
@@ -254,7 +258,22 @@ def tactical(c,v,profile,mandatory):
         if code==BOARD:return 90 if len(v.own_backrow)<=1 else -30
         if code in MESSAGES:return 90 if BOARD in v.own_face_up_backrow else -100
         if code==3027001:return 60 if BOARD in v.own_face_up_backrow or v.chain_code in REMOVAL else -20
-        if code in {51452091,61740673}:return 25 if len(v.opposing_backrow)>len(v.own_backrow) else -25
+        if code in {ROYAL_DECREE,IMPERIAL_ORDER,ANTI_SPELL}:
+            limits=from_view(v)
+            if code in limits.active:return -100
+            types=dict(v.card_types)
+            if code==IMPERIAL_ORDER:
+                # A hostile Spell already on the chain is the best reason
+                # to turn on Order; don't negate our own spell.
+                if v.chain_is_own and types.get(v.chain_code,0)&2:return -100
+                if not v.chain_is_own and types.get(v.chain_code,0)&2:return 90
+                return 12 if not any(types.get(h.code,0)&2 for h in v.hand) and v.opposing_hand_count>=3 else -30
+            if code==ROYAL_DECREE:
+                if v.chain_is_own and types.get(v.chain_code,0)&4:return -100
+                if not v.chain_is_own and types.get(v.chain_code,0)&4:return 90
+                if IMPERIAL_ORDER in limits.active and any(types.get(h.code,0)&2 for h in v.hand):return 80
+                return 25 if len(v.opposing_backrow)>len(v.own_backrow) else -25
+            return 35 if v.opponent_turn and sum(types.get(h.code,0)&2!=0 for h in v.hand)<=1 and v.opposing_hand_count>=2 else -20
         if code==88279736:return 45 if strength>=1500 and v.opposing_hand_count else -10
         if code==16762927:return 35 if profile=="kaiba_deck" else 10
         if code==57728570:return 50 if threat>=1500 else -20
@@ -282,12 +301,25 @@ def tactical(c,v,profile,mandatory):
             if len(v.own)>=5:return -1000
             return max((revival_value(c,v) for c in revival_candidates(v,code)),default=-1000)
         if code in CONTROL:return 60 if len(v.own)<5 else -50
-        if code in {POLY,RITUAL}:return 20
+        if code==RITUAL:
+            if not any(not m.effect_target_restricted for m in v.opposing) or from_view(v).monster_negated:return -10000
+            return 20
+        if code==POLY:return 20
         if code==MESMERIC_CONTROL:
             strong=max((m.card.attack for m in v.own if m.card and m.face_up and m.in_attack and not m.cannot_attack),default=0)
             weak=any(m.card and m.face_up and m.in_attack and m.card.attack<=2200 and m.card.attack<strong for m in v.opposing)
             return 45 if strong>2200 and weak else -10000
-        if code==25880422:return 20 if threat>strength else -10
+        if code==25880422:
+            # Merely rotating a monster does not stop its next-turn attacks.
+            # Use Block Attack to win a battle we otherwise couldn't, or
+            # against a genuinely persistent position lock.
+            targets=[m for m in v.opposing if m.face_up and m.in_attack and m.card]
+            if v.battle_available and any(m.card.attack>=a.card.attack>m.card.defense
+                     for m in targets for a in v.own if a.card and a.face_up and a.in_attack and not a.cannot_attack):
+                return 65
+            if any(m.cannot_change_position and m.card.attack>max(strength,1500) for m in targets):
+                return 35
+            return -100
         if code==SOUL_EXCHANGE:
             followups=soul_exchange_followups(v)
             if not followups:return -1000
@@ -337,6 +369,15 @@ def tactical(c,v,profile,mandatory):
             return revival_value(card,v)+max(card.attack,card.defense*.85)/120
         return utility(card,v,profile)+card.attack/120
     if a in ("effect_target","select_toggle") and c.target_zone in (4,8):
+        if v.effect_code==25880422:
+            if not c.opposing_target or card is None:return -10000
+            target=next((m for m in v.opposing if m.slot==c.slot),None)
+            if not target:return -10000
+            benefit=max((a.card.attack-card.defense for a in v.own if a.card and a.face_up and a.in_attack and not a.cannot_attack
+                         and card.attack>=a.card.attack>card.defense),default=0)
+            return 70+benefit/50 if v.battle_available and benefit>0 else 35 if target.cannot_change_position else -50
+        if card and gate_removal_target(card.code,v,v.effect_code):
+            return 10000 if c.opposing_target or card.code in (ANTI_SPELL,IMPERIAL_ORDER) else -50
         if v.effect_code in BIND and c.opposing_target:
             return 1000 if c.slot==v.incoming_attacker_slot else monster_value(card)
         if v.effect_code in METALMORPH:
@@ -571,6 +612,8 @@ def score_choices(view,choices,profile,planning=False,diagnostics=None,plan_inte
             parts={"global_battle_restriction":1 if view.battle_removal_available and SWORDS in view.opposing_backrow and not view.attack_declarations_blocked and not view.opposing_battle_protected else -10000}
         if conserve_single_defender_wipe(c,view):
             parts={"save_mass_removal_for_main1":-10000}
+        if c.action=="activate" and key[1]==RITUAL and (not any(not m.effect_target_restricted for m in view.opposing) or from_view(view).monster_negated):
+            parts={"no_viable_ritual_absorption":-10000}
         if c.action=="activate" and key[1] in HAND_DISRUPTION and not disruption_allowed(initial(view),key[1]):
             parts={"avoid_inefficient_hand_disruption":-10000}
         if c.action=="reposition" and c.card and any(m.slot==c.slot and not m.face_up for m in view.own):
@@ -580,7 +623,15 @@ def score_choices(view,choices,profile,planning=False,diagnostics=None,plan_inte
                 parts={"board_reset_context":reset_flip_value(c.card,view,c.slot)}
             elif c.card.code in {54652250,7089711} and not view.opposing:
                 parts={"avoid_friendly_mandatory_removal":-10000}
-        if plan_intents is not None and outcome and outcome["intent"]:
+        # A legal card activation may still be negated. This veto comes
+        # after mass-destruction and lethal bonuses, so neither can defeat it.
+        blocked=card_activation_state(c,view)
+        if blocked and not mandatory:
+            parts={blocked:-10000000}
+        if c.action=="set_spell_trap" and c.card:
+            deferred=delayed_spell_value(c.card,view)
+            if deferred is not None:parts={"delayed_spell_preparation":deferred}
+        if plan_intents is not None and outcome and outcome["intent"] and not blocked:
             plan_intents[c.index]=outcome["intent"]
         if parts:
             adjustments=capability_adjustments(c,view)

@@ -6,6 +6,7 @@ from ..evaluation import attack_power, is_winning, strongest_attack
 from ..observation import Card, Choice, Monster, Observation
 from ..mass_removal import mass_removal_priority, MASS_TRAPS
 from ..card_strength import hand_removal_score
+from ..floodgates import card_activation_state, delayed_spell_value
 
 HANE_HANE = 7089711
 MAN_EATER_BUG = 54652250
@@ -323,6 +324,12 @@ def score_choices(view: Observation, choices: tuple[Choice, ...]) -> list[Scored
             parts = {"mass_destruction_priority": priority}
         elif choice.action == "set_spell_trap" and choice.card and choice.card.code in MASS_TRAPS:
             parts = {"set_mass_removal_trap": 28}
+        blocked=card_activation_state(choice,view)
+        if blocked and any(c.action in ("end_phase","battle_phase","main_phase_2","pass_chain","no","cancel_selection") for c in choices):
+            parts={blocked:-10000000}
+        if choice.action=="set_spell_trap" and choice.card:
+            delayed=delayed_spell_value(choice.card,view)
+            if delayed is not None:parts={"delayed_spell_preparation":delayed}
         if parts is not None:
             parts.update(capability_adjustments(choice, view))
             scores.append(ScoredChoice(choice, parts))

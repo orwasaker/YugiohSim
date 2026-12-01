@@ -7,6 +7,7 @@ from contextvars import ContextVar
 from time import perf_counter
 from ai.observation import Card, Monster
 from ai.mass_removal import MASS_TRAPS
+from ai.floodgates import restrictions, spell_type, MONSTER_GATES, BACKROW_GATES, SKILL_DRAIN, SINGLE_GATE_REMOVAL
 
 EQUIPS={40619825:1000,65169794:500,98495314:500,64047146:700,99597615:700,83225447:700,22046459:0}
 REBORN={83764718,83764719,70828912}
@@ -88,15 +89,21 @@ class State:
     absorption_used: tuple=()
     last_ritual: tuple=()
     last_absorb: tuple=()
+    active_other_backrow: tuple | None=None
+    disabled_floodgates: tuple=()
+    ready_set_spells: tuple=()
+    set_spell_codes: tuple=()
 
 def initial(v):
-    return State(v.hand,v.own,v.opposing,v.own_grave,v.opposing_grave,v.own_backrow,v.opposing_backrow,v.normal_available,v.life,v.opposing_life,v.deck_count,v.opposing_deck_count,v.opposing_hand_count,v.extra_cards,v.stolen_slots,battle=v.battle_available,types=v.card_types,original_attacks=v.original_attacks,position_locks=v.position_locks,equips=v.equip_links,external_tributes=v.extra_tribute_slots,own_face_up_backrow=v.own_face_up_backrow,
+    return State(v.hand,v.own,v.opposing,v.own_grave,v.opposing_grave,v.own_backrow,v.opposing_backrow,v.normal_available,v.life,v.opposing_life,v.deck_count,v.opposing_deck_count,v.opposing_hand_count,v.extra_cards,v.stolen_slots,battle=v.battle_available,types=v.card_types,original_attacks=v.original_attacks,position_locks=v.position_locks,equips=v.equip_links,external_tributes=v.extra_tribute_slots,own_face_up_backrow=v.own_face_up_backrow if v.active_own_backrow is None else v.active_own_backrow,
                  attack_declarations_blocked=v.attack_declarations_blocked,
                  opposing_battle_protected=v.opposing_battle_protected,
                  own_battle_protected=v.own_battle_protected,
                  opposing_attack_declarations_blocked=v.opposing_attack_declarations_blocked,
                  swords_locked_slots=v.swords_locked_slots,known_enemy_hand=v.known_opposing_hand,
-                 original_defenses=v.original_defenses,absorption_used=v.relinquished_used_slots)
+                 original_defenses=v.original_defenses,absorption_used=v.relinquished_used_slots,
+                 active_other_backrow=v.active_opposing_backrow,disabled_floodgates=v.disabled_floodgates,
+                 ready_set_spells=v.ready_set_spells,set_spell_codes=v.set_spell_codes)
 
 def remove(seq,item):
     a=list(seq); a.remove(item); return tuple(a)
@@ -570,7 +577,15 @@ def evaluate(s,profile):
     score=own-opp+sum(reserve_value(c,types,profile) for c in s.hand)
     score+=s.unknown_draws*1.65-s.enemy_hand*1.65+s.disruption_value
     # Active equipment is a commitment, not an additional flexible resource.
-    score+=sum(.95 if c in TRAPS else .25 if c in EQUIPS else .6 for c in s.back)
+    # Set spells remain useful future options, discounted for delay and
+    # exposure. Do not count them as current-turn spell resolutions.
+    set_counts=Counter(s.set_spell_codes)
+    for code in s.back:
+        if set_counts[code]:
+            set_counts[code]-=1
+            score+=.7*reserve_value(Card(code,0,0,0),types,profile)
+        else:
+            score+=.95 if code in TRAPS else .25 if code in EQUIPS else .6
     score-=len(s.other_back)*.6
     score+=(s.life-s.enemy_life)/1800-s.risk
     # Reserve the mandatory draw. A deck-out next turn is not worth routine
@@ -640,10 +655,17 @@ def disruption_transition(s,c):
     return change_life(t,life=t.life-cost)
 
 
+def state_restrictions(s):
+    return restrictions(s.own,s.opp,s.own_face_up_backrow,
+                        s.other_back if s.active_other_backrow is None else s.active_other_backrow,
+                        s.disabled_floodgates)
+
+
 def transitions(s,types):
     # Every transition is a prediction, never a native response.
+    limits=state_restrictions(s)
     for source in s.own:
-        if source.card and source.card.code==RELINQUISHED:
+        if source.card and source.card.code==RELINQUISHED and not limits.monster_negated:
             for target in s.opp:
                 child=absorb_monster(s,source,target)
                 if child is not None:yield ("activate",RELINQUISHED),child
@@ -674,10 +696,31 @@ def transitions(s,types):
                 for atk in (True,False):
                     q=summon(t,c,atk)
                     if q:yield ("normal_summon" if atk else "set_monster",c.code),q
-    for c in sorted(set(s.hand),key=lambda c:c.code):
+    source_state=s
+    # Model a previously set Spell when it can now be activated. It is
+    # temporarily moved into the existing spend path, not drawn again.
+    candidates=[(c,False) for c in sorted(set(s.hand),key=lambda c:c.code)]
+    candidates.extend((c,True) for c in sorted(set(s.ready_set_spells),key=lambda c:c.code))
+    for c,from_set in candidates:
+        s=source_state
         code=c.code
-        if types.get(code,0)&4 and len(s.back)<5:
+        typ=types.get(code,0)
+        if not from_set and typ&4 and len(s.back)<5 and not limits.trap_negated:
             yield ("set_spell_trap",code),replace(s,hand=remove(s.hand,c),back=s.back+(code,))
+        # Anti-Spell preparation is modeled as a delayed reserve. A card
+        # set here never enters ready_set_spells during this turn.
+        if not from_set and typ&2 and limits.spell_delayed and not limits.spell_negated and len(s.back)<4:
+            from ai.card_strength import base_strength
+            if code not in s.set_spell_codes and base_strength(c,types)>=35:
+                yield ("set_spell_trap",code),replace(s,hand=remove(s.hand,c),back=s.back+(code,),
+                                                      set_spell_codes=s.set_spell_codes+(code,))
+        if typ&2 and (limits.spell_negated or limits.spell_prohibited or limits.spell_delayed and not from_set):
+            continue
+        if typ&4 and limits.trap_negated:continue
+        if from_set:
+            if code not in s.back or code not in s.set_spell_codes:continue
+            s=replace(s,hand=s.hand+(c,),back=remove(s.back,code),ready_set_spells=remove(s.ready_set_spells,c),
+                      set_spell_codes=remove(s.set_spell_codes,code))
         if code==SOUL_EXCHANGE and s.normal and s.opp and s.battle and not s.external_tributes:
             # Evaluate the complete tribute setup; battle is forfeited.
             excluded=0x40|0x80|0x2000|0x800000|0x4000000|0x2000000
@@ -749,6 +792,8 @@ def transitions(s,types):
                         # for continuation after the activation is committed.
                         yield ("activate",code),replace(q,last_fusion=(f.code,tuple((2 if where=="h" else 4,i,m.code) for where,i,m in group)))
         elif code==RITUAL:
+            if limits.monster_negated or not any(not m.effect_target_restricted for m in s.opp):
+                continue
             for ritual_index,r in enumerate(s.hand):
                 if r.code!=RELINQUISHED:continue
                 # Black Illusion Ritual needs one or more levels; any single
@@ -766,17 +811,26 @@ def transitions(s,types):
                     t=spend(t,c)
                     t=replace(t,hand=remove(t.hand,r))
                     child=summon(t,r)
-                    if child:
+                    if child and len(child.back)<5:
                         yield ("activate",code),replace(child,last_ritual=(r.code,((2 if where=="h" else 4,i,m.code),)))
         elif code==12580477 and s.opp:
             yield ("activate",code),remove_field(spend(s,c),enemy_slots=tuple(m.slot for m in s.opp if not m.effect_protection))
-        elif code==5318639 and SWORDS in s.other_back:
-            # MST can remove one active Swords. Do not remove any lingering
-            # trap effects, nor claim that a second Swords was also removed.
-            t=replace(spend(s,c),other_back=remove(s.other_back,SWORDS))
-            if SWORDS not in t.other_back:
-                t=replace(t,own=tuple(replace(m,cannot_attack=False) if m.slot in s.swords_locked_slots else m for m in t.own),swords_locked_slots=())
-            yield ("activate",code),t
+        elif code==5318639:
+            # MST can remove a public restriction on either side, including
+            # our own Anti-Spell. Never model removing unknown cards as a
+            # guaranteed unlock; Imperial Order already vetoed this Spell.
+            for opposing,row in ((True,s.other_back),(False,s.own_face_up_backrow)):
+                for target in sorted(set(x for x in row if x==SWORDS or x in BACKROW_GATES)):
+                    if opposing:
+                        active=s.active_other_backrow
+                        t=replace(spend(s,c),other_back=remove(s.other_back,target),
+                                  active_other_backrow=remove(active,target) if active is not None and target in active else active)
+                        if target==SWORDS and SWORDS not in t.other_back:
+                            t=replace(t,own=tuple(replace(m,cannot_attack=False) if m.slot in s.swords_locked_slots else m for m in t.own),swords_locked_slots=())
+                    else:
+                        t=replace(spend(s,c),back=remove(s.back,target),
+                                  own_face_up_backrow=remove(s.own_face_up_backrow,target))
+                    yield ("activate",code),t
         elif code in SWEEP and code!=12580477 and s.other_back:
             # Do not project stale equipped ATK after destroying the equip.
             # Ordinary printed stats are a conservative approximation here.
@@ -794,7 +848,10 @@ def transitions(s,types):
             t=replace(t,other_back=(),back=() if code==19613556 else s.back,
                       own=restore(t.own,False),opp=restore(t.opp,True),
                       equips=tuple(link for link in t.equips if link not in cleared),
-                      own_face_up_backrow=() if code==19613556 else t.own_face_up_backrow)
+                      own_face_up_backrow=() if code==19613556 else t.own_face_up_backrow,
+                      active_other_backrow=(),
+                      ready_set_spells=() if code==19613556 else t.ready_set_spells,
+                      set_spell_codes=() if code==19613556 else t.set_spell_codes)
             for source,enemy,i,ec in cleared:
                 if ec==70828912:
                     t=remove_field(t,() if enemy else (i,),(i,) if enemy else ())
@@ -851,8 +908,11 @@ def action_intent(before, after, key):
     if action=="activate" and code==POLY and after.last_fusion:
         fusion,materials=after.last_fusion
         return {"role":"fusion","code":fusion,"materials":materials}
-    if action=="activate" and code==5318639 and SWORDS in before.other_back and before.other_back.count(SWORDS)>after.other_back.count(SWORDS):
-        return {"role":"remove_swords"}
+    if action=="activate" and code==5318639:
+        for opposing,old,new in ((True,before.other_back,after.other_back),(False,before.own_face_up_backrow,after.own_face_up_backrow)):
+            lost=Counter(old)-Counter(new)
+            for target in (SWORDS,*sorted(BACKROW_GATES)):
+                if lost[target]:return {"role":"remove_backrow_lock","code":target,"opposing":opposing}
     if action=="activate" and code in REBORN:
         own=Counter(c.code for c in before.grave)-Counter(c.code for c in after.grave)
         enemy=Counter(c.code for c in before.other_grave)-Counter(c.code for c in after.other_grave)
@@ -882,8 +942,8 @@ def intent_matches(choice, intent):
             return any(zone==choice.target_zone and code==choice.card.code and (zone==2 or slot==choice.slot)
                        for zone,slot,code in intent["materials"])
         return False
-    if role=="remove_swords":
-        return choice.action=="effect_target" and choice.opposing_target and choice.target_zone==8 and choice.card is not None and choice.card.code==SWORDS
+    if role in ("remove_swords","remove_backrow_lock"):
+        return choice.action=="effect_target" and choice.opposing_target==intent.get("opposing",True) and choice.target_zone==8 and choice.card is not None and choice.card.code==intent.get("code",SWORDS)
     if role=="revive":
         if choice.card is None or choice.card.code!=intent["code"]:return False
         if choice.action=="grave_target":return choice.opposing_target==intent["opposing"]
@@ -957,14 +1017,14 @@ def _plan(view,choices,profile,width,depth,diagnostics):
     # does not by itself establish the right to conduct a Battle Phase.
     allowed={(c.action,c.card.code if c.card else c.source_code) for c in choices}
     base=evaluate(root,profile); best=PlanScores()
-    modeled={c.code for c in root.hand if c.code in set(EQUIPS)|REBORN|CONTROL|SWEEP|{POLY,RITUAL,SOUL_EXCHANGE,55144522,79571449,70368879,44763025,17375316,42829885,5318639}}
-    if SWORDS not in root.other_back:
+    modeled={c.code for c in (*root.hand,*root.ready_set_spells) if c.code in set(EQUIPS)|REBORN|CONTROL|SWEEP|{POLY,RITUAL,SOUL_EXCHANGE,55144522,79571449,70368879,44763025,17375316,42829885,5318639}}
+    if not (SWORDS in root.other_back or BACKROW_GATES.intersection((*root.other_back,*root.own_face_up_backrow))):
         modeled.discard(5318639)
     activation_keys={key for key in allowed if key[0]=='activate' and key[1] in modeled}
     best.update({key:-5.0 for key in activation_keys})
     retained={key:0.0 for key in activation_keys}
     spent_best={key:float('-inf') for key in activation_keys}
-    root_counts=Counter(c.code for c in root.hand)
+    root_counts=Counter(c.code for c in root.hand)+Counter(root.set_spell_codes)
     paths={}; spent_paths={}; retained_paths={}
     frontier=[(root,None,(),{},0)]
     def terminal(state,score,length,intent,uncertain):
@@ -1014,7 +1074,7 @@ def _plan(view,choices,profile,width,depth,diagnostics):
                     if score>best.get(origin,-1000):paths[origin]=history_next
                 else:history_next=()
                 best[origin]=max(best.get(origin,-1000),score)
-                counts=Counter(c.code for c in child.hand)
+                counts=Counter(c.code for c in child.hand)+Counter(child.set_spell_codes)
                 for activation in activation_keys:
                     if counts[activation[1]]>=root_counts[activation[1]]:
                         if diagnostics is not None and score>retained[activation]:retained_paths[activation]=history_next
