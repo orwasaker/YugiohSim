@@ -7,7 +7,7 @@ from contextvars import ContextVar
 from time import perf_counter
 from ai.observation import Card, Monster
 from ai.mass_removal import MASS_TRAPS
-from ai.floodgates import restrictions, spell_type, MONSTER_GATES, BACKROW_GATES, SKILL_DRAIN, SINGLE_GATE_REMOVAL
+from ai.floodgates import restrictions, spell_type, MONSTER_GATES, BACKROW_GATES, SKILL_DRAIN, SINGLE_GATE_REMOVAL, project_gate_change
 
 EQUIPS={40619825:1000,65169794:500,98495314:500,64047146:700,99597615:700,83225447:700,22046459:0}
 REBORN={83764718,83764719,70828912}
@@ -578,7 +578,15 @@ def evaluate(s,profile):
     types=dict(s.types)
     own=sum(combat_value(m) for m in s.own)
     opp=sum(combat_value(m) for m in s.opp)
-    score=own-opp+sum(reserve_value(c,types,profile) for c in s.hand)
+    limits=state_restrictions(s)
+    def usable_reserve(c):
+        value=reserve_value(c,types,profile)
+        typ=types.get(c.code,0)
+        if typ&2 and limits.spell_negated:return .30*value
+        if typ&4 and limits.trap_negated:return .45*value
+        if typ&2 and limits.spell_delayed:return .80*value
+        return value
+    score=own-opp+sum(usable_reserve(c) for c in s.hand)
     score+=s.unknown_draws*1.65-s.enemy_hand*1.65+s.disruption_value
     # Active equipment is a commitment, not an additional flexible resource.
     # Set spells remain useful future options, discounted for delay and
@@ -587,7 +595,7 @@ def evaluate(s,profile):
     for code in s.back:
         if set_counts[code]:
             set_counts[code]-=1
-            score+=.7*reserve_value(Card(code,0,0,0),types,profile)
+            score+=.7*usable_reserve(Card(code,0,0,0))
         else:
             score+=.95 if code in TRAPS else .25 if code in EQUIPS else .6
     score-=len(s.other_back)*.6
@@ -663,6 +671,15 @@ def state_restrictions(s):
     return restrictions(s.own,s.opp,s.own_face_up_backrow,
                         s.other_back if s.active_other_backrow is None else s.active_other_backrow,
                         s.disabled_floodgates)
+
+
+def refresh_gate_change(before,after):
+    """Restore/suppress gate monsters when the projected backrow changes."""
+    own,opp,_=project_gate_change(after.own,after.opp,state_restrictions(before),
+                                 after.own_face_up_backrow,
+                                 after.other_back if after.active_other_backrow is None else after.active_other_backrow,
+                                 after.disabled_floodgates)
+    return replace(after,own=own,opp=opp)
 
 
 def transitions(s,types):
@@ -824,7 +841,7 @@ def transitions(s,types):
             # our own Anti-Spell. Never model removing unknown cards as a
             # guaranteed unlock; Imperial Order already vetoed this Spell.
             for opposing,row in ((True,s.other_back),(False,s.own_face_up_backrow)):
-                for target in sorted(set(x for x in row if x==SWORDS or x in BACKROW_GATES)):
+                for target in sorted(set(x for x in row if x==SWORDS or x in BACKROW_GATES or opposing and x in {45986603,70828912})):
                     if opposing:
                         active=s.active_other_backrow
                         t=replace(spend(s,c),other_back=remove(s.other_back,target),
@@ -834,6 +851,29 @@ def transitions(s,types):
                     else:
                         t=replace(spend(s,c),back=remove(s.back,target),
                                   own_face_up_backrow=remove(s.own_face_up_backrow,target))
+                    if opposing and target in {45986603,70828912}:
+                        links=[link for link in t.equips if link[0] and link[3]==target]
+                        # Duplicate equips cannot be distinguished by code
+                        # alone; leave ambiguous instances to native tactics.
+                        if len(links)!=1:continue
+                        link=links[0]
+                        _,enemy,i,ec=link
+                        t=replace(t,equips=tuple(x for x in t.equips if x!=link))
+                        row=t.opp if enemy else t.own
+                        m=next((m for m in row if m.slot==i),None)
+                        if m is None:continue
+                        if ec==70828912:
+                            if not m.effect_protection:t=remove_field(t,() if enemy else (i,),(i,) if enemy else ())
+                        elif enemy:
+                            new_slot=slot(t)
+                            if new_slot is None:continue
+                            # Return the controlled monster; preserve other
+                            # equip links on it, with their target relocated.
+                            t=replace(t,opp=remove(t.opp,m),own=t.own+(replace(m,slot=new_slot,protected_against=()),),
+                                      equips=tuple((source,False,new_slot,code2) if target_enemy and j==i else (source,target_enemy,j,code2)
+                                                   for source,target_enemy,j,code2 in t.equips))
+                        else:continue
+                    t=refresh_gate_change(s,t)
                     yield ("activate",code),t
         elif code in SWEEP and code!=12580477 and s.other_back:
             # Do not project stale equipped ATK after destroying the equip.
@@ -870,6 +910,7 @@ def transitions(s,types):
                             t=replace(t,**{"own" if enemy else "opp":dest+(replace(m,slot=new_slot,protected_against=()),)})
             if SWORDS in s.other_back and SWORDS not in t.other_back:
                 t=replace(t,own=tuple(replace(m,cannot_attack=False) if m.slot in s.swords_locked_slots else m for m in t.own),swords_locked_slots=())
+            t=refresh_gate_change(s,t)
             yield ("activate",code),t
         elif code in (55144522,79571449,70368879):
             n=3 if code==79571449 else 2 if code==55144522 else 1
@@ -915,7 +956,7 @@ def action_intent(before, after, key):
     if action=="activate" and code==5318639:
         for opposing,old,new in ((True,before.other_back,after.other_back),(False,before.own_face_up_backrow,after.own_face_up_backrow)):
             lost=Counter(old)-Counter(new)
-            for target in (SWORDS,*sorted(BACKROW_GATES)):
+            for target in (SWORDS,45986603,70828912,*sorted(BACKROW_GATES)):
                 if lost[target]:return {"role":"remove_backrow_lock","code":target,"opposing":opposing}
     if action=="activate" and code in REBORN:
         own=Counter(c.code for c in before.grave)-Counter(c.code for c in after.grave)
@@ -1022,7 +1063,7 @@ def _plan(view,choices,profile,width,depth,diagnostics):
     allowed={(c.action,c.card.code if c.card else c.source_code) for c in choices}
     base=evaluate(root,profile); best=PlanScores()
     modeled={c.code for c in (*root.hand,*root.ready_set_spells) if c.code in set(EQUIPS)|REBORN|CONTROL|SWEEP|{POLY,RITUAL,SOUL_EXCHANGE,55144522,79571449,70368879,44763025,17375316,42829885,5318639}}
-    if not (SWORDS in root.other_back or BACKROW_GATES.intersection((*root.other_back,*root.own_face_up_backrow))):
+    if not (SWORDS in root.other_back or {45986603,70828912}.intersection(root.other_back) or BACKROW_GATES.intersection((*root.other_back,*root.own_face_up_backrow))):
         modeled.discard(5318639)
     activation_keys={key for key in allowed if key[0]=='activate' and key[1] in modeled}
     best.update({key:-5.0 for key in activation_keys})

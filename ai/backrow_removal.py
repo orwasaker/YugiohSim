@@ -7,7 +7,7 @@ The native engine still decides legal targeting and actual resolution.
 from collections import Counter
 from ai.card_strength import base_strength
 from ai.observation import Card
-from ai.floodgates import BACKROW_GATES, gate_removal_target, from_view
+from ai.floodgates import BACKROW_GATES, gate_removal_value, from_view
 
 SINGLE_DESTRUCTION={5318639,60082869,37576645,17449108} # MST, Dust, Twister, Nobleman of Extermination
 FACEUP_ONLY={37576645}
@@ -55,8 +55,17 @@ def target_value(removal,opposing,slot,code,face,v):
     if removal in SET_ONLY and face:return -10000
     if removal in FACEUP_ONLY and not face:return -10000
     if face and spent_chain_card(code,opposing,slot,v):return -10000
-    if face and code is not None and gate_removal_target(code,v,removal):
-        return 95
+    if face and code is not None and code in BACKROW_GATES:
+        value=gate_removal_value(code,v,removal,opposing)
+        if value is not None:return value if value>0 else -10000
+    if face and opposing and code in (45986603,70828912):
+        # A live Snatch returns our monster; Premature destroys the revived
+        # monster. Prioritize a real board swing over marginal lock removal.
+        links=[(enemy,idx) for source,enemy,idx,ec in v.equip_links if source and ec==code]
+        if links:
+            bodies=[m for enemy,idx in links for m in (v.opposing if enemy else v.own) if m.slot==idx and m.card]
+            if bodies:return 95+min(35,max(m.card.attack for m in bodies)/100)
+        return 80
     if not opposing:
         # Own cards are not ordinary removal targets. An obstructing gate
         # can be an exception, evaluated above.

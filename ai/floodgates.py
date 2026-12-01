@@ -3,7 +3,7 @@
 The model distinguishes activation prohibition, effect negation and delayed
 card activation. It never submits actions not present in the native prompt.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 IMPERIAL_ORDER=61740673
 ROYAL_DECREE=51452091
@@ -95,6 +95,117 @@ def card_activation_state(choice,v):
         return "monster_effect_negated"
     return None
 
+def project_gate_change(own,opp,old,own_face,enemy_face,disabled=()):
+    """Recompute continuous locks after a projected board change.
+
+    A gate monster disabled under active Skill Drain can regain its
+    restriction when the last Drain leaves. The observed root is never
+    changed. Other independent sources of monster negation may exist;
+    the native engine re-observes them after each real resolution.
+    """
+    now=restrictions(own,opp,own_face,enemy_face,disabled)
+    if old.monster_negated and not now.monster_negated:
+        def restore(row):
+            return tuple(replace(m,disabled=False) if m.face_up and m.card and
+                         m.card.code in MONSTER_GATES else m for m in row)
+        own,opp=restore(own),restore(opp)
+        now=restrictions(own,opp,own_face,enemy_face,disabled)
+    if now.monster_negated and not old.monster_negated:
+        def suppress(row):
+            return tuple(replace(m,disabled=True) if m.face_up and m.card and
+                         m.card.code in MONSTER_GATES else m for m in row)
+        own,opp=suppress(own),suppress(opp)
+        now=restrictions(own,opp,own_face,enemy_face,disabled)
+    return own,opp,now
+
+
+def remove_one(seq,code):
+    seq=list(seq)
+    if code in seq:seq.remove(code)
+    return tuple(seq)
+
+
+def gate_removal_projection(v,code,opposing):
+    own_face=v.own_face_up_backrow if v.active_own_backrow is None else v.active_own_backrow
+    enemy_face=tuple(c for c in (v.opposing_backrow if v.active_opposing_backrow is None else v.active_opposing_backrow) if c is not None)
+    own,opp=v.own,v.opposing
+    if code in BACKROW_GATES:
+        if opposing:enemy_face=remove_one(enemy_face,code)
+        else:own_face=remove_one(own_face,code)
+    else:
+        row=opp if opposing else own
+        victim=next((m for m in row if m.face_up and m.card and m.card.code==code),None)
+        if victim:
+            if opposing:opp=remove_one(opp,victim)
+            else:own=remove_one(own,victim)
+    return project_gate_change(own,opp,from_view(v),own_face,enemy_face,v.disabled_floodgates)[2]
+
+
+def restriction_option_value(v,r,spent_code=0):
+    """Value usable options for both players, without reading hidden cards.
+
+    Larger values favor the AI. This common scale is used for removal,
+    including lock reversals. Continuous negation and activation prohibition
+    both deny the corresponding card category.
+    """
+    from ai.card_strength import base_strength, CARD_TRAITS, EFFECT_WEIGHTS
+    from ai.observation import Card
+    types=dict(v.card_types)
+    hand=list(v.hand)
+    spent=next((c for c in hand if c.code==spent_code),None)
+    if spent:hand.remove(spent)
+    def rating(code):return base_strength(Card(code,0,0,0),types)
+    def options(flag):
+        own=sum(.45*base_strength(c,types) for c in hand if types.get(c.code,0)&flag)
+        own+=sum((.80 if c in v.own_face_up_backrow else .48)*rating(c)
+                 for c in v.own_backrow if c not in BACKROW_GATES and c!=spent_code and types.get(c,0)&flag)
+        enemy=sum(.70*rating(c) for c in v.opposing_backrow if c is not None and
+                  c not in BACKROW_GATES and types.get(c,0)&flag)
+        enemy+=8*sum(c is None for c in v.opposing_backrow)+(6 if flag==SPELL else 3)*v.opposing_hand_count
+        return own-enemy
+    result=0.0
+    if r.spell_negated or r.spell_prohibited:result-=options(SPELL)
+    elif r.spell_delayed:result-=.35*options(SPELL)
+    if r.trap_negated or r.trap_prohibited:result-=options(TRAP)
+    def monster_effects(row):
+        return sum(55 if m.card.code==64631466 else
+                   min(35,sum(max(0,EFFECT_WEIGHTS.get(k,0))*n for k,n in CARD_TRAITS.get(m.card.code,()))*.45)
+                   for m in row if m.face_up and m.card and types.get(m.card.code,0)&0x20 and
+                   m.card.code not in MONSTER_GATES|{23401839,57617178,78010363,26202165,95178994,83011277,83011278,95956346})
+    if r.monster_negated:result+=monster_effects(v.opposing)-monster_effects(v.own)
+    return result
+
+
+def sweep_relocks_spells(code,v):
+    """Heavy Storm can remove the effect that currently permits our Spells."""
+    if code!=19613556:return False
+    before=from_view(v)
+    if before.spell_negated or before.spell_prohibited:return False
+    _,_,after=project_gate_change(v.own,v.opposing,before,(),(),())
+    return after.spell_prohibited and any(c.code!=code and dict(v.card_types).get(c.code,0)&SPELL
+                                          for c in (*v.hand,*v.ready_set_spells))
+
+
+def gate_removal_value(code,v,removal,opposing):
+    """Net value of removing this particular gate, on ordinary target scale."""
+    if code not in BACKROW_GATES|MONSTER_GATES:return None
+    if code in BACKROW_GATES and removal not in SINGLE_GATE_REMOVAL:return None
+    if code in MONSTER_GATES and removal not in MONSTER_REMOVAL:return None
+    before=from_view(v)
+    after=gate_removal_projection(v,code,opposing)
+    delta=restriction_option_value(v,after,removal)-restriction_option_value(v,before,removal)
+    # Avoid restoring a powerful lock simply to remove a minor restriction.
+    spells=[c for c in (*v.hand,*v.ready_set_spells) if c.code!=removal and dict(v.card_types).get(c.code,0)&SPELL]
+    if not (before.spell_negated or before.spell_prohibited) and (after.spell_negated or after.spell_prohibited) and spells:
+        delta-=25
+    # A hostile card is a resource even if its effect is currently inactive.
+    # Spending a removal card on our own gate needs a meaningful net gain.
+    score=(35 if opposing else -25)+delta
+    if not opposing and code==IMPERIAL_ORDER and code in before.active:
+        score+=8 # avoiding maintenance
+    return max(-1000,min(160,score))
+
+
 def gate_is_obstructing(code,v):
     """A symmetric floodgate is not automatically an enemy to destroy."""
     if code not in from_view(v).active:return False
@@ -114,9 +225,8 @@ def gate_is_obstructing(code,v):
 
 def gate_removal_target(code,v,removal):
     """Priority for a face-up target whose removal restores our options."""
-    if not gate_is_obstructing(code,v):return False
-    if removal in SINGLE_GATE_REMOVAL and code in BACKROW_GATES:return True
-    return removal in MONSTER_REMOVAL and code in MONSTER_GATES
+    return any((value:=gate_removal_value(code,v,removal,opposing)) is not None and value>=60
+               for opposing in (False,True))
 
 def floodgate_activation_value(code,v):
     """Estimate the net change in useful options on both sides.

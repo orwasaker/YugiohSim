@@ -1804,7 +1804,8 @@ class PlayableDuel:
                         if (intent.get("role")=="tribute" and self.pending_tribute or
                             intent.get("role")!="tribute" and view.effect_code==intent.get("source")):
                             ranked=[replace(item,contributions={**item.contributions,"continue_predicted_plan":1000000})
-                                    if intent_matches(item.choice,intent) or
+                                    if (intent_matches(item.choice,intent) and
+                                        not (intent.get("role")=="remove_backrow_lock" and item.score<=-1000)) or
                                     (self.fusion_material_prompt and self.fusion is not None and
                                      self.fusion["code"] in (0,intent.get("code")) and
                                      fusion_material_priority(intent,item.choice,self.fusion["selected"],player))

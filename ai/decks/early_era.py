@@ -8,7 +8,7 @@ from ai.floodgates import card_activation_state, delayed_spell_value, from_view,
 from ai.evaluation import strongest_attack, attack_power
 from ai.mass_removal import mass_removal_priority
 from ai.backrow_removal import removal_activation_value, removal_target_value
-from ai.floodgates import floodgate_activation_value
+from ai.floodgates import floodgate_activation_value, gate_removal_value, sweep_relocks_spells
 from ai.predictive import plan, initial, evaluate, equip_transition, battle_choice_values, harmful_borrowed_flip, CHANGE_OF_HEART, HEAVY_STORM, MESMERIC_CONTROL, EQUIPS, REBORN, CONTROL, POLY, RITUAL, BOARD, MESSAGES, TRAPS, FLIPS, FUSIONS, material_sets, SOUL_EXCHANGE, FIELD_RESET_FLIPS, combat_value, projected_battle, GRAVEKEEPERS_SERVANT, attack_cost, battle_restricted, SWORDS, THREATENING_ROAR, HAND_DISRUPTION, disruption_allowed
 
 SEARCHERS={26202165,78010363,83011277,83011278,95178994,23401839,57617178}
@@ -368,8 +368,10 @@ def tactical(c,v,profile,mandatory):
             benefit=max((a.card.attack-card.defense for a in v.own if a.card and a.face_up and a.in_attack and not a.cannot_attack
                          and card.attack>=a.card.attack>card.defense),default=0)
             return 70+benefit/50 if v.battle_available and benefit>0 else 35 if target.cannot_change_position else -50
-        if card and gate_removal_target(card.code,v,v.effect_code):
-            return 10000
+        if card and c.target_zone==4:
+            gate_value=gate_removal_value(card.code,v,v.effect_code,c.opposing_target)
+            if gate_value is not None:
+                return max(-1000,min(160,(50+monster_value(card) if c.opposing_target else 0)+gate_value-35))
         if v.effect_code in BIND and c.opposing_target:
             return 1000 if c.slot==v.incoming_attacker_slot else monster_value(card)
         if v.effect_code in METALMORPH:
@@ -549,6 +551,11 @@ def score_choices(view,choices,profile,planning=False,diagnostics=None,plan_inte
         if c.action=="effect_group":parts={"cost":-sum(utility(m.card,view,profile) for m in view.own if m.slot in c.slots)}
         # Shared mass-removal policy takes precedence over ordinary development.
         mass_priority = mass_removal_priority(c,view)
+        # Exception to normal two-card wipe order: Storm can turn Spell
+        # Canceller back on. Let useful spells resolve before that happens.
+        if mass_priority is not None and sweep_relocks_spells(key[1],view):
+            mass_priority=None
+            parts={"sweep_restores_spell_lock":-25}
         if mass_priority is not None:
             parts={"mass_destruction_priority":mass_priority}
         # A lone blocker need not have a known identity to be worth stealing.
@@ -593,7 +600,7 @@ def score_choices(view,choices,profile,planning=False,diagnostics=None,plan_inte
             parts={"mass_destruction_priority":2000000+mass_priority}
         if c.action=="activate" and key[1] in {19613556,18144506,18144507,60082869,5318639}:
             servants=view.opposing_backrow.count(GRAVEKEEPERS_SERVANT)
-            if servants and view.battle_available and view.deck_count<=servants*max(1,len(view.own))+1:
+            if servants and view.battle_available and view.deck_count<=servants*max(1,len(view.own))+1 and not sweep_relocks_spells(key[1],view):
                 parts={"remove_attack_cost_before_battle":3000000 if key[1] in {19613556,18144506,18144507} else 90000}
         if c.action=="effect_target" and c.opposing_target and c.target_zone==8 and c.card and c.card.code==GRAVEKEEPERS_SERVANT and view.effect_code in SINGLE_BACKROW:
             if view.deck_count<=view.opposing_backrow.count(GRAVEKEEPERS_SERVANT)*max(1,len(view.own))+1:
@@ -623,10 +630,19 @@ def score_choices(view,choices,profile,planning=False,diagnostics=None,plan_inte
                 parts={"no_meaningful_backrow_target":removal}
             elif removal>0 and key not in predictions:
                 parts={"meaningful_backrow_removal":removal}
+            elif removal>0 and key[1] in SINGLE_BACKROW and key in predictions and predictions[key]<=0 and not (outcome and outcome["lethal"]):
+                # An unrelated profitable continuation is not evidence that
+                # spending MST on a known gate is useful. Ordinary available
+                # opposing targets still compete on their direct value.
+                parts={"meaningful_backrow_removal":removal*.65}
         target_value=removal_target_value(c,view)
         if target_value is not None:
             if target_value<=-10000:parts={"ineffective_or_friendly_backrow_target":target_value}
-            else:parts={"backrow_target_value":max(target_value,sum(parts.values()))}
+            else:
+                # The shared target score replaces legacy generic bonuses.
+                # Preserve only explicit emergency attack-cost/Swords cases.
+                emergency={k:v for k,v in parts.items() if k in ("remove_attack_cost_target","remove_global_attack_restriction")}
+                parts={"backrow_target_value":target_value,**emergency}
         if c.action in ("activate","chain") and key[1] in BACKROW_GATES and not mandatory:
             parts={"net_floodgate_value":floodgate_activation_value(key[1],view)}
         # A legal card activation may still be negated. This veto comes

@@ -125,6 +125,71 @@ class BattlePlanningTests(unittest.TestCase):
 
 
 class PlanHierarchyTests(unittest.TestCase):
+    def test_removing_skill_drain_restores_spell_canceller(self):
+        from ai.floodgates import SKILL_DRAIN,SPELL_CANCELLER,gate_removal_projection,gate_removal_value
+        from ai.predictive import transitions,state_restrictions
+        mst=Card(5318639,0,0,0)
+        raigeki=Card(12580477,0,0,0)
+        canceller=replace(board(Card(SPELL_CANCELLER,1800,1600,5)),disabled=True)
+        v=replace(position((canceller,),hand=(mst,raigeki)),own_backrow=(SKILL_DRAIN,),
+                  own_face_up_backrow=(SKILL_DRAIN,),opposing_backrow=(),
+                  card_types=((mst.code,0x10002),(raigeki.code,2),(SPELL_CANCELLER,33),(SKILL_DRAIN,0x20004)))
+        self.assertTrue(gate_removal_projection(v,SKILL_DRAIN,False).spell_prohibited)
+        self.assertLess(gate_removal_value(SKILL_DRAIN,v,mst.code,False),0)
+        activation=Choice(0,"activate",mst,origin_zone=2)
+        ranked=score_choices(v,(activation,END),PROFILE,planning=True)
+        self.assertEqual(max(ranked,key=lambda x:x.score).choice,END)
+        root=initial(v)
+        child=next(c for key,c in transitions(root,dict(v.card_types)) if key==("activate",mst.code))
+        self.assertTrue(state_restrictions(child).spell_prohibited)
+        self.assertFalse(any(key==("activate",raigeki.code) for key,_ in transitions(child,dict(v.card_types))))
+
+    def test_removing_decree_restores_order(self):
+        from ai.floodgates import ROYAL_DECREE,IMPERIAL_ORDER,gate_removal_projection,gate_removal_value
+        mst=Card(5318639,0,0,0)
+        reborn=Card(83764718,0,0,0)
+        v=replace(position((),hand=(mst,reborn)),own_backrow=(ROYAL_DECREE,44095762),
+                  own_face_up_backrow=(ROYAL_DECREE,),opposing_backrow=(IMPERIAL_ORDER,),
+                  card_types=((mst.code,0x10002),(reborn.code,2),(ROYAL_DECREE,0x20004),(IMPERIAL_ORDER,0x20004),(44095762,4)))
+        self.assertTrue(gate_removal_projection(v,ROYAL_DECREE,False).spell_negated)
+        self.assertLess(gate_removal_value(ROYAL_DECREE,v,mst.code,False),0)
+
+    def test_snatch_steal_over_marginal_own_decree_removal(self):
+        from ai.floodgates import ROYAL_DECREE
+        decree=Card(ROYAL_DECREE,0,0,0)
+        snatch=Card(45986603,0,0,0)
+        v=replace(position((),hand=()),effect_code=5318639,own_backrow=(ROYAL_DECREE,44095762),
+                  own_face_up_backrow=(ROYAL_DECREE,),opposing_backrow=(snatch.code,None,None),
+                  card_types=((ROYAL_DECREE,0x20004),(44095762,4),(snatch.code,0x40002)),
+                  equip_links=((True,True,0,snatch.code),))
+        a=Choice(0,"effect_target",decree,slot=0,target_zone=8)
+        b=Choice(1,"effect_target",snatch,slot=0,target_zone=8,opposing_target=True)
+        self.assertEqual(max(score_choices(v,(a,b),PROFILE),key=lambda x:x.score).choice,b)
+
+    def test_storm_relocks_spells_after_skill_drain(self):
+        from ai.floodgates import SKILL_DRAIN,SPELL_CANCELLER,sweep_relocks_spells
+        from ai.predictive import transitions,state_restrictions
+        storm=Card(19613556,0,0,0)
+        raigeki=Card(12580477,0,0,0)
+        canceller=replace(board(Card(SPELL_CANCELLER,1800,1600,5)),disabled=True)
+        v=replace(position((canceller,),hand=(storm,raigeki)),own_backrow=(SKILL_DRAIN,),
+                  own_face_up_backrow=(SKILL_DRAIN,),opposing_backrow=(None,None,None),
+                  card_types=((storm.code,2),(raigeki.code,2),(SPELL_CANCELLER,33),(SKILL_DRAIN,0x20004)))
+        self.assertTrue(sweep_relocks_spells(storm.code,v))
+        child=next(c for key,c in transitions(initial(v),dict(v.card_types)) if key==("activate",storm.code))
+        self.assertTrue(state_restrictions(child).spell_prohibited)
+        self.assertFalse(any(key==("activate",raigeki.code) for key,_ in transitions(child,dict(v.card_types))))
+
+    def test_duplicate_skill_drain_does_not_restore_canceller(self):
+        from ai.floodgates import SKILL_DRAIN,SPELL_CANCELLER,gate_removal_projection
+        canceller=replace(board(Card(SPELL_CANCELLER,1800,1600,5)),disabled=True)
+        v=replace(position((canceller,),hand=()),own_backrow=(SKILL_DRAIN,),
+                  own_face_up_backrow=(SKILL_DRAIN,),opposing_backrow=(SKILL_DRAIN,))
+        after=gate_removal_projection(v,SKILL_DRAIN,False)
+        self.assertTrue(after.monster_negated)
+        self.assertFalse(after.spell_prohibited)
+
+
     def test_destroying_one_shot_spell_does_not_negate(self):
         from ai.backrow_removal import removal_activation_value
         dust=Card(60082869,0,0,0)
