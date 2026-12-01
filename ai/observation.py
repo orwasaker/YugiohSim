@@ -27,6 +27,8 @@ class Monster:
     battle_protection: bool = False
     protected_against: tuple[int, ...] = ()
     capabilities_known: bool = False
+    # -1: no absorbed monster; 0: a face-down absorbed monster of unknown identity.
+    absorbed_card: int = -1
 
 
 @dataclass(frozen=True)
@@ -83,6 +85,8 @@ class Observation:
     main_phase_2: bool = False
     # Previously confirmed identities only; no native hidden hand queries.
     known_opposing_hand: tuple[Card, ...] = ()
+    original_defenses: tuple[tuple[int, int], ...] = ()
+    relinquished_used_slots: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)

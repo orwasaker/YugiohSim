@@ -84,6 +84,10 @@ class State:
     last_fusion: tuple=()
     disruption_value: float=0.0
     known_enemy_hand: tuple=()
+    original_defenses: tuple=()
+    absorption_used: tuple=()
+    last_ritual: tuple=()
+    last_absorb: tuple=()
 
 def initial(v):
     return State(v.hand,v.own,v.opposing,v.own_grave,v.opposing_grave,v.own_backrow,v.opposing_backrow,v.normal_available,v.life,v.opposing_life,v.deck_count,v.opposing_deck_count,v.opposing_hand_count,v.extra_cards,v.stolen_slots,battle=v.battle_available,types=v.card_types,original_attacks=v.original_attacks,position_locks=v.position_locks,equips=v.equip_links,external_tributes=v.extra_tribute_slots,own_face_up_backrow=v.own_face_up_backrow,
@@ -91,7 +95,8 @@ def initial(v):
                  opposing_battle_protected=v.opposing_battle_protected,
                  own_battle_protected=v.own_battle_protected,
                  opposing_attack_declarations_blocked=v.opposing_attack_declarations_blocked,
-                 swords_locked_slots=v.swords_locked_slots,known_enemy_hand=v.known_opposing_hand)
+                 swords_locked_slots=v.swords_locked_slots,known_enemy_hand=v.known_opposing_hand,
+                 original_defenses=v.original_defenses,absorption_used=v.relinquished_used_slots)
 
 def remove(seq,item):
     a=list(seq); a.remove(item); return tuple(a)
@@ -122,8 +127,9 @@ def remove_field(s, own_slots=(), enemy_slots=()):
     for source_enemy,target_enemy,slot,code in s.equips:
         if slot in (enemy_slots if target_enemy else own_slots):
             row = other_back if source_enemy else back
-            if code in row:
-                row.remove(code)
+            entry=None if source_enemy and code==0 else code
+            if entry in row:
+                row.remove(entry)
         else:
             links.append((source_enemy,target_enemy,slot,code))
     return replace(s,own=tuple(m for m in s.own if m.slot not in own_slots),
@@ -131,7 +137,8 @@ def remove_field(s, own_slots=(), enemy_slots=()):
                    back=tuple(back),other_back=tuple(other_back),equips=tuple(links),
                    temporary=tuple(i for i in s.temporary if i not in own_slots),
                    position_locks=tuple(i for i in s.position_locks if i not in own_slots),
-                   external_tributes=tuple(i for i in s.external_tributes if i not in enemy_slots))
+                   external_tributes=tuple(i for i in s.external_tributes if i not in enemy_slots),
+                   absorption_used=tuple(i for i in s.absorption_used if i not in own_slots))
 
 def material_spend(s,group):
     h=list(s.hand)
@@ -161,6 +168,34 @@ def reserve_value(c, types, profile):
         return 2.5 if profile=="kaiba_j" else 1.4
     return 1.8 if typ&6 else 1.3
 
+def absorb_monster(s,source,target):
+    """Relinquished equips one monster; the native core resolves actual legality."""
+    if (not source.card or source.card.code!=RELINQUISHED or not source.face_up or
+        source.disabled or source.absorbed_card>=0 or source.slot in s.absorption_used or
+        target.effect_target_restricted or len(s.back)>=5):
+        return None
+    if target.face_up and target.card:
+        code=target.card.code
+        atk=dict(s.original_attacks).get(code,target.card.attack)
+        defense=dict(s.original_defenses).get(code,target.card.defense)
+    else:
+        # A face-down equipped monster grants neither ATK nor DEF.
+        code=target.card.code if target.card else 0
+        atk=defense=0
+    child=remove_field(s,enemy_slots=(target.slot,))
+    equipped=replace(source,card=replace(source.card,attack=max(0,atk),defense=max(0,defense)),
+                     absorbed_card=code)
+    return replace(child,own=tuple(equipped if m.slot==source.slot else m for m in child.own),
+                   back=child.back+(code,),
+                   equips=child.equips+((False,False,source.slot,code),),
+                   absorption_used=tuple(sorted(set(child.absorption_used)|{source.slot})),
+                   last_absorb=(source.slot,target.slot))
+
+
+def lose_absorbed_card(m):
+    return replace(m,card=replace(m.card,attack=0,defense=0),absorbed_card=-1)
+
+
 def combat_value(m):
     # Evaluate usable board presence rather than only the number of bodies.
     if m.card is None:
@@ -171,7 +206,8 @@ def combat_value(m):
         current*=.45
     flexibility=.25*min(3000,alternate)/3000 if not m.cannot_change_position else 0
     flip_value=.6 if not m.face_up and m.card.code in FLIPS|FIELD_RESET_FLIPS else 0
-    return 2.0+min(4000,current)/1300+flexibility+flip_value
+    shield=.6 if m.absorbed_card>=0 else 0
+    return 2.0+min(4000,current)/1300+flexibility+flip_value+shield
 
 def stat(m, attack):
     if m.card is None:
@@ -262,11 +298,27 @@ def attack_step(own, opp, life, enemy_life, attacker, target, morphs=()):
         else:
             life -= max(0, -delta)
             removed = delta > 0
+        # Relinquished reflects the battle damage it takes while equipped.
+        # Apply reflection before battle destruction consumes its shield.
+        reflected_to_enemy=old_life-life if attacker.absorbed_card>=0 else 0
+        reflected_to_self=old_enemy-enemy_life if target.absorbed_card>=0 else 0
+        enemy_life-=reflected_to_enemy
+        life-=reflected_to_self
         if attacker.slot in target.protected_against or (
                 not target.capabilities_known and target.card and target.card.code == 31305911):
             removed = False
         if target.slot in attacker.protected_against:
             lost = False
+        if removed and target.absorbed_card>=0:
+            weakened=lose_absorbed_card(target)
+            opp=tuple(weakened if m==target else m for m in opp)
+            gain+=combat_value(target)-combat_value(weakened)
+            removed=False
+        if lost and attacker.absorbed_card>=0:
+            weakened=lose_absorbed_card(attacker)
+            own=tuple(weakened if m==attacker else m for m in own)
+            gain-=combat_value(attacker)-combat_value(weakened)
+            lost=False
         if removed:
             opp = remove(opp, target)
             gain += combat_value(target) * (1 if target.card else .45)
@@ -402,7 +454,22 @@ def opponent_reply(s, defenders):
 def after_battle(s, result):
     t=remove_field(s,tuple(m.slot for m in s.own if all(x.slot!=m.slot for x in result.own)),
                    tuple(m.slot for m in s.opp if all(x.slot!=m.slot for x in result.opp)))
+    # Consumed absorption shields leave the backrow as well.
+    consumed=set()
+    for enemy,before,after in ((False,s.own,result.own),(True,s.opp,result.opp)):
+        for old in before:
+            if old.absorbed_card>=0 and any(m.slot==old.slot and m.absorbed_card<0 for m in after):
+                consumed.add((enemy,old.slot,old.absorbed_card))
+    back,other_back=list(t.back),list(t.other_back)
+    links=[]
+    for source_enemy,target_enemy,slot,code in t.equips:
+        if (target_enemy,slot,code) in consumed:
+            row=other_back if source_enemy else back
+            entry=None if source_enemy and code==0 else code
+            if entry in row:row.remove(entry)
+        else:links.append((source_enemy,target_enemy,slot,code))
     return replace(t,own=result.own,opp=result.opp,life=result.life,enemy_life=result.enemy_life,
+                   back=tuple(back),other_back=tuple(other_back),equips=tuple(links),
                    deck=max(0,t.deck-result.milled))
 
 
@@ -470,6 +537,11 @@ def battle_choice_values(view, choices):
             continue
         scores=[]
         for target in targets:
+            if target is None and stat(attacker,True)==0:
+                # A subsequent useful attack must not justify a pointless
+                # zero-ATK declaration before it.
+                scores.append(-1000.0)
+                continue
             if unknown_set(target) and stat(attacker,True)<=PROBE_THRESHOLD:
                 scores.append(-1000.0)
                 continue
@@ -570,6 +642,11 @@ def disruption_transition(s,c):
 
 def transitions(s,types):
     # Every transition is a prediction, never a native response.
+    for source in s.own:
+        if source.card and source.card.code==RELINQUISHED:
+            for target in s.opp:
+                child=absorb_monster(s,source,target)
+                if child is not None:yield ("activate",RELINQUISHED),child
     for m in s.own:
         if not m.card or m.slot in s.position_locks or m.cannot_change_position:continue
         if not m.face_up and requires_flip_resolution(m.card,types):
@@ -672,13 +749,20 @@ def transitions(s,types):
                         # for continuation after the activation is committed.
                         yield ("activate",code),replace(q,last_fusion=(f.code,tuple((2 if where=="h" else 4,i,m.code) for where,i,m in group)))
         elif code==RITUAL:
-            for r in s.hand:
+            for ritual_index,r in enumerate(s.hand):
                 if r.code!=RELINQUISHED:continue
-                for where,i,m in [("h",i,m) for i,m in enumerate(s.hand) if m!=r and types.get(m.code,0)&1]+[("f",m.slot,m.card) for m in s.own if m.card]:
+                # Black Illusion Ritual needs one or more levels; any single
+                # positive-level monster suffices. Another copy is a legal
+                # material, but the selected Ritual Monster itself is not.
+                pool=[("h",i,m) for i,m in enumerate(s.hand)
+                      if i!=ritual_index and m.level>=1 and types.get(m.code,0)&1]
+                pool += [("f",m.slot,m.card) for m in s.own if m.card and m.card.level>=1]
+                for where,i,m in pool:
                     t=material_spend(s,((where,i,m),))
                     t=replace(spend(t,c),hand=remove(t.hand,r))
-                    q=summon(t,r)
-                    if q:yield ("activate",code),q
+                    child=summon(t,r)
+                    if child:
+                        yield ("activate",code),replace(child,last_ritual=(r.code,((2 if where=="h" else 4,i,m.code),)))
         elif code==12580477 and s.opp:
             yield ("activate",code),remove_field(spend(s,c),enemy_slots=tuple(m.slot for m in s.opp if not m.effect_protection))
         elif code==5318639 and SWORDS in s.other_back:
@@ -695,7 +779,9 @@ def transitions(s,types):
             originals=dict(s.original_attacks)
             def restore(row,enemy):
                 affected={i for _,target,i,ec in cleared if target==enemy and ec in EQUIPS}
-                return tuple(replace(m,card=replace(m.card,attack=originals.get(m.card.code,m.card.attack)))
+                absorbed={(i,ec) for _,target,i,ec in cleared if target==enemy}
+                return tuple(lose_absorbed_card(m) if m.card and m.absorbed_card>=0 and (m.slot,m.absorbed_card) in absorbed
+                             else replace(m,card=replace(m.card,attack=originals.get(m.card.code,m.card.attack)))
                              if m.card and m.slot in affected else m for m in row)
             # If a sweep breaks a control/revival equip, its monster may
             # leave the field. Avoid treating this as a proven lethal line.
@@ -751,6 +837,12 @@ def action_intent(before, after, key):
             # Same-code replacement is ambiguous; leave native tribute ranking.
             return {}
         return {"role":"tribute","slots":removed,"enemy_slots":removed_enemy}
+    if action=="activate" and code==RITUAL and after.last_ritual:
+        ritual,materials=after.last_ritual
+        return {"role":"ritual","code":ritual,"materials":materials,"attack":True}
+    if action=="activate" and code==RELINQUISHED and after.last_absorb:
+        source,target=after.last_absorb
+        return {"role":"control","slot":target,"opposing":True,"source_slot":source}
     if action=="activate" and code==POLY and after.last_fusion:
         fusion,materials=after.last_fusion
         return {"role":"fusion","code":fusion,"materials":materials}
@@ -778,6 +870,13 @@ def intent_matches(choice, intent):
     role=intent.get("role")
     if role=="fusion":
         return choice.action=="fusion_target" and choice.card is not None and choice.card.code==intent["code"]
+    if role=="ritual":
+        if choice.action in ("ritual_target","summon_attack"):
+            return choice.card is not None and choice.card.code==intent["code"]
+        if choice.action in ("tribute","discard","select_toggle","effect_target") and not choice.opposing_target and choice.card is not None:
+            return any(zone==choice.target_zone and code==choice.card.code and (zone==2 or slot==choice.slot)
+                       for zone,slot,code in intent["materials"])
+        return False
     if role=="remove_swords":
         return choice.action=="effect_target" and choice.opposing_target and choice.target_zone==8 and choice.card is not None and choice.card.code==SWORDS
     if role=="revive":
@@ -813,7 +912,7 @@ def fusion_material_priority(intent, choice, selected, player):
 
 
 def fusion_group_indices(intent,targets,codes,player,bounds):
-    if intent.get("role")!="fusion":return None
+    if intent.get("role") not in ("fusion","ritual"):return None
     def key(zone,slot,code):
         return (zone,-1 if zone==2 else slot,code)
     needed=Counter(key(*x) for x in intent["materials"])

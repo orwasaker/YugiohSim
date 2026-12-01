@@ -3,7 +3,7 @@ from dataclasses import replace
 from ai.decks.beatdown import score_choices as combat, ScoredChoice, capability_adjustments
 from ai.decks.yugi_set1 import score_choices as yugi
 from ai.early_effects import effect_score, monster_value, hand_value
-from ai.card_strength import hand_removal_score, ritual_search_bonus
+from ai.card_strength import hand_removal_score, ritual_search_bonus, base_strength
 from ai.evaluation import strongest_attack, attack_power
 from ai.mass_removal import mass_removal_priority
 from ai.predictive import plan, initial, evaluate, equip_transition, battle_choice_values, harmful_borrowed_flip, CHANGE_OF_HEART, HEAVY_STORM, MESMERIC_CONTROL, EQUIPS, REBORN, CONTROL, POLY, RITUAL, BOARD, MESSAGES, TRAPS, FLIPS, FUSIONS, material_sets, SOUL_EXCHANGE, FIELD_RESET_FLIPS, combat_value, projected_battle, GRAVEKEEPERS_SERVANT, attack_cost, battle_restricted, SWORDS, THREATENING_ROAR, HAND_DISRUPTION, disruption_allowed
@@ -236,11 +236,20 @@ def tactical(c,v,profile,mandatory):
         if code in SEARCHERS|RECOVERY:return 80
         if code in FLIPS:return 90 if mandatory or v.opposing or code in RECOVERY else 10
         if code==31786629:return 75
-        if code in {81480460,81480461,64631466,54912977}:return 65 if v.opposing or code==54912977 else -10
+        if code==64631466:
+            return 85 if v.opposing and len(v.own_backrow)<5 and any(m.card and m.card.code==code and m.absorbed_card<0 and not m.disabled for m in v.own) else -10000
+        if code in {81480460,81480461,54912977}:return 65 if v.opposing or code==54912977 else -10
         if code in NEGATION:
             if v.chain_is_own:return -10000
             relevant=(code==77414722 and dict(v.card_types).get(v.chain_code,0)&2) or (code==3819470 and dict(v.card_types).get(v.chain_code,0)&4)
             return 65 if relevant and v.chain_code in REMOVAL|CONTROL|REBORN|{12580477,83555666,94212438} else -20
+        if code==THREATENING_ROAR:
+            # It does not negate an attack already declared.
+            if not v.opponent_turn:return -100
+            attackers=[m for m in v.opposing if m.face_up and m.in_attack and m.card and
+                       not m.cannot_attack and m.slot!=v.incoming_attacker_slot]
+            pressure=sum(m.card.attack for m in attackers)
+            return 80 if pressure>=v.life or (pressure>=2000 and threat>=strength) else -30
         if code in DEFENSE:return defense_value(code,v)
         if code==BOARD:return 90 if len(v.own_backrow)<=1 else -30
         if code in MESSAGES:return 90 if BOARD in v.own_face_up_backrow else -100
@@ -290,6 +299,16 @@ def tactical(c,v,profile,mandatory):
             if a=="set_monster":return 40 if code in RECOVERY and v.own_grave or code==81843628 and profile=="kaiba_deck" or v.opposing else 25
             if a=="reposition" and any(m.slot==c.slot and not m.face_up for m in v.own):return 55
         if a=="normal_summon" and code==93013676 and any(x.code in EQUIPS for x in v.hand):return 65
+    if a=="summon_attack" and card and card.code==64631466:
+        return 80 if any(m.face_up and m.card and not m.effect_target_restricted for m in v.opposing) else 5
+    if a=="summon_defense" and card and card.code==64631466:
+        return 40 if not any(m.face_up and m.card and not m.effect_target_restricted for m in v.opposing) else 0
+    if a in ("equip_target","effect_target","select_toggle") and v.effect_code==64631466 and c.target_zone==4:
+        if not c.opposing_target:return -10000
+        target=next((m for m in v.opposing if m.slot==c.slot),None)
+        if target is None:return -10000
+        # A set target is removable, but it does not supply usable stats.
+        return 50+(target.card.attack+target.card.defense*.35)/50 if target.face_up and target.card else 45
     if a=="equip_target" and card:
         if v.effect_code in CONTROL:
             return 100+monster_value(card) if c.opposing_target else -10000

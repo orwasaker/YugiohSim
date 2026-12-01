@@ -150,6 +150,7 @@ class PlayableDuel:
         self.ai_battle_allowed = [False,False]
         self.ai_lingering_roar = set()
         self.ai_lingering_waboku = set()
+        self.ai_relinquished_used = set()
         self.forced_prompt_counts = Counter()
         orders, extra_decks, cards = make_decks(decks, resources, Random(seed))
         self.deck_orders = tuple(tuple(order) for order in orders)
@@ -423,6 +424,7 @@ class PlayableDuel:
             self.ai_battle_allowed = [False,False]
             self.ai_lingering_roar.clear()
             self.ai_lingering_waboku.clear()
+            self.ai_relinquished_used.clear()
             self.attacked_slots.clear()
             self.battle_source = self.battle_target = None
             self.confirmed_battle_damage.clear()
@@ -709,6 +711,8 @@ class PlayableDuel:
         elif kind == CHAINING:
             code, player, location, slot = unpack_from("<IBBI", body)
             self.activating_code = code
+            if code==64631466 and location==LOCATION_MZONE:
+                self.ai_relinquished_used.add((player,slot))
             chain_id, = unpack_from("<I", body, 28)
             self.chain_origins[chain_id] = (player, location, slot)
             if location == LOCATION_SZONE:
@@ -1551,7 +1555,10 @@ class PlayableDuel:
                 self.respond(player, choice, actions[choice.index])
                 continue
             if self.is_ai(player) and any(c.action == "ritual_target" for c in choices):
-                choice = max((c for c in choices if c.action == "ritual_target"), key=lambda c: c.card.attack)
+                intent=self.ai_plan_intents[player]
+                choice = max((c for c in choices if c.action == "ritual_target"),
+                             key=lambda c:(intent.get("role")=="ritual" and c.card.code==intent.get("code"),
+                                           c.card.attack+(2000 if c.card.code==64631466 and view.opposing else 0)))
                 self.respond(player, choice, actions[choice.index])
                 continue
             if kind == SELECT_SUM:
@@ -1564,6 +1571,12 @@ class PlayableDuel:
                         return sum(hand_value(self.state.cards[raw.candidate_codes[i]], view)
                                    if raw.candidate_codes[i] in self.state.cards else 20 for i in group)
                     chosen = min(groups, key=cost)
+                    intent=self.ai_plan_intents[player]
+                    if intent.get("role")=="ritual" and self.resolving_code==intent.get("source"):
+                        from ai.predictive import fusion_group_indices
+                        expected=fusion_group_indices(intent,raw.targets,raw.candidate_codes,player,(1,len(raw.targets)))
+                        if expected is not None:
+                            chosen=next((g for g in groups if set(g)==set(expected)),chosen)
                     self.core.respond(self.duel.handle, action_response(raw, chosen), len(action_response(raw, chosen)))
                     continue
             self.fusion_material_prompt = hint == FUSION_MATERIAL_HINT
@@ -1649,13 +1662,25 @@ class PlayableDuel:
                 # control can be applied on a later adjust, after chain resolution.
                 equip_links=[]
                 snatch_targets=set()
+                absorbed={}
                 for seat in (0,1):
                     for slot,(code,face) in self.spells[seat].items():
-                        if not face:continue
                         target=self.duel.equip_target(seat,slot)
-                        if target is not None:
+                        if target is None:continue
+                        row=view.own if target[0]==player else view.opposing
+                        monster=next((m for m in row if m.slot==target[1]),None)
+                        record=self.resources.cards.get(code)
+                        is_absorbed=bool(monster and monster.card and monster.card.code==64631466 and
+                                         ((not face) or (record and record.type&1)))
+                        if is_absorbed:
+                            visible_code=code if face or seat==player else 0
+                            absorbed[target]=visible_code
+                            equip_links.append((seat!=player,target[0]!=player,target[1],visible_code))
+                        elif face:
                             equip_links.append((seat!=player,target[0]!=player,target[1],code))
                             if code==45986603:snatch_targets.add(target)
+                view=replace(view,own=tuple(replace(m,absorbed_card=absorbed.get((player,m.slot),-1)) for m in view.own),
+                             opposing=tuple(replace(m,absorbed_card=absorbed.get((1-player,m.slot),-1)) for m in view.opposing))
                 if kind==IDLE:
                     self.ai_battle_allowed[player]=any(choice.action=="battle_phase" for choice in choices)
                 view = replace(view, own_grave=tuple(self.state.graves[player]),
@@ -1696,6 +1721,8 @@ class PlayableDuel:
                                extra_cards=self.ai_extra_by_seat[player],
                                card_types=tuple((code, self.resources.cards[code].type) for code in self.state.cards),
                                original_attacks=tuple((code, self.resources.cards[code].attack) for code in self.state.cards),
+                               original_defenses=tuple((code,self.resources.cards[code].defense) for code in self.state.cards),
+                               relinquished_used_slots=tuple(slot for seat,slot in self.ai_relinquished_used if seat==player),
                                own_face_up_backrow=tuple(code for code, face in self.spells[player].values() if face),
                                opponent_turn=self.turn_player != player,
                                main_phase_2=self.phase[0] == "main2",
@@ -1735,7 +1762,7 @@ class PlayableDuel:
                                      self.fusion["code"] in (0,intent.get("code")) and
                                      fusion_material_priority(intent,item.choice,self.fusion["selected"],player))
                                     else item for item in ranked]
-                            if self.fusion_material_prompt and intent.get("role")=="fusion" and self.fusion is not None and self.fusion["code"] in (0,intent["code"]):
+                            if ((self.fusion_material_prompt and intent.get("role")=="fusion" and self.fusion is not None and self.fusion["code"] in (0,intent["code"])) or intent.get("role")=="ritual"):
                                 # Some scripts request the complete group
                                 # instead of one material at a time.
                                 for i,item in enumerate(ranked):

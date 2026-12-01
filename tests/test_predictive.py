@@ -125,6 +125,49 @@ class BattlePlanningTests(unittest.TestCase):
 
 
 class PlanHierarchyTests(unittest.TestCase):
+    def test_relinquished_ritual_and_absorption(self):
+        from ai.predictive import transitions, projected_battle, intent_matches
+        ritual=Card(64631466,0,0,1)
+        spell=Card(41426869,0,0,0)
+        boss=Card(89631139,3000,2500,8)
+        v=replace(position((),hand=(ritual,spell,WEAK)),opposing=(board(boss),),
+                  life=2000,opposing_life=6000,card_types=((ritual.code,161),(spell.code,130),(WEAK.code,17),(boss.code,17)))
+        root=initial(v)
+        child=next(child for key,child in transitions(root,dict(v.card_types)) if key==("activate",spell.code))
+        self.assertEqual(len(child.hand),0)
+        absorbed=next(child for key,child in transitions(child,dict(v.card_types)) if key==("activate",ritual.code))
+        self.assertFalse(absorbed.opp)
+        self.assertEqual(absorbed.own[0].card.attack,3000)
+        self.assertEqual(absorbed.own[0].absorbed_card,boss.code)
+        self.assertEqual(projected_battle(absorbed).enemy_life,3000)
+        from ai.predictive import action_intent
+        intent=action_intent(root,child,("activate",spell.code))
+        self.assertTrue(intent_matches(Choice(0,"discard",WEAK,slot=1,target_zone=2),intent))
+        activate=Choice(0,"activate",spell)
+        scores=score_choices(v,(activate,END),"kaiba_jj",planning=True)
+        self.assertEqual(max(scores,key=lambda x:x.score).choice,activate)
+
+    def test_relinquished_battle_replacement_and_reflection(self):
+        from ai.predictive import attack_step
+        ritual=Monster(0,Card(64631466,1500,1000,1),True,True,absorbed_card=WEAK.code)
+        boss=board(Card(89631139,3000,2500,8))
+        result=attack_step((boss,),(ritual,),8000,8000,boss,ritual)
+        self.assertEqual((result.life,result.enemy_life),(6500,6500))
+        self.assertEqual(len(result.opp),1)
+        self.assertEqual(result.opp[0].absorbed_card,-1)
+        self.assertEqual(result.opp[0].card.attack,0)
+
+    def test_relinquished_absorbs_set_for_zero_stats(self):
+        from ai.predictive import absorb_monster
+        ritual=board(Card(64631466,0,0,1))
+        hidden=Monster(0,None,False,False)
+        s=initial(replace(position((ritual,)),opposing=(hidden,)))
+        result=absorb_monster(s,ritual,hidden)
+        self.assertEqual(result.own[0].absorbed_card,0)
+        self.assertEqual(result.own[0].card.attack,0)
+        self.assertFalse(result.opp)
+
+
     def test_hand_removal_strength_and_ritual_redundancy(self):
         from ai.card_strength import hand_removal_score, ritual_search_bonus
         witch=Card(78010363,1100,1200)
