@@ -106,3 +106,20 @@ Run the policy and visibility regression tests with:
 ```
 
 [Engine inventory and compatibility report](ENGINE_STATUS.md)
+
+
+### Headless AI simulation (current playable AI)
+
+Double-click **Launch AI Simulation.bat**. Choose each deck, duel count, worker count, seed, and whether to alternate seats. It uses the same workspace x86 Python and Project Ignis installation as the normal game, without opening Godot. Default: 100 duels, Kaiba Original vs random built-in decks, up to four workers. Start with 10 to validate your local installation and measure speed. Each native duel runs in its own child process; crashes, timeouts and turn limits are reported separately and never counted as losses.
+
+The completed batch writes a ZIP under `logs/ai-simulation`, including both AI decision logs, exact deck orders, results, errors, review candidates, and the reproducible `jobs.json` manifest. The same seed is used for paired matches with seats exchanged. Different decks keep their shuffled orders; identical-deck mirrors use the two deterministic seat orders. A source fingerprint identifies the code version. The review flags are heuristics, not confirmed blunders. Compact mode still saves choices and scores but omits detailed forward-plan paths.
+
+PowerShell examples (from the workspace):
+
+```powershell
+& .\.runtime\python-x86\tools\python.exe -B .\ai_simulation.py --duels 10 --player1 kaiba_gensaku --player2 kaiba_fusion --seed 123 --workers 4
+& .\.runtime\python-x86\tools\python.exe -B .\ai_simulation.py --jobs .\logs\ai-simulation\batch_NAME\jobs.json --workers 4
+& .\.runtime\python-x86\tools\python.exe -B .\ai_simulation.py --duels 20 --player1 kaiba_gensaku --player2 kaiba_gensaku --policy2 beatdown
+```
+
+The optional `beatdown` policy is the existing simple scorer, not an archived revision of the predictive AI. For before/after revision testing, retain the first batch and rerun its jobs manifest after pulling the update; direct cross-revision head-to-head would require archiving/loading both policy versions separately. Imported decks are embedded in the manifest for replay. Use `--install` for a non-default EDOPro path, `--timeout` for the per-duel process limit, and `--max-turns` for a turn cutoff. The detailed logs use the normal decision logger, so routine forced passes, placements and existing special-case automatic responses are omitted as in the playable game.

@@ -127,7 +127,7 @@ def deck_menu():
 
 
 class PlayableDuel:
-    def __init__(self, core, resources, decks, seed):
+    def __init__(self, core, resources, decks, seed, *, self_play=False, log_dir=None, detailed=True, policies=None):
         player_deck, opposing_deck = decks
         if any(key not in DECK_INFO and key not in IMPORTED for key in decks):
             raise ValueError("Choose an available deck for each side.")
@@ -135,12 +135,21 @@ class PlayableDuel:
         self.resources = resources
         self.deck_labels = [IMPORTED[key]['name'] if key in IMPORTED else DECK_INFO[key][0] for key in decks]
         self.opponent_deck = opposing_deck
-        self.decision_log = DecisionLog(opposing_deck)
-        self.ai_extra = tuple()
+        self.self_play = self_play
+        self.ai_profiles = tuple(decks)
+        self.ai_policies = tuple(policies or ("current", "current"))
+        if any(policy not in ("current", "beatdown") for policy in self.ai_policies):
+            raise ValueError("Unknown AI policy.")
+        self.detailed_ai_logs = detailed
+        self.decision_log = DecisionLog(opposing_deck, directory=log_dir, player=1 if self_play else None)
+        self.decision_logs = (DecisionLog(player_deck, directory=log_dir, player=0) if self_play else None,
+                              self.decision_log)
         self.ai_stolen_slots = set()
         orders, extra_decks, cards = make_decks(decks, resources, Random(seed))
+        self.deck_orders = tuple(tuple(order) for order in orders)
+        self.initial_extra_decks = tuple(tuple(order) for order in extra_decks)
         self.state = NormalMonsterState(cards)
-        self.ai_extra = tuple(cards[code] for code in extra_decks[1])
+        self.ai_extra_by_seat = [tuple(cards[code] for code in extra) for extra in extra_decks]
         self.human_hand_order = HumanHandOrder()
         self.field_asset_queue = [resources.field_asset_card(code) for code in sorted(cards)
                                   if resources.cards[code].type & TYPE_FIELD]
@@ -939,8 +948,7 @@ class PlayableDuel:
                 self.presentation_stats.pop((old_player, slot), None)
                 self.presentation_base_stats.pop((old_player, slot), None)
                 if (old_player, old_location, slot) != (player, location, new_slot):
-                    if old_player == 1:
-                        self.ai_stolen_slots.discard(slot)
+                    self.ai_stolen_slots.discard((old_player, slot))
                     self.revived_slots.discard((old_player, slot))
                     attacked = (old_player, slot) in self.attacked_slots
                     locked = (old_player, slot) in self.position_locks
@@ -1033,10 +1041,9 @@ class PlayableDuel:
                                            "card": self.describe(state.cards[code]),
                                            "after_return_shuffle": (old_player, slot, code) in self.returning_spell_sources})
             elif old_location == location == LOCATION_MZONE and old_player != player:
-                if old_player == 1:
-                    self.ai_stolen_slots.discard(slot)
-                if player == 1 and self.resolving_code in (4031928, 87910978):
-                    self.ai_stolen_slots.add(new_slot)
+                self.ai_stolen_slots.discard((old_player, slot))
+                if self.resolving_code in (4031928, 87910978):
+                    self.ai_stolen_slots.add((player, new_slot))
                 face_up = bool(pos & FACE_UP)
                 monster = state.monsters[player][new_slot]
                 card = self.describe_field_monster(player, monster) if face_up or player == 0 else None
@@ -1059,12 +1066,12 @@ class PlayableDuel:
                     self.events.append(f"{actor} {verb} {name}.")
                 monster = state.monsters[player][new_slot]
                 card = self.describe_field_monster(player, monster) if face_up or player == 0 else None
-                if old_location == LOCATION_EXTRA and old_player == 1:
-                    remaining = list(self.ai_extra)
+                if old_location == LOCATION_EXTRA:
+                    remaining = list(self.ai_extra_by_seat[old_player])
                     candidate = next((c for c in remaining if c.code == code), None)
                     if candidate is not None:
                         remaining.remove(candidate)
-                        self.ai_extra = tuple(remaining)
+                        self.ai_extra_by_seat[old_player] = tuple(remaining)
                 fusion_summon = special and old_location == LOCATION_EXTRA and self.is_fusion_result(player, code)
                 if fusion_summon:
                     self.fusion["code"] = code
@@ -1349,6 +1356,9 @@ class PlayableDuel:
         return bool(self.summon_tribute_picks) and all(
             location == LOCATION_MZONE for _, location, _ in self.summon_tribute_picks)
 
+    def is_ai(self, player):
+        return player == 1 or self.self_play
+
     def advance(self):
         """Process to a human decision, an AI animation beat, or the result."""
         if self.result or self.waiting:
@@ -1384,6 +1394,12 @@ class PlayableDuel:
                 raise RuntimeError("The engine requested a response without a prompt.")
             kind, body = batch[-1]
             player, actions = decode_prompt(kind, body, include_cancel=True)
+            if self.self_play:
+                # The human debug menu is never a legal AI policy choice.
+                actions = [action for action in actions
+                           if not action.debug_reposition and not action.label.startswith("debug_")]
+                if not actions:
+                    raise RuntimeError(f"No non-debug actions for native prompt {kind}.")
             if kind == SELECT_POSITION and self.resolving_code == 34124316 and actions:
                 self.reveal_cyber_card(player, actions[0].code)
             if kind == PLACE and self.has_field_tribute_picks():
@@ -1417,7 +1433,7 @@ class PlayableDuel:
                 self.confirmed_targets.clear()
                 self.fusion = None
             view = self.state.observe(player)
-            if player == 1:
+            if self.is_ai(player):
                 # Predict from actual public combat stats, including equipment.
                 # Never query an unknown opposing monster for hidden information.
                 def current_stats(monster, seat):
@@ -1475,12 +1491,12 @@ class PlayableDuel:
                         c = replace(c, action="ritual_target", card=candidate)
                     converted.append(c)
                 choices = tuple(converted)
-            if player == 1 and not any(c.action == "ritual_target" for c in choices) and any(c.action == "effect_summon_target" for c in choices):
+            if self.is_ai(player) and not any(c.action == "ritual_target" for c in choices) and any(c.action == "effect_summon_target" for c in choices):
                 choice = max((c for c in choices if c.action == "effect_summon_target"),
                              key=lambda c: max(c.card.attack, c.card.defense))
                 self.respond(player, choice, actions[choice.index])
                 continue
-            if player == 1 and any(c.action == "ritual_target" for c in choices):
+            if self.is_ai(player) and any(c.action == "ritual_target" for c in choices):
                 choice = max((c for c in choices if c.action == "ritual_target"), key=lambda c: c.card.attack)
                 self.respond(player, choice, actions[choice.index])
                 continue
@@ -1489,7 +1505,7 @@ class PlayableDuel:
                 groups = list(sum_combinations(raw))
                 if not groups:
                     raise RuntimeError("No valid material sum in native prompt.")
-                if player == 1:
+                if self.is_ai(player):
                     def cost(group):
                         return sum(hand_value(self.state.cards[raw.candidate_codes[i]], view)
                                    if raw.candidate_codes[i] in self.state.cards else 20 for i in group)
@@ -1509,7 +1525,7 @@ class PlayableDuel:
             # preliminary amount and even change which player takes damage.
             # Only confirmed DAMAGE normally publishes a popup; Kuriboh's
             # decision window below explicitly requests the native preview.
-            if player == 0 and kind != CHAIN:
+            if not self.is_ai(player) and kind != CHAIN:
                 available = [self.present(choice, actions[choice.index], hint) for choice in choices
                              if choice.action in PRESENT_ACTIONS
                              and (not actions[choice.index].debug_reposition or self.debug_mode)]
@@ -1518,7 +1534,7 @@ class PlayableDuel:
                 self.identifier += 1
                 self.waiting = (kind, actions, choices, available)
                 return self.snapshot()
-            if player == 0 and kind == CHAIN:
+            if not self.is_ai(player) and kind == CHAIN:
                 # A forced MSG_SELECT_CHAIN has no pass response. Let the core
                 # dictate legality and ordering, including off-field triggers.
                 forced_chains = [choice for choice in choices if choice.action == "chain"]
@@ -1574,7 +1590,7 @@ class PlayableDuel:
                     self.identifier += 1
                     self.waiting = (kind, actions, choices, available)
                     return self.snapshot()
-            if player == 1:
+            if self.is_ai(player):
                 view = replace(view, own_grave=tuple(self.state.graves[player]),
                                opposing_grave=tuple(self.state.graves[1-player]),
                                own_backrow=tuple(code for code, _ in self.spells[player].values()),
@@ -1585,10 +1601,10 @@ class PlayableDuel:
                                deck_count=self.deck_sizes[player],
                                races=tuple((code, self.resources.cards[code].race) for code in self.state.cards),
                                stolen_slots=tuple(m.slot for m in view.own if
-                                   (m.slot in self.ai_stolen_slots or self.ai_capabilities.get(16+m.slot, 0) & 256)
+                                   ((player,m.slot) in self.ai_stolen_slots or self.ai_capabilities.get(player*16+m.slot, 0) & 256)
                                    and self.duel.card_owner(player, LOCATION_MZONE, m.slot) == 1-player),
                                opposing_deck_count=self.deck_sizes[1-player],
-                               extra_cards=self.ai_extra,
+                               extra_cards=self.ai_extra_by_seat[player],
                                card_types=tuple((code, self.resources.cards[code].type) for code in self.state.cards),
                                original_attacks=tuple((code, self.resources.cards[code].attack) for code in self.state.cards),
                                own_face_up_backrow=tuple(code for code, face in self.spells[player].values() if face),
@@ -1600,15 +1616,22 @@ class PlayableDuel:
                                position_locks=tuple(slot for seat, slot in self.position_locks if seat == player),
                                extra_tribute_slots=tuple(slot for seat, slot in self.ai_extra_tributes if seat == player))
                 choices = tuple(self.yugi_choice(choice, actions[choice.index], player, view) for choice in choices)
-                planning = kind == IDLE and (self.opponent_deck == YUGI_DECK_ID or self.opponent_deck in KAIBA_DECKS)
-                predictions = {}
-                ranked = score_early(view, choices, self.opponent_deck, planning=planning, diagnostics=predictions)
+                profile = self.ai_profiles[player]
+                planning = kind == IDLE and (profile == YUGI_DECK_ID or profile in KAIBA_DECKS)
+                predictions = {} if self.detailed_ai_logs else None
+                if self.ai_policies[player] == "beatdown":
+                    planning = False
+                    ranked = score_choices(view, choices)
+                    if not ranked:
+                        ranked = score_early(view, choices, profile, planning=False)
+                else:
+                    ranked = score_early(view, choices, profile, planning=planning, diagnostics=predictions)
             else:
                 ranked = score_choices(view, choices)
             if not ranked:
                 raise RuntimeError(f"Beatdown cannot answer engine prompt {kind}.")
             tribute_priority = None
-            if player == 1 and self.pending_tribute and view.extra_tribute_slots:
+            if self.is_ai(player) and self.pending_tribute and view.extra_tribute_slots:
                 # The native candidates, not board counts, decide what can actually
                 # be released. Prefer a legal group consuming the granted target.
                 def tribute_priority(option):
@@ -1620,9 +1643,9 @@ class PlayableDuel:
                 best = max(ranked, key=lambda option: (tribute_priority(option), option.score, -(option.choice.slot or 0))).choice
             else:
                 best = max(ranked, key=lambda option: (option.score, -(option.choice.slot or 0))).choice
-            if player == 1:
-                self.decision_log.record(view, choices, ranked, best, self.phase, kind, planning, self.resources, tribute_priority, predictions)
-            if (player == 1 and best.action == "tribute" and hint == RELEASE_SELECTION_HINT
+            if self.is_ai(player):
+                self.decision_logs[player].record(view, choices, ranked, best, self.phase, kind, planning, self.resources, tribute_priority, predictions)
+            if (not self.self_play and player == 1 and best.action == "tribute" and hint == RELEASE_SELECTION_HINT
                     and self.resolving_code == SHARE_THE_PAIN
                     and any(event["type"] == "tribute" and event["player"] == 0 for event in self.visual_events)):
                 # Let the human tribute finish playing before submitting the opponent's choice.
@@ -1654,7 +1677,7 @@ class PlayableDuel:
         if raw.label == "effect_group":
             slots = tuple(target[2] for target in raw.targets)
         if raw.label == "discard_group":
-            slots = tuple(sorted((target[2] for target in raw.targets), key=lambda slot: utility(view.hand[slot], view, self.opponent_deck))[:raw.selection_count])
+            slots = tuple(sorted((target[2] for target in raw.targets), key=lambda slot: utility(view.hand[slot], view, self.ai_profiles[player]))[:raw.selection_count])
         return replace(choice, card=card, slot=raw.target[2] if raw.target else choice.slot, slots=slots, source_code=raw.code if raw.label == "select_option" or (raw.origin and raw.origin[0] == player) else 0,
                        target_zone=raw.target[1] if raw.target else 0,
                        opposing_target=raw.target[0] != player if raw.target else choice.opposing_target)
@@ -1778,7 +1801,7 @@ class PlayableDuel:
         if self.pending_tribute or self.special_summon_pending:
             if choice.action == "tribute":
                 self.summon_tribute_picks.append(raw.target)
-            elif choice.action == "tribute_group" and player == 1:
+            elif choice.action == "tribute_group" and self.is_ai(player):
                 # Equal zone indices on opposite fields are distinct tributes.
                 self.summon_tribute_picks[:] = list(raw.targets)
             elif choice.action == "tribute_group":
@@ -1805,19 +1828,19 @@ class PlayableDuel:
             else:
                 self.fusion["selected"] = [entry for entry in self.fusion["selected"] if entry[0] != raw.target]
                 self.fusion.get("hand_tokens", {}).pop(tuple(raw.target), None)
-        if choice.action == "sort_deck" and player == 0 and self.resolving_code == BIG_EYE:
+        if choice.action == "sort_deck" and not self.is_ai(player) and self.resolving_code == BIG_EYE:
             if (not isinstance(slots, (tuple, list))
                     or any(type(index) is not int or not 0 <= index < len(raw.order_cards) for index in slots)
                     or len(slots) != len(set(slots))):
                 raise ValueError("Choose different cards from the current deck list.")
             slots = [*slots, *(index for index in range(len(raw.order_cards)) if index not in slots)]
-        response = action_response(raw, slots if player == 0 else choice.slots)
+        response = action_response(raw, choice.slots if self.is_ai(player) else slots)
         if choice.action in ("activate", "chain"):
             self.activating_code = raw.code
             if raw.origin and raw.origin[1] == LOCATION_HAND and self.is_self_equip_candidate(raw.code, raw.origin[1]):
                 self.equip_activation_offer = self.monster_activation_event(raw.code, player, raw.origin[1], raw.origin[2])
                 self.equip_activation_offer.pop("type", None)
-        if choice.action == "sort_deck" and player == 1:
+        if choice.action == "sort_deck" and self.is_ai(player):
             self.visual_events.append({"type": "opposing_deck_order", "player": player,
                                        "count": len(raw.order_cards)})
         if choice.action in ("coin_heads", "coin_tails"):
@@ -1829,10 +1852,10 @@ class PlayableDuel:
             if on_board:
                 self.visual_events.append({"type": "effect_targets", "player": player, "locations": on_board})
         if player == 0 and choice.action == "select_group":
-            self.confirmed_targets.update(raw.targets[index] for index in slots
+            self.confirmed_targets.update(raw.targets[index] for index in (choice.slots if self.self_play else slots)
                                           if raw.targets[index][1] == LOCATION_GRAVE)
         if choice.action in ("hand_to_deck_target", "hand_to_deck_group"):
-            picked = slots if player == 0 else choice.slots
+            picked = choice.slots if self.is_ai(player) else slots
             locations = [target for target in raw.targets if target[2] in picked] if raw.targets else [raw.target]
             self.visual_events.append({"type": "hand_selection", "player": player, "locations": locations})
         if choice.action in ("debug_enable", "debug_disable"):
@@ -1997,6 +2020,17 @@ class PlayableDuel:
                 events[last+1:last+1] = delayed
         if not self.resolving_chain:
             self.returning_spell_sources.clear()
+        if self.self_play:
+            # Preserve the same engine/event processing but do not build a
+            # renderer snapshot, query artwork/equip links or send JSON to Godot.
+            self.visual_events.clear()
+            self.defender_sweep_index = 0
+            self.backrow_arrivals.clear()
+            self.field_asset_queue.clear()
+            for logger in self.decision_logs:
+                logger.drain()
+            return {"result": self.result, "turn": self.state.turn,
+                    "lp": list(self.state.life), "frames": self.frames_processed}
         view = self.state.observe(0)
         hand_order = self.human_hand_order.snapshot()
         prompt = None

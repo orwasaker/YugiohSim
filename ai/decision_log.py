@@ -13,10 +13,12 @@ CATALOG_KEYS = ("card_types", "races", "original_attacks")
 LOG_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "YugiohSim" / "logs"
 
 class DecisionLog:
-    def __init__(self, profile):
+    def __init__(self, profile, directory=None, player=None):
         self.profile = profile
+        self.player = player
         self.id = datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + uuid4().hex[:8]
-        self.path = LOG_DIR / ("AI_Duel_" + self.id + ".jsonl")
+        suffix = "" if player is None else f"_P{player+1}"
+        self.path = (Path(directory) if directory is not None else LOG_DIR) / ("AI_Duel_" + self.id + suffix + ".jsonl")
         self.sequence = 0
         self.pending = []
         self.error = ""
@@ -46,6 +48,8 @@ class DecisionLog:
                        for c in choices],
             "predictions": [{"action": k[0], "code": k[1], **v} for k,v in (predictions or {}).items()],
         }
+        if self.player is not None:
+            entry["player"] = self.player
         self.pending.append(entry)
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
