@@ -15,5 +15,9 @@ if "%~1"=="" (
 ) else (
     "%PYTHON%" -B -u ai_simulation.py %*
 )
+set "RESULT=%ERRORLEVEL%"
+if "%RESULT%"=="0" exit /b 0
 echo.
+echo Simulation failed with exit code %RESULT%.
 pause
+exit /b %RESULT%
