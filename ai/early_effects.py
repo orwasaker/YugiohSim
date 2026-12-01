@@ -49,8 +49,19 @@ def effect_score(choice, view):
             if view.battle_available and best + attack_power(own) >= view.opposing_life and len(opp)==1: return 6000
             return 105 if tribute else (65 if view.battle_available and best >= 1500 else -20)
         if code == SWORDS:
-            return 95 if pressure >= view.life and not own else (58 if threat > strength or not own else -20)
+            if SWORDS in view.own_face_up_backrow or not opp:
+                return -1000
+            if pressure >= view.life and not own:
+                return 95
+            if threat>strength or not own:
+                return 58
+            # Revealing unknown defenders can support a profitable battle.
+            if view.battle_available and any(not m.face_up for m in opp) and strength>=1500:
+                return 18
+            return -25
         if code == YAMI:
+            if YAMI in view.own_face_up_backrow or YAMI in view.opposing_backrow:
+                return -1000
             races = dict(view.races)
             def delta(board):
                 return sum(1 if races.get(m.card.code) in (2,8) else -1 if races.get(m.card.code)==4 else 0 for m in board if m.card)

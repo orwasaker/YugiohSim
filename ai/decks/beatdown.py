@@ -181,8 +181,10 @@ def contribution(choice: Choice, view: Observation, threat: int,
         parts = {"develop": 12, "attack": card.attack / 130,
                  "exposure": min(0, card.attack - threat) / 40,
                  "prepare_face_down_attack": 12 if can_probe_field else 0}
-        if not view.opposing and is_attacker(card):
-            parts["open_field_pressure"] = 35
+        if not view.opposing:
+            # Continuous stat-based scoring instead of a discontinuous
+            # attacker classification bonus (e.g. 1000 ATK/500 DEF).
+            parts["open_field_pressure"] = card.attack / 60
         if defending:
             if can_punish_weak_attacker(card, view):
                 parts["exposure"] *= 0.25
@@ -210,7 +212,7 @@ def contribution(choice: Choice, view: Observation, threat: int,
         return {"develop": 10, "defense": card.defense / 145,
                 "wall": 6 if is_defensive(card) and card.defense >= threat else 0,
                 "defend_board": 11 if defending else 0,
-                "open_attack": -9 if not view.opposing and is_attacker(card) else 0,
+                "open_attack": -min(9,card.attack/200) if not view.opposing else 0,
                 "weak_defense": min(0, card.defense - threat) / 50}
     if action == "reposition" and card:
         current = next((monster for monster in view.own if monster.slot == choice.slot), None)
@@ -228,6 +230,10 @@ def contribution(choice: Choice, view: Observation, threat: int,
             return {"offense": min(9, attack / 3) if attack > 0 and
                     (can_probe_field or card.attack >= 1500 or is_winning(view)) else -4}
     if action == "battle_phase":
+        if view.attack_declarations_blocked or view.opposing_battle_protected:
+            return {"global_battle_restriction":-1000}
+        if 72302403 in view.opposing_backrow:
+            return {"global_battle_restriction":1 if view.battle_removal_available else -1000}
         best = max((sum(attack_options(monster, view, direct=not view.opposing).values())
                     for monster in view.own if monster.in_attack and monster.card), default=0)
         direct_lethal = not view.opposing and attack_power(view.own) >= view.opposing_life

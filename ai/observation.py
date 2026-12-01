@@ -71,6 +71,15 @@ class Observation:
     incoming_target_slot: int | None = None
     own_attacker_slot: int | None = None
     own_attack_target_slot: int | None = None
+    # Successful turn-limited effects, not cards currently in the backrow.
+    attack_declarations_blocked: bool = False
+    opposing_battle_protected: bool = False
+    own_battle_protected: bool = False
+    opposing_attack_declarations_blocked: bool = False
+    # A specific known battle-phase-only way to remove a global restriction.
+    battle_removal_available: bool = False
+    # Actual public source card codes, not hidden card identities.
+    swords_locked_slots: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)

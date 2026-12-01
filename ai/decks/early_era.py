@@ -5,7 +5,7 @@ from ai.decks.yugi_set1 import score_choices as yugi
 from ai.early_effects import effect_score, monster_value, hand_value
 from ai.evaluation import strongest_attack, attack_power
 from ai.mass_removal import mass_removal_priority
-from ai.predictive import plan, initial, evaluate, equip_transition, battle_choice_values, harmful_borrowed_flip, CHANGE_OF_HEART, HEAVY_STORM, MESMERIC_CONTROL, EQUIPS, REBORN, CONTROL, POLY, RITUAL, BOARD, MESSAGES, TRAPS, FLIPS, FUSIONS, material_sets, SOUL_EXCHANGE, FIELD_RESET_FLIPS, combat_value, projected_battle, GRAVEKEEPERS_SERVANT, attack_cost
+from ai.predictive import plan, initial, evaluate, equip_transition, battle_choice_values, harmful_borrowed_flip, CHANGE_OF_HEART, HEAVY_STORM, MESMERIC_CONTROL, EQUIPS, REBORN, CONTROL, POLY, RITUAL, BOARD, MESSAGES, TRAPS, FLIPS, FUSIONS, material_sets, SOUL_EXCHANGE, FIELD_RESET_FLIPS, combat_value, projected_battle, GRAVEKEEPERS_SERVANT, attack_cost, battle_restricted, SWORDS, THREATENING_ROAR
 
 SEARCHERS={26202165,78010363,83011277,83011278,95178994,23401839,57617178}
 RECOVERY={31560081,28933734}
@@ -250,6 +250,8 @@ def tactical(c,v,profile,mandatory):
         if code==83555666:return 120 if threat>=v.opposing_life and v.life>threat else 35 if threat>strength and v.life>threat+800 else -30
         if code in HAND_CONTROL:return 65 if v.opposing_hand_count and v.life>2000 else -40
         if code in REMOVAL:
+            if code in BACKROW_CLEAR|SINGLE_BACKROW and SWORDS in v.opposing_backrow and v.battle_available and not v.attack_declarations_blocked and not v.opposing_battle_protected and (any(m.card and m.card.attack>1000 for m in v.own) or (v.normal_available and any(h.level<=4 and h.attack>1000 for h in v.hand))):
+                return 90
             if code==71044499:return 55 if any(not m.face_up for m in v.opposing) else -30
             if code in {17449108,5318639,18144506,18144507,19613556}:return 45 if v.opposing_backrow else -40
             return 55 if threat>strength else -15
@@ -426,7 +428,7 @@ def score_choices(view,choices,profile,planning=False,diagnostics=None,plan_inte
             parts={"mass_destruction_priority":mass_priority}
         # A lone blocker need not have a known identity to be worth stealing.
         # Count only damage from visible, attack-ready monsters for this bonus.
-        if c.action=="activate" and key[1]==CHANGE_OF_HEART and view.battle_available and len(view.opposing)==1 and len(view.own)<5 and GRAVEKEEPERS_SERVANT not in view.opposing_backrow:
+        if c.action=="activate" and key[1]==CHANGE_OF_HEART and view.battle_available and len(view.opposing)==1 and len(view.own)<5 and GRAVEKEEPERS_SERVANT not in view.opposing_backrow and not battle_restricted(initial(view)):
             direct=sum(m.card.attack for m in view.own if m.card and m.face_up and m.in_attack and not m.cannot_attack and not m.cannot_direct_attack)
             blocker=view.opposing[0]
             if blocker.card and not blocker.cannot_attack and not blocker.cannot_direct_attack:
@@ -446,7 +448,7 @@ def score_choices(view,choices,profile,planning=False,diagnostics=None,plan_inte
         outcome=outcomes.get(key)
         modeled_resource=key[1] in (set(EQUIPS)|REBORN|CONTROL|{POLY,RITUAL,SOUL_EXCHANGE})
         if c.action=="activate" and modeled_resource and key in predictions and mass_priority is None:
-            minimum=.65 if key[1] in REBORN else 0
+            minimum=.65 if key[1] in REBORN else 1.0 if key[1]==POLY else 0
             if predictions[key]<=minimum:
                 parts={"retain_resource_predicted_no_gain":-10000}
             elif outcome and not outcome["lethal"]:
@@ -471,6 +473,10 @@ def score_choices(view,choices,profile,planning=False,diagnostics=None,plan_inte
         if c.action=="effect_target" and c.opposing_target and c.target_zone==8 and c.card and c.card.code==GRAVEKEEPERS_SERVANT and view.effect_code in {17449108,5318639}:
             if view.deck_count<=view.opposing_backrow.count(GRAVEKEEPERS_SERVANT)*max(1,len(view.own))+1:
                 parts={"remove_attack_cost_target":10000}
+        if c.action=="effect_target" and c.opposing_target and c.target_zone==8 and c.card and c.card.code==SWORDS and view.effect_code in SINGLE_BACKROW and not view.attack_declarations_blocked and not view.opposing_battle_protected:
+            parts={"remove_global_attack_restriction":10000}
+        if c.action=="battle_phase" and battle_restricted(initial(view)):
+            parts={"global_battle_restriction":1 if view.battle_removal_available and SWORDS in view.opposing_backrow and not view.attack_declarations_blocked and not view.opposing_battle_protected else -10000}
         if c.action=="reposition" and c.card and any(m.slot==c.slot and not m.face_up for m in view.own):
             if c.card.code==MORPHING_JAR:
                 parts={"morphing_jar_context":morphing_jar_value(view,profile)}

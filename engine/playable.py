@@ -148,6 +148,8 @@ class PlayableDuel:
         self.ai_equipped_control_slots = set()
         self.ai_plan_intents = [{}, {}]
         self.ai_battle_allowed = [False,False]
+        self.ai_lingering_roar = set()
+        self.ai_lingering_waboku = set()
         self.forced_prompt_counts = Counter()
         orders, extra_decks, cards = make_decks(decks, resources, Random(seed))
         self.deck_orders = tuple(tuple(order) for order in orders)
@@ -419,6 +421,8 @@ class PlayableDuel:
             self.forced_prompt_counts.clear()
             self.ai_plan_intents = [{}, {}]
             self.ai_battle_allowed = [False,False]
+            self.ai_lingering_roar.clear()
+            self.ai_lingering_waboku.clear()
             self.attacked_slots.clear()
             self.battle_source = self.battle_target = None
             self.confirmed_battle_damage.clear()
@@ -784,6 +788,12 @@ class PlayableDuel:
                 self.visual_events.append({"type": "chain_negate", **origin})
             self.negated_chains.add(body[0])
         elif kind == CHAIN_SOLVED:
+            if body[0] not in self.negated_chains:
+                link=self.chain_visual_links.get(body[0],{})
+                seat,code=link.get("player"),link.get("code")
+                if seat in (0,1):
+                    if code==14315573:self.ai_lingering_waboku.add(seat)
+                    elif code==36361633:self.ai_lingering_roar.add(seat)
             # A failed equip or a different Union effect still receives its normal flash.
             self.flush_equip_activation(body[0])
             if body[0] in self.crush_initial_links and body[0] not in self.negated_chains and self.resolving_origin is not None:
@@ -1656,6 +1666,16 @@ class PlayableDuel:
                                normal_available=player not in self.normal_placements and self.turn_player == player,
                                battle_available=self.turn_player == player and self.phase[0] == "main" and self.ai_battle_allowed[player],
                                equip_links=tuple(sorted(equip_links)),
+                               attack_declarations_blocked=1-player in self.ai_lingering_roar,
+                               opposing_battle_protected=1-player in self.ai_lingering_waboku,
+                               own_battle_protected=player in self.ai_lingering_waboku,
+                               opposing_attack_declarations_blocked=player in self.ai_lingering_roar,
+                               swords_locked_slots=tuple(m.slot for m in view.own if m.cannot_attack and
+                                   any(victim==player*16+m.slot and source//16!=player and
+                                       self.spells[1-player].get(source%16)==(SWORDS_OF_REVEALING_LIGHT,True)
+                                       for victim,source in self.ai_attack_locks)
+                                   and all(self.spells[source//16].get(source%16)==(SWORDS_OF_REVEALING_LIGHT,True)
+                                           for victim,source in self.ai_attack_locks if victim==player*16+m.slot)),
                                deck_count=self.deck_sizes[player],
                                races=tuple((code, self.resources.cards[code].race) for code in self.state.cards),
                                stolen_slots=tuple(m.slot for m in view.own if
@@ -1693,14 +1713,18 @@ class PlayableDuel:
                 else:
                     ranked = score_early(view, choices, profile, planning=planning, diagnostics=predictions,plan_intents=plan_intents)
                     if not planning and self.ai_plan_intents[player]:
-                        from ai.predictive import intent_matches
+                        from ai.predictive import intent_matches, fusion_material_priority
                         intent=self.ai_plan_intents[player]
                         # Never force an illegal response. A vanished or
                         # changed target simply falls back to native ranking.
                         if (intent.get("role")=="tribute" and self.pending_tribute or
                             intent.get("role")!="tribute" and view.effect_code==intent.get("source")):
                             ranked=[replace(item,contributions={**item.contributions,"continue_predicted_plan":1000000})
-                                    if intent_matches(item.choice,intent) else item for item in ranked]
+                                    if intent_matches(item.choice,intent) or
+                                    (self.fusion_material_prompt and self.fusion is not None and
+                                     self.fusion["code"] in (0,intent.get("code")) and
+                                     fusion_material_priority(intent,item.choice,self.fusion["selected"],player))
+                                    else item for item in ranked]
             else:
                 ranked = score_choices(view, choices)
             if not ranked:

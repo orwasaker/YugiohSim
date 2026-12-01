@@ -125,6 +125,44 @@ class BattlePlanningTests(unittest.TestCase):
 
 
 class PlanHierarchyTests(unittest.TestCase):
+    def test_swords_blocks_new_attackers_until_removed(self):
+        from ai.predictive import projected_battle, transitions
+        swords=72302403
+        duster=Card(18144506,0,0,0)
+        v=replace(position((board(Card(1,3000,2500)),),hand=(duster,)),opposing=(),
+                  opposing_life=2000,opposing_backrow=(swords,),card_types=((duster.code,2),))
+        state=initial(v)
+        self.assertFalse(projected_battle(state).moves)
+        clear=next(child for key,child in transitions(state,dict(v.card_types)) if key==("activate",duster.code))
+        self.assertLessEqual(projected_battle(clear).enemy_life,0)
+
+    def test_lingering_traps_survive_backrow_removal(self):
+        from ai.predictive import projected_battle
+        v=replace(position((board(Card(1,3000,2500)),),hand=()),opposing=(),
+                  opposing_life=2000,opposing_backrow=())
+        for restricted in (replace(v,attack_declarations_blocked=True),
+                           replace(v,opposing_battle_protected=True)):
+            self.assertFalse(projected_battle(initial(restricted)).moves)
+            bp=Choice(2,"battle_phase")
+            self.assertEqual(max(score_choices(restricted,(bp,END),PROFILE,planning=True),
+                                 key=lambda x:x.score).choice,END)
+
+    def test_fusion_continuation_matches_exact_group(self):
+        from ai.predictive import action_intent, transitions, intent_matches, fusion_material_priority
+        thunder=Card(31786629,1600,1500,5)
+        fusion=Card(54752875,2800,2100,7)
+        poly=Card(24094653,0,0,0)
+        v=replace(position((),hand=(thunder,thunder,poly)),opposing=(),
+                  extra_cards=(fusion,),card_types=((thunder.code,17),(fusion.code,65),(poly.code,2)))
+        root=initial(v)
+        child=next(child for key,child in transitions(root,dict(v.card_types)) if key==("activate",poly.code))
+        intent=action_intent(root,child,("activate",poly.code))
+        self.assertTrue(intent_matches(Choice(0,"fusion_target",fusion),intent))
+        self.assertTrue(fusion_material_priority(intent,Choice(1,"select_toggle",thunder,slot=1,target_zone=2),[],0))
+        self.assertFalse(fusion_material_priority(intent,Choice(2,"finish_selection"),[],0))
+        self.assertTrue(fusion_material_priority(intent,Choice(2,"finish_selection"),[((0,2,0),thunder.code),((0,2,1),thunder.code)],0))
+
+
     def test_attack_cost_budgets_every_attack(self):
         from ai.predictive import projected_battle
         own=(board(Card(1,2200,1000)),board(Card(2,2200,1000),1))

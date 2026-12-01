@@ -20,6 +20,10 @@ HEAVY_STORM=19613556
 MESMERIC_CONTROL=48642904
 PROBE_THRESHOLD=1000
 GRAVEKEEPERS_SERVANT=16762927
+SWORDS=72302403
+THREATENING_ROAR=36361633
+WABOKU=14315573
+SINGLE_BACKROW_REMOVAL={5318639,17449108}
 POLY=24094653
 RITUAL=41426869
 RELINQUISHED=64631466
@@ -65,9 +69,20 @@ class State:
     equips: tuple=()
     external_tributes: tuple=()
     own_face_up_backrow: tuple=()
+    attack_declarations_blocked: bool=False
+    opposing_battle_protected: bool=False
+    own_battle_protected: bool=False
+    opposing_attack_declarations_blocked: bool=False
+    swords_locked_slots: tuple=()
+    last_fusion: tuple=()
 
 def initial(v):
-    return State(v.hand,v.own,v.opposing,v.own_grave,v.opposing_grave,v.own_backrow,v.opposing_backrow,v.normal_available,v.life,v.opposing_life,v.deck_count,v.opposing_deck_count,v.opposing_hand_count,v.extra_cards,v.stolen_slots,battle=v.battle_available,types=v.card_types,original_attacks=v.original_attacks,position_locks=v.position_locks,equips=v.equip_links,external_tributes=v.extra_tribute_slots,own_face_up_backrow=v.own_face_up_backrow)
+    return State(v.hand,v.own,v.opposing,v.own_grave,v.opposing_grave,v.own_backrow,v.opposing_backrow,v.normal_available,v.life,v.opposing_life,v.deck_count,v.opposing_deck_count,v.opposing_hand_count,v.extra_cards,v.stolen_slots,battle=v.battle_available,types=v.card_types,original_attacks=v.original_attacks,position_locks=v.position_locks,equips=v.equip_links,external_tributes=v.extra_tribute_slots,own_face_up_backrow=v.own_face_up_backrow,
+                 attack_declarations_blocked=v.attack_declarations_blocked,
+                 opposing_battle_protected=v.opposing_battle_protected,
+                 own_battle_protected=v.own_battle_protected,
+                 opposing_attack_declarations_blocked=v.opposing_attack_declarations_blocked,
+                 swords_locked_slots=v.swords_locked_slots)
 
 def remove(seq,item):
     a=list(seq); a.remove(item); return tuple(a)
@@ -331,7 +346,13 @@ def attack_cost(s):
     # The opposing backrow contains actual IDs only for face-up cards.
     return s.other_back.count(GRAVEKEEPERS_SERVANT)
 
+def battle_restricted(s):
+    return s.attack_declarations_blocked or s.opposing_battle_protected or SWORDS in s.other_back
+
+
 def projected_battle(s):
+    if battle_restricted(s):
+        return BattleResult(s.own,s.opp,s.life,s.enemy_life)
     return battle_rollout(s.own,s.opp,s.life,s.enemy_life,ready_slots(s.own),morph_targets(s),s.deck,attack_cost(s))
 
 def battle_gain(attackers, defenders, life, enemy_life):
@@ -341,6 +362,8 @@ def battle_gain(attackers, defenders, life, enemy_life):
 
 def opponent_reply(s, defenders):
     """Worst public-board counterattack, after actual projected casualties."""
+    if SWORDS in s.own_face_up_backrow or s.own_battle_protected or s.opposing_attack_declarations_blocked:
+        return 0.0
     enemy = tuple(m for m in defenders if m.face_up)
     variants = [enemy, tuple(replace(m, in_attack=True) if not m.cannot_change_position else m for m in enemy)]
     variants.extend(tuple(replace(x,in_attack=True) if x==m else x for x in enemy)
@@ -388,6 +411,17 @@ def battle_choice_values(view, choices):
     passing = outcome_value(s,BattleResult(s.own,s.opp,s.life,s.enemy_life))
     cost=attack_cost(s)
     values = {}
+    if battle_restricted(s):
+        for c in choices:
+            if c.action in ("attack","attack_target","battle_phase"):
+                # Waboku does not make attacks illegal, only unprofitable
+                # in this ordinary battle model. Native target prompts must
+                # still get a legal response if the attack was already made.
+                values[c.index]=(-1000.0 if c.action!="battle_phase" or
+                    not (view.battle_removal_available and SWORDS in s.other_back
+                         and not s.attack_declarations_blocked and not s.opposing_battle_protected)
+                    else 1.0)
+        return values
     for c in choices:
         if c.action == "battle_phase":
             result = projected_battle(s)
@@ -585,7 +619,10 @@ def transitions(s,types):
                     t=material_spend(s,group)
                     t=replace(spend(t,c),extra=remove(t.extra,f))
                     q=summon(t,f)
-                    if q:yield ("activate",code),q
+                    if q:
+                        # Keep exact public material locations and identities
+                        # for continuation after the activation is committed.
+                        yield ("activate",code),replace(q,last_fusion=(f.code,tuple((2 if where=="h" else 4,i,m.code) for where,i,m in group)))
         elif code==RITUAL:
             for r in s.hand:
                 if r.code!=RELINQUISHED:continue
@@ -596,6 +633,13 @@ def transitions(s,types):
                     if q:yield ("activate",code),q
         elif code==12580477 and s.opp:
             yield ("activate",code),remove_field(spend(s,c),enemy_slots=tuple(m.slot for m in s.opp if not m.effect_protection))
+        elif code==5318639 and SWORDS in s.other_back:
+            # MST can remove one active Swords. Do not remove any lingering
+            # trap effects, nor claim that a second Swords was also removed.
+            t=replace(spend(s,c),other_back=remove(s.other_back,SWORDS))
+            if SWORDS not in t.other_back:
+                t=replace(t,own=tuple(replace(m,cannot_attack=False) if m.slot in s.swords_locked_slots else m for m in t.own),swords_locked_slots=())
+            yield ("activate",code),t
         elif code in SWEEP and code!=12580477 and s.other_back:
             # Do not project stale equipped ATK after destroying the equip.
             # Ordinary printed stats are a conservative approximation here.
@@ -624,6 +668,8 @@ def transitions(s,types):
                         t=remove_field(t,() if enemy else (i,),(i,) if enemy else ())
                         if new_slot is not None:
                             t=replace(t,**{"own" if enemy else "opp":dest+(replace(m,slot=new_slot,protected_against=()),)})
+            if SWORDS in s.other_back and SWORDS not in t.other_back:
+                t=replace(t,own=tuple(replace(m,cannot_attack=False) if m.slot in s.swords_locked_slots else m for m in t.own),swords_locked_slots=())
             yield ("activate",code),t
         elif code in (55144522,79571449,70368879):
             n=3 if code==79571449 else 2 if code==55144522 else 1
@@ -659,6 +705,11 @@ def action_intent(before, after, key):
             # Same-code replacement is ambiguous; leave native tribute ranking.
             return {}
         return {"role":"tribute","slots":removed,"enemy_slots":removed_enemy}
+    if action=="activate" and code==POLY and after.last_fusion:
+        fusion,materials=after.last_fusion
+        return {"role":"fusion","code":fusion,"materials":materials}
+    if action=="activate" and code==5318639 and SWORDS in before.other_back and before.other_back.count(SWORDS)>after.other_back.count(SWORDS):
+        return {"role":"remove_swords"}
     if action=="activate" and code in REBORN:
         own=Counter(c.code for c in before.grave)-Counter(c.code for c in after.grave)
         enemy=Counter(c.code for c in before.other_grave)-Counter(c.code for c in after.other_grave)
@@ -679,6 +730,10 @@ def action_intent(before, after, key):
 
 def intent_matches(choice, intent):
     role=intent.get("role")
+    if role=="fusion":
+        return choice.action=="fusion_target" and choice.card is not None and choice.card.code==intent["code"]
+    if role=="remove_swords":
+        return choice.action=="effect_target" and choice.opposing_target and choice.target_zone==8 and choice.card is not None and choice.card.code==SWORDS
     if role=="revive":
         if choice.card is None or choice.card.code!=intent["code"]:return False
         if choice.action=="grave_target":return choice.opposing_target==intent["opposing"]
@@ -692,6 +747,18 @@ def intent_matches(choice, intent):
             return not intent.get("enemy_slots") and set(choice.slots)==set(intent["slots"])
         if choice.action=="tribute":
             return choice.slot in intent["enemy_slots" if choice.opposing_target else "slots"]
+    return False
+
+
+def fusion_material_priority(intent, choice, selected, player):
+    """Match only native legal candidates to the predicted material group."""
+    if intent.get("role")!="fusion":return False
+    planned=Counter(tuple(x) for x in intent["materials"])
+    picked=Counter((target[1],target[2],code) for target,code in selected if target[0]==player)
+    if picked-planned:return False
+    if choice.action=="finish_selection":return bool(picked) and picked==planned
+    if choice.action=="select_toggle" and not choice.opposing_target and choice.card is not None:
+        return (planned-picked)[choice.target_zone,choice.slot,choice.card.code]>0
     return False
 
 
@@ -720,7 +787,7 @@ def _plan(view,choices,profile,width,depth,diagnostics):
     # does not by itself establish the right to conduct a Battle Phase.
     allowed={(c.action,c.card.code if c.card else c.source_code) for c in choices}
     base=evaluate(root,profile); best=PlanScores()
-    modeled={c.code for c in root.hand if c.code in set(EQUIPS)|REBORN|CONTROL|SWEEP|{POLY,RITUAL,SOUL_EXCHANGE,55144522,79571449,70368879,44763025,17375316,42829885}}
+    modeled={c.code for c in root.hand if c.code in set(EQUIPS)|REBORN|CONTROL|SWEEP|{POLY,RITUAL,SOUL_EXCHANGE,55144522,79571449,70368879,44763025,17375316,42829885,5318639}}
     activation_keys={key for key in allowed if key[0]=='activate' and key[1] in modeled}
     best.update({key:-5.0 for key in activation_keys})
     retained={key:0.0 for key in activation_keys}
@@ -736,7 +803,8 @@ def _plan(view,choices,profile,width,depth,diagnostics):
                 "gain":score,"intent":intent,"battle_attacks":battle.moves,
                 "resolution_boundary":any(interrupts_battle(m) and any(target==m.slot for _,target in battle.moves) for m in state.opp),
                 "attack_cost_per_attack":attack_cost(state),"cards_milled":battle.milled,
-                "deck_after_battle":state.deck-battle.milled}
+                "deck_after_battle":state.deck-battle.milled,
+                "battle_restricted":battle_restricted(state)}
     def rank(outcome):
         if outcome["lethal"]:
             return (2 if not outcome["uncertain"] else 1,-outcome["length"],outcome["gain"])
