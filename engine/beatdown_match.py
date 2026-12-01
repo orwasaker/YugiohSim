@@ -102,6 +102,7 @@ class NormalMonsterState:
         # Viewer-specific knowledge of the identity of a particular field card.
         # Never populate this from an opponent's private hand or deck.
         self.known_field = ({}, {})
+        self.known_hand = ({}, {})
 
     def record(self, kind, body):
         if kind == HINT:
@@ -119,6 +120,7 @@ class NormalMonsterState:
             player, count = unpack("<BI", body[:5])
             codes = unpack("<" + "I" * count, body[5:])
             self.hands[player][:] = [self.cards[code] for code in codes]
+            self.known_hand[1-player].clear()
         elif kind == CONFIRM_CARDS:
             viewer,count=unpack("<BI",body[:5])
             if viewer in (0,1):
@@ -128,6 +130,9 @@ class NormalMonsterState:
                         monster=self.monsters[controller].get(slot)
                         if monster and monster.card.code==code:
                             self.known_field[viewer][controller,slot]=code
+                    elif location==LOCATION_HAND and controller==1-viewer:
+                        if 0<=slot<len(self.hands[controller]) and self.hands[controller][slot].code==code:
+                            self.known_hand[viewer][slot]=code
         elif kind == SHUFFLE_SET_CARD:
             # Hidden permutations invalidate remembered slot identities.
             for known in self.known_field:
@@ -136,6 +141,10 @@ class NormalMonsterState:
             code, old_player, old_location, old_slot, _, player, location, slot, pos, _ = (
                 unpack("<IBBIIBBIII", body)
             )
+            if old_location==LOCATION_HAND:
+                self.known_hand[1-old_player].clear()
+            if location==LOCATION_HAND:
+                self.known_hand[1-player].clear()
             old_monster=self.monsters[old_player].get(old_slot) if old_location==LOCATION_MZONE else None
             informed=tuple(viewer for viewer in (0,1) if
                 (old_location==LOCATION_MZONE and (viewer==old_player or
@@ -264,6 +273,8 @@ def scoped_choices(view, player, actions, pending_tribute=False, selection_hint=
                     card = view.hand[slot]
             elif label == "select_card" and controller == player and location == LOCATION_HAND:
                 label, card = "discard", view.hand[slot]
+            elif label == "select_card" and controller != player and location == LOCATION_HAND:
+                label, opposing_target = "opponent_hand_target", True
             elif label == "select_card" and controller == player and location == LOCATION_DECK:
                 label, card = "search_card", cards.get(action.code) if cards is not None else None
             elif (label == "select_card" and location == LOCATION_MZONE

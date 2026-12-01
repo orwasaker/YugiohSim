@@ -160,6 +160,8 @@ def tactical(c,v,profile,mandatory):
             if target:
                 return 20*(evaluate(equip_transition(state,v.effect_code,target,c.opposing_target),profile)-evaluate(state,profile))
         return (-80 if c.opposing_target else 40)+card.attack/100+(25 if code==93013676 else 0)
+    if a in ("opponent_hand_target","hand_to_deck_target") and c.opposing_target:
+        return utility(card,v,profile) if card else 0
     if a=="search_card" and card:
         return search_value(card,v,profile)
     if a=="grave_target" and card:

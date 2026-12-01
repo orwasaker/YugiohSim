@@ -105,7 +105,7 @@ PRESENT_ACTIONS = {
     "special_summon", "summon_attack", "summon_defense", "summon_set_attack", "summon_set_defense",
     "debug_enable", "debug_disable", "debug_deck", "debug_grave", "debug_take_card",
     "debug_close_pile", "debug_coin_heads", "debug_coin_tails",
-    "effect_group", "grave_target", "equip_target", "search_card", "hand_to_deck_target", "hand_to_deck_group",
+    "effect_group", "grave_target", "equip_target", "search_card", "hand_to_deck_target", "hand_to_deck_group", "opponent_hand_target",
     "announce_race", "announce_number", "sort_deck", "select_option",
 }
 DECK_INFO = {
@@ -1355,6 +1355,7 @@ class PlayableDuel:
         return self.describe(card) if card is not None else None
 
     def conceal_hand(self, player):
+        self.state.known_hand[1-player].clear()
         revealed = self.revealed_hands[player]
         if revealed:
             self.visual_events.append({"type": "hand_conceal", "player": player, "slots": list(revealed)})
@@ -1714,6 +1715,10 @@ class PlayableDuel:
                 card = next((m.card for m in board if m.slot == target_slot), None)
             elif zone == LOCATION_HAND and controller == player:
                 card = view.hand[target_slot]
+            elif zone == LOCATION_HAND and controller != player:
+                # A confirmed reveal, not the native hidden hand, supplies identity.
+                code = self.state.known_hand[player].get(target_slot)
+                card = self.state.cards.get(code)
             elif zone == LOCATION_GRAVE:
                 grave = view.own_grave if controller == player else view.opposing_grave
                 card = grave[target_slot] if 0 <= target_slot < len(grave) else card
@@ -1756,7 +1761,7 @@ class PlayableDuel:
             presented["count"] = action.selection_count
         if choice.action == "search_card" and choice.card is not None:
             presented["card"] = self.describe(choice.card)
-        if choice.action in ("effect_target", "grave_target", "equip_target"):
+        if choice.action in ("effect_target", "grave_target", "equip_target", "opponent_hand_target", "hand_to_deck_target"):
             presented["card"] = self.selection_card(action.code, action.target)
         if choice.action == "sort_deck":
             presented["cards"] = [self.decks_visible_card(code) for code in action.order_cards]
@@ -1897,7 +1902,7 @@ class PlayableDuel:
         if player == 0 and choice.action == "select_group":
             self.confirmed_targets.update(raw.targets[index] for index in (choice.slots if self.self_play else slots)
                                           if raw.targets[index][1] == LOCATION_GRAVE)
-        if choice.action in ("hand_to_deck_target", "hand_to_deck_group"):
+        if choice.action in ("hand_to_deck_target", "hand_to_deck_group", "opponent_hand_target"):
             picked = choice.slots if self.is_ai(player) else slots
             locations = [target for target in raw.targets if target[2] in picked] if raw.targets else [raw.target]
             self.visual_events.append({"type": "hand_selection", "player": player, "locations": locations})

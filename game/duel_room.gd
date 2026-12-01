@@ -77,7 +77,7 @@ const PHASE_COMMANDS := {"battle": "battle_phase", "main2": "main_phase_2", "end
 const PHASE_LABELS := {"draw": "DRAW", "standby": "STANDBY", "main": "MAIN 1",
 	"battle": "BATTLE", "main2": "MAIN 2", "end": "END"}
 const SLOT_ACTIONS := ["place", "attack_target", "effect_target", "equip_target", "grave_target", "tribute",
-	"untribute", "discard", "reposition", "hand_to_deck_target", "select_toggle", "unselect_toggle"]
+	"untribute", "discard", "reposition", "hand_to_deck_target", "opponent_hand_target", "select_toggle", "unselect_toggle"]
 const EFFECT_TARGET_ACTIONS := ["effect_target", "equip_target", "grave_target", "effect_group"]
 const GROUP_ACTIONS := ["tribute_group", "discard_group", "effect_group", "hand_to_deck_group"]
 const DEBUG_ACTIONS := ["debug_enable", "debug_disable", "debug_deck", "debug_grave",
@@ -4274,7 +4274,7 @@ func card_tile(parent: Control, card, facedown: bool, stance: String, dimensions
 			show_fusion_material_mark(artwork, location)
 		if tribute_selected:
 			effects.mark_tribute(tribute_key(location), artwork)
-		var pick_from_hand := (card_choices.any(func(choice): return choice.action == "hand_to_deck_target")
+		var pick_from_hand := (card_choices.any(func(choice): return choice.action in ["hand_to_deck_target", "opponent_hand_target"])
 			or (in_hand and group_available and not find_action("hand_to_deck_group").is_empty()))
 		tile.set_meta("PassiveInspectCard", card)
 		tile.set_meta("HoverLocation", location)
@@ -5017,6 +5017,12 @@ func show_effect_prompt() -> void:
 		else:
 			show_pile_targets(targets)
 		return
+	var opponent_hand_target := find_action("opponent_hand_target")
+	if not opponent_hand_target.is_empty():
+		var cancel := find_action("cancel_selection")
+		open_prompt_window("Select a card from your opponent’s hand.", DuelPrompt.Mode.OK, Callable(),
+			act.bind(cancel) if not cancel.is_empty() else Callable())
+		return
 	var hand_target := find_action("hand_to_deck_target")
 	var hand_group := find_action("hand_to_deck_group")
 	if not hand_target.is_empty() or not hand_group.is_empty():
@@ -5562,7 +5568,7 @@ func act(choice: Dictionary, tribute_confirmed := false, deck_order := []) -> vo
 		if art != null and art.texture == card_back:
 			flip_summon_clicked_at = DuelAnimationClock.now_usec()
 			clear_card_highlight(art)
-	if action in EFFECT_TARGET_ACTIONS or action in ["hand_to_deck_target", "hand_to_deck_group"]:
+	if action in EFFECT_TARGET_ACTIONS or action in ["hand_to_deck_target", "hand_to_deck_group", "opponent_hand_target"]:
 		var locations: Array = selected_group if action == "hand_to_deck_group" else choice.get("targets", [choice.location])
 		for location in locations:
 			if int(location[1]) != 16:

@@ -251,7 +251,9 @@ def contribution(choice: Choice, view: Observation, threat: int,
         return {"discard_lower_stats": -discard_cost(card)}
     if action == "discard_group":
         return {"discard_lower_stats": -sum(discard_cost(view.hand[slot]) for slot in choice.slots)}
-    if action == "hand_to_deck_target":
+    if action in ("hand_to_deck_target", "opponent_hand_target"):
+        if choice.opposing_target:
+            return {"opposing_hand_removal": discard_cost(card) if card else 0}
         return {"return_to_deck": -discard_cost(card) if card else 0}
     if action == "hand_to_deck_group":
         return {"return_to_deck": -sum(discard_cost(view.hand[slot]) for slot in choice.slots)}

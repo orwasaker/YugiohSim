@@ -9,6 +9,28 @@ from engine.smoke_duel import Action, TRIBUTE, SORT_CHAIN, decode_prompt, action
 
 
 class BeatdownTests(unittest.TestCase):
+    def test_select_opponent_hand_is_not_own_discard(self):
+        view=Observation((),(),(),2,7000,8000,3)
+        body=pack("<BBIII",0,0,1,1,2)
+        body+=pack("<IBBII",18144506,1,2,0,0)
+        body+=pack("<IBBII",89631139,1,2,1,0)
+        player,actions=decode_prompt(15,body)
+        choices=scoped_choices(view,player,actions,selection_hint=504)
+        self.assertEqual([c.action for c in choices],["opponent_hand_target"]*2)
+        self.assertTrue(all(c.opposing_target and c.card is None for c in choices))
+        self.assertEqual(actions[1].response,pack("<III",0,1,1))
+
+    def test_opponent_hand_confirmation_is_viewer_scoped(self):
+        card=Card(18144506,0,0,0)
+        state=NormalMonsterState({card.code:card})
+        state.hands[1].append(card)
+        state.record(31,pack("<BIIBBI",0,1,card.code,1,2,0))
+        self.assertEqual(state.known_hand[0],{0:card.code})
+        self.assertEqual(state.known_hand[1],{})
+        state.record(33,pack("<BII",1,1,card.code))
+        self.assertEqual(state.known_hand[0],{})
+
+
     def test_native_sort_chain_from_failed_batch(self):
         body=bytes.fromhex("00020000002fc8ff000108000000000000002fc8ff00010800000001000000")
         player,actions=decode_prompt(SORT_CHAIN,body)
