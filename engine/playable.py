@@ -1951,6 +1951,7 @@ class PlayableDuel:
         details = {"id": card.code, "name": record.name, "description": record.description,
                    "attack": card.attack, "defense": card.defense, "level": card.level,
                    "image": self.resources.card_image(card.code),
+                   "artwork_selected": self.resources.artwork.selected_path(card.code) is not None,
                    "flip": card.code in FLIP_MONSTERS, "effect_monster": bool(record.type & 0x20),
                    "original_attack": record.attack, "original_defense": record.defense,
                    "spell": bool(record.type & 0x2), "trap": bool(record.type & 0x4), "type_flags": record.type,

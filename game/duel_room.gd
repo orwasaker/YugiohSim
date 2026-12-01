@@ -138,6 +138,16 @@ var instructions: Label
 var overlay: Control
 var snapshot: Dictionary = {}
 var deck_options: Array = []
+var artwork_dialog: Window
+var artwork_entries: Array = []
+var artwork_list: ItemList
+var artwork_filter: LineEdit
+var artwork_choices: OptionButton
+var artwork_preview: TextureRect
+var artwork_status: Label
+var artwork_save: Button
+var artwork_current := -1
+var artwork_visible_entries: Array[int] = []
 var selected_location: Array = []
 var selected_group: Array = []
 var previewed_discards: Array[int] = []
@@ -549,6 +559,10 @@ func send(request: Dictionary) -> void:
 
 
 func receive(message: Dictionary) -> void:
+	if str(message.get("type", "")).begins_with("artwork_"):
+		pending = false
+		receive_artwork(message)
+		return
 	if str(message.get("type", "")) == "duel":
 		var incoming_id := str(message.get("ai_log_id", ""))
 		if incoming_id != ai_log_id:
@@ -3453,7 +3467,7 @@ func render_menu() -> void:
 			count_label.text = "%d cards" % int(deck_options[deck_index].get("main_count", 40)))
 	var footer := row(content, 16)
 	button_item(footer, "Import Deck (YDKE)", show_ydke_import)
-	label_item(footer, "You take the first turn.", 15, MUTED)
+	button_item(footer, "Card Artwork", show_artwork_menu)
 	spacer(footer)
 	var launch := button_item(footer, "Start Duel", func():
 		selected_card = null
@@ -3462,6 +3476,165 @@ func render_menu() -> void:
 			"opponent": deck_options[deck_indices[1]].id}), true)
 	launch.custom_minimum_size = Vector2(172, 48)
 	ui_buttons["start"] = launch
+
+
+func show_artwork_menu() -> void:
+	if pending or not snapshot.is_empty():
+		return
+	if is_instance_valid(artwork_dialog):
+		artwork_dialog.grab_focus()
+		return
+	var dialog := Window.new()
+	artwork_dialog = dialog
+	dialog.title = "Card Artwork"
+	dialog.transient = true
+	dialog.exclusive = true
+	dialog.min_size = Vector2i(640, 450)
+	add_child(dialog)
+	dialog.close_requested.connect(func():
+		artwork_dialog = null
+		dialog.queue_free())
+	var margin := MarginContainer.new()
+	dialog.add_child(margin)
+	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	padding(margin, 14, 14)
+	var content := column(margin, 10)
+	title(content, "Choose card artwork", 24)
+	label_item(content, "Locally available illustrations. Your choice applies to every deck.", 14, MUTED)
+	var split := row(content, 14)
+	split.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var left := column(split, 8)
+	left.custom_minimum_size.x = 280
+	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	artwork_filter = LineEdit.new()
+	artwork_filter.placeholder_text = "Search card name..."
+	left.add_child(artwork_filter)
+	artwork_filter.text_changed.connect(func(_value: String): filter_artwork_list())
+	artwork_list = ItemList.new()
+	artwork_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	left.add_child(artwork_list)
+	artwork_list.item_selected.connect(select_artwork_card)
+	var right := column(split, 8)
+	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	artwork_choices = OptionButton.new()
+	style_button(artwork_choices)
+	artwork_choices.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right.add_child(artwork_choices)
+	artwork_choices.item_selected.connect(func(_index: int): preview_artwork())
+	artwork_preview = TextureRect.new()
+	artwork_preview.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	artwork_preview.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	artwork_preview.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	artwork_preview.custom_minimum_size = Vector2(220, 280)
+	right.add_child(artwork_preview)
+	var buttons := row(right, 8)
+	button_item(buttons, "Previous", func(): step_artwork(-1))
+	button_item(buttons, "Next", func(): step_artwork(1))
+	artwork_save = button_item(right, "Use this artwork", save_artwork_choice, true)
+	artwork_save.disabled = true
+	artwork_status = label_item(content, "Finding available artwork...", 14, IVORY)
+	artwork_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	button_item(content, "Close", func(): dialog.close_requested.emit())
+	artwork_entries.clear()
+	artwork_current = -1
+	dialog.popup_centered(Vector2i(790, 650))
+	send({"command": "artwork_catalog"})
+
+
+func receive_artwork(message: Dictionary) -> void:
+	if not is_instance_valid(artwork_dialog):
+		return
+	match str(message.type):
+		"artwork_catalog":
+			artwork_entries = message.entries
+			filter_artwork_list()
+		"artwork_saved":
+			var entry = message.get("entry")
+			if entry is Dictionary:
+				for index in range(artwork_entries.size()):
+					if artwork_entries[index].key == entry.key:
+						artwork_entries[index] = entry
+						break
+			artwork_status.text = "Saved. The selected artwork will be used in every subsequent duel."
+			artwork_save.disabled = false
+		"artwork_error":
+			artwork_status.text = str(message.get("message", "Could not load artwork."))
+			artwork_save.disabled = artwork_current < 0
+
+
+func filter_artwork_list() -> void:
+	if not is_instance_valid(artwork_list):
+		return
+	var query := artwork_filter.text.strip_edges().to_lower()
+	var previous := artwork_current
+	artwork_list.clear()
+	artwork_visible_entries.clear()
+	var keep := -1
+	for index in range(artwork_entries.size()):
+		var entry: Dictionary = artwork_entries[index]
+		if not query.is_empty() and not str(entry.name).to_lower().contains(query):
+			continue
+		if index == previous:
+			keep = artwork_visible_entries.size()
+		artwork_visible_entries.append(index)
+		artwork_list.add_item(str(entry.name))
+	artwork_status.text = "%d cards with multiple locally available images" % artwork_visible_entries.size()
+	if artwork_visible_entries.is_empty():
+		artwork_current = -1
+		artwork_choices.clear()
+		artwork_preview.texture = null
+		artwork_save.disabled = true
+		return
+	var index := maxi(0, keep)
+	artwork_list.select(index)
+	select_artwork_card(index)
+
+
+func select_artwork_card(index: int) -> void:
+	if index < 0 or index >= artwork_visible_entries.size():
+		return
+	artwork_current = artwork_visible_entries[index]
+	var entry: Dictionary = artwork_entries[artwork_current]
+	artwork_choices.clear()
+	artwork_choices.add_item("Default (existing artwork)")
+	artwork_choices.set_item_metadata(0, {"id": "", "image": entry.default_image})
+	var selected := 0
+	for variant in entry.variants:
+		artwork_choices.add_item(str(variant.label))
+		var item := artwork_choices.item_count - 1
+		artwork_choices.set_item_metadata(item, variant)
+		if variant.id == entry.selected:
+			selected = item
+	artwork_choices.select(selected)
+	preview_artwork()
+
+
+func preview_artwork() -> void:
+	if artwork_current < 0 or artwork_choices.selected < 0:
+		return
+	var entry: Dictionary = artwork_entries[artwork_current]
+	var option: Dictionary = artwork_choices.get_item_metadata(artwork_choices.selected)
+	artwork_preview.texture = card_texture({"id": entry.code, "image": option.image,
+		"artwork_selected": not str(option.id).is_empty()})
+	artwork_save.disabled = pending
+	artwork_status.text = "%s — %d available images%s" % [entry.name, entry.variants.size(),
+		" (currently saved)" if option.id == entry.selected else ""]
+
+
+func step_artwork(direction: int) -> void:
+	if artwork_choices.item_count == 0:
+		return
+	artwork_choices.select(posmod(artwork_choices.selected + direction, artwork_choices.item_count))
+	preview_artwork()
+
+
+func save_artwork_choice() -> void:
+	if pending or artwork_current < 0 or artwork_choices.selected < 0:
+		return
+	var entry: Dictionary = artwork_entries[artwork_current]
+	var option: Dictionary = artwork_choices.get_item_metadata(artwork_choices.selected)
+	artwork_save.disabled = true
+	send({"command": "artwork_select", "key": entry.key, "variant": option.id})
 
 
 func show_ydke_import() -> void:
@@ -5650,7 +5823,7 @@ func texture_at(path: String) -> Texture2D:
 
 func card_texture(card: Dictionary) -> Texture2D:
 	var frame := texture_at(str(card.get("image", "")))
-	if int(card.id) != 70781052:
+	if int(card.id) != 70781052 or bool(card.get("artwork_selected", false)):
 		return frame
 	const key := "summoned-skull-original"
 	if not images.has(key):

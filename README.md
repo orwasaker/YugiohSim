@@ -123,3 +123,8 @@ PowerShell examples (from the workspace):
 ```
 
 The optional `beatdown` policy is the existing simple scorer, not an archived revision of the predictive AI. For before/after revision testing, retain the first batch and rerun its jobs manifest after pulling the update; direct cross-revision head-to-head would require archiving/loading both policy versions separately. Imported decks are embedded in the manifest for replay. Use `--install` for a non-default EDOPro path, `--timeout` for the per-duel process limit, and `--max-turns` for a turn cutoff. The detailed logs use the normal decision logger, so routine forced passes, placements and existing special-case automatic responses are omitted as in the playable game.
+
+
+### Card Artwork
+
+From the main deck-selection menu, open **Card Artwork**, search for a card, preview its locally available images with Previous/Next or the dropdown, then select **Use this artwork**. The choice is saved for that card across all built-in and imported decks, regardless of alternate passcode. Select **Default (existing artwork)** to remove an override. The gallery discovers images from `.reference/tcg_cards` and the installed EDOPro `pics` directory, using the card database to group alternate printings and skipping byte-identical duplicates. Only locally available images are shown; no external downloads or claims about chronological artwork order are made. Gameplay card IDs, effects, and scripts are unchanged.

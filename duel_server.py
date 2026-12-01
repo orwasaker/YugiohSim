@@ -66,6 +66,20 @@ def serve(stream, core, resources, token, test_seed):
                         response = {'type': 'menu', 'decks': deck_menu(), 'imported_id': key}
                     except ValueError as error:
                         response = {'type': 'import_error', 'message': str(error)}
+                elif command == "artwork_catalog" and duel is None:
+                    try:
+                        response = {"type": "artwork_catalog",
+                                    "entries": resources.artwork.catalog(resources.default_card_image)}
+                    except (OSError, ValueError) as error:
+                        response = {"type": "artwork_error", "message": str(error)}
+                elif command == "artwork_select" and duel is None:
+                    try:
+                        key, variant = request.get("key"), request.get("variant")
+                        resources.artwork.select(key, variant)
+                        response = {"type": "artwork_saved",
+                                    "entry": resources.artwork.entry(key, resources.default_card_image)}
+                    except (OSError, ValueError) as error:
+                        response = {"type": "artwork_error", "message": str(error)}
                 elif command == "menu":
                     if duel:
                         duel.close()

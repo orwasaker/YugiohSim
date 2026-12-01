@@ -6,6 +6,8 @@ from pathlib import Path
 import re
 import sqlite3
 
+from .card_artwork import ArtworkLibrary
+
 
 DEFAULT_INSTALL = Path(r"C:\Games\ProjectIgnis")
 UPDATE_PATH = Path("repositories/delta-bagooska")
@@ -92,6 +94,8 @@ class Resources:
             if code in self.cards:
                 self.cards[code] = replace(self.cards[code], name="Ring of Destruction")
 
+        self.artwork = ArtworkLibrary(self.cards, TCG_PICTURES, self.install / "pics", TCG_ARTWORK_CODES)
+
         # Repository updates take priority over bundled scripts. Archive and
         # user expansion scripts can be added once custom-card precedence is defined.
         for root in (self.update / "script", self.install / "script"):
@@ -124,6 +128,12 @@ class Resources:
         return path.read_bytes().removeprefix(b"\xef\xbb\xbf")
 
     def card_image(self, code):
+        selected = self.artwork.selected_path(code)
+        if selected is not None:
+            return str(selected)
+        return self.default_card_image(code)
+
+    def default_card_image(self, code):
         if code == 74677422:
             original = TCG_PICTURES / "red_eyes_original.png"
             if original.is_file():
