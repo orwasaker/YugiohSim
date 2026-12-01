@@ -26,6 +26,7 @@ from .smoke_duel import (
 )
 from .resources import TYPE_FIELD
 from .hand_presentation import HumanHandOrder
+from .stat_presentation import order_equip_stat_events
 from .yugi_deck import YUGI_DECK_ID
 from .ydke_decks import IMPORTED
 from .kaiba_decks import KAIBA_DECKS
@@ -190,6 +191,7 @@ class PlayableDuel:
         self.confirmed_targets = set()
         self.ai_capabilities = {}
         self.presentation_stats = {}
+        self.presentation_base_stats = {}
         self.pending_attack_costs = []
         self.attack_cost_source = None
         self.ai_battle_protection = set()
@@ -334,17 +336,26 @@ class PlayableDuel:
                 self.ai_battle_protection.clear()
                 self.ai_attack_locks.clear()
                 self.ai_extra_tributes.clear()
+            elif hint == HINT_MESSAGE and value >> 40 == 0x59534e:
+                seat, slot = divmod((value >> 32) & 0xFF, 16)
+                monster = state.monsters[seat].get(slot)
+                if monster is not None and monster.face_up:
+                    self.presentation_base_stats[seat, slot] = (monster.card.code, (value >> 16) & 0xFFFF, value & 0xFFFF)
             elif hint == HINT_MESSAGE and value >> 40 == 0x59534d:
                 loc = (value >> 32) & 0xFF
                 seat, slot = divmod(loc, 16)
                 monster = state.monsters[seat].get(slot)
                 if monster is not None and monster.face_up:
-                    current = (monster.card.code, (value >> 16) & 0xFFFF, value & 0xFFFF)
+                    metadata = self.stat_metadata(seat, slot, monster.card.code)
+                    current = (monster.card.code, (value >> 16) & 0xFFFF, value & 0xFFFF,
+                               metadata["base_attack"], metadata["base_defense"])
                     previous = self.presentation_stats.get((seat, slot))
                     self.presentation_stats[seat, slot] = current
                     if previous != current:
                         self.visual_events.append({"type": "live_stats", "player": seat, "slot": slot,
-                                                   "card_id": current[0], "attack": current[1], "defense": current[2]})
+                                                   "card_id": current[0], "attack": current[1], "defense": current[2],
+                                                   "stat_resolution": self.effect_resolution,
+                                                   "stat_chain_link": self.resolving_chain_id, **metadata})
             elif hint == HINT_MESSAGE and value >> 32 == 0x59534900:
                 self.ai_capabilities[(value >> 16) & 0xFF] = value & 0xFFFF
             elif hint == HINT_MESSAGE and value >> 32 == 0x59534a00:
@@ -637,7 +648,8 @@ class PlayableDuel:
                     if monster is not None:
                         self.visual_events.append({"type": "battle_stats", "player": seat,
                             "slot": slot, "card_id": monster.card.code,
-                            "attack": attack, "defense": defense})
+                            "attack": attack, "defense": defense,
+                            **self.stat_metadata(seat, slot, monster.card.code)})
             if attacker[1] == defender[1] == LOCATION_MZONE:
                 self.battle_survivors = {(seat, slot) for seat, _, slot, _, _, _, destroyed in (attacker, defender)
                                          if not destroyed}
@@ -807,7 +819,8 @@ class PlayableDuel:
             if location == LOCATION_SZONE and target == LOCATION_MZONE:
                 event = {"type": "equip", "player": player, "slot": slot,
                          "target_player": target_player, "target_slot": target_slot,
-                         "after_revival": (target_player, target_slot) in self.revived_slots}
+                         "after_revival": (target_player, target_slot) in self.revived_slots,
+                         "stat_resolution": self.effect_resolution, "stat_chain_link": self.resolving_chain_id}
                 # Some core builds report the equip after moving the monster.
                 # In that case insert it before the matching control transfer,
                 # using the original field coordinates.
@@ -924,6 +937,7 @@ class PlayableDuel:
                     self.backrow_set_turn.pop((old_player, slot), None)
             if old_location == LOCATION_MZONE:
                 self.presentation_stats.pop((old_player, slot), None)
+                self.presentation_base_stats.pop((old_player, slot), None)
                 if (old_player, old_location, slot) != (player, location, new_slot):
                     if old_player == 1:
                         self.ai_stolen_slots.discard(slot)
@@ -1641,7 +1655,7 @@ class PlayableDuel:
             slots = tuple(target[2] for target in raw.targets)
         if raw.label == "discard_group":
             slots = tuple(sorted((target[2] for target in raw.targets), key=lambda slot: utility(view.hand[slot], view, self.opponent_deck))[:raw.selection_count])
-        return replace(choice, card=card, slot=raw.target[2] if raw.target else choice.slot, slots=slots, source_code=raw.code if raw.origin and raw.origin[0] == player else 0,
+        return replace(choice, card=card, slot=raw.target[2] if raw.target else choice.slot, slots=slots, source_code=raw.code if raw.label == "select_option" or (raw.origin and raw.origin[0] == player) else 0,
                        target_zone=raw.target[1] if raw.target else 0,
                        opposing_target=raw.target[0] != player if raw.target else choice.opposing_target)
 
@@ -1873,6 +1887,13 @@ class PlayableDuel:
         self.descriptions[card.code] = details
         return details
 
+    def stat_metadata(self, seat, slot, code):
+        record = self.resources.cards[code]
+        base = self.presentation_base_stats.get((seat, slot))
+        attack, defense = base[1:] if base and base[0] == code else (record.attack, record.defense)
+        return {"original_attack": record.attack, "original_defense": record.defense,
+                "base_attack": attack, "base_defense": defense}
+
     def describe_field_monster(self, seat, monster):
         if monster.card is None:
             return None
@@ -1886,7 +1907,8 @@ class PlayableDuel:
         stats = self.duel.monster_stats(seat, monster.slot)
         if stats is None:
             return details
-        return {**details, "attack": stats[0], "defense": stats[1]}
+        return {**details, "attack": stats[0], "defense": stats[1],
+                **self.stat_metadata(seat, monster.slot, monster.card.code)}
 
     def describe_owned_card(self, card, seat, location, slot):
         owner = self.duel.card_owner(seat, location, slot)
@@ -2049,7 +2071,7 @@ class PlayableDuel:
         self.stamp_hand_events(hand_order, hand_order)
         visual_events = [HumanHandOrder.event(event, event["_human_hand_before"], event["_human_hand_after"])
                          for event in self.visual_events]
-        visual_events = self.order_crush_checks(visual_events)
+        visual_events = order_equip_stat_events(self.order_crush_checks(visual_events))
         self.visual_events = []
         self.defender_sweep_index = 0
         self.backrow_arrivals.clear()

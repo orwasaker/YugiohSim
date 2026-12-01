@@ -4,6 +4,7 @@ from ai.decks.beatdown import score_choices as combat, ScoredChoice, capability_
 from ai.decks.yugi_set1 import score_choices as yugi
 from ai.early_effects import effect_score, monster_value, hand_value
 from ai.evaluation import strongest_attack, attack_power
+from ai.mass_removal import mass_removal_priority
 from ai.predictive import plan, initial, evaluate, equip_transition, battle_choice_values, harmful_borrowed_flip, CHANGE_OF_HEART, HEAVY_STORM, MESMERIC_CONTROL, EQUIPS, REBORN, CONTROL, POLY, RITUAL, BOARD, MESSAGES, TRAPS, FLIPS, FUSIONS
 
 SEARCHERS={26202165,78010363,83011277,83011278,95178994,23401839,57617178}
@@ -192,10 +193,10 @@ def score_choices(view,choices,profile,planning=False,diagnostics=None):
         if c.action=="discard_group":parts={"discard":-sum(utility(view.hand[i],view,profile) for i in c.slots)}
         if c.action=="tribute_group":parts={"tribute":sum(100 if m.slot in view.stolen_slots else -utility(m.card,view,profile) for m in view.own if m.slot in c.slots)}
         if c.action=="effect_group":parts={"cost":-sum(utility(m.card,view,profile) for m in view.own if m.slot in c.slots)}
-        # Explicit PoC-style priorities. Native legality still determines
-        # which actions are offered. Do not spend Heavy Storm on one set.
-        if c.action=="activate" and key[1]==HEAVY_STORM and not view.opponent_turn and view.opposing_backrow.count(None)>=2:
-            parts={"heavy_storm_clear_two_sets_first":100000}
+        # Shared mass-removal policy takes precedence over ordinary development.
+        mass_priority = mass_removal_priority(c,view)
+        if mass_priority is not None:
+            parts={"mass_destruction_priority":mass_priority}
         # A lone blocker need not have a known identity to be worth stealing.
         # Count only damage from visible, attack-ready monsters for this bonus.
         if c.action=="activate" and key[1]==CHANGE_OF_HEART and view.battle_available and len(view.opposing)==1 and len(view.own)<5:

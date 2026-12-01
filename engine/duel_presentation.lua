@@ -116,6 +116,9 @@ ai_caps:SetOperation(function()
             end
         end
         local loc=c:GetControler()*16+c:GetSequence()
+        -- Report the effective original/base values separately from current
+        -- ATK/DEF. Base changes must not use the ordinary modifier animation.
+        Duel.Hint(HINT_MESSAGE,0,0x59534e0000000000|(loc<<32)|(math.max(0,math.min(65535,c:GetBaseAttack()))<<16)|math.max(0,math.min(65535,c:GetBaseDefense())))
         -- Capture actual stats at adjustment time, not the eventual snapshot.
         Duel.Hint(HINT_MESSAGE,0,0x59534d0000000000|(loc<<32)|(math.max(0,math.min(65535,c:GetAttack()))<<16)|math.max(0,math.min(65535,c:GetDefense())))
         Duel.Hint(HINT_MESSAGE,0,0x5953490000000000|(loc<<16)|flags)

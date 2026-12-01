@@ -1526,8 +1526,10 @@ func stat_steps(from: int, to: int) -> Array[int]:
 func show_stat_changes(changes: Array[Dictionary]) -> void:
 	var steps := 0
 	for change in changes:
-		change["attack_steps"] = stat_steps(change.old_attack, int(change.card.attack))
-		change["defense_steps"] = stat_steps(change.old_defense, int(change.card.defense))
+		# A change to original (base) ATK/DEF is immediate, independently for
+		# each stat. Only ordinary current-stat modifiers get ticks and arrows.
+		change["attack_steps"] = [int(change.card.attack)] if int(change.old_base_attack) != int(change.card.base_attack) else stat_steps(change.old_attack, int(change.card.attack))
+		change["defense_steps"] = [int(change.card.defense)] if int(change.old_base_defense) != int(change.card.base_defense) else stat_steps(change.old_defense, int(change.card.defense))
 		change["steps"] = maxi(change.attack_steps.size(), change.defense_steps.size()) - 1
 		steps = maxi(steps, change.steps)
 		var arrows: Array[Dictionary] = []
@@ -1547,7 +1549,20 @@ func show_stat_changes(changes: Array[Dictionary]) -> void:
 				"finish_tick": values.size() - 1})
 		change["arrows"] = arrows
 		change["display"] = change.card.duplicate()
+		change.display.attack = change.attack_steps[0]
+		change.display.defense = change.defense_steps[0]
+		for stat in ["attack", "defense"]:
+			var values: Array = change[stat + "_steps"]
+			var base := int(change.card["base_" + stat])
+			# Paint the destination modifier color at the very first frame.
+			# Returning to base uses the live value until it reaches base.
+			if values.size() > 1 and int(values.back()) != base:
+				change.display[stat + "_palette_override"] = DuelStats.stat_palette(int(values.back()), base, int(change.card["original_" + stat]))
 		change["last_tick"] = -1
+		var resolve: Callable = change.resolve_caption
+		var caption: DuelStats = resolve.call() if resolve.is_valid() else null
+		if is_instance_valid(caption):
+			caption.set_stats(change.display, caption.stance, true)
 	if steps == 0:
 		return
 	var tick_duration := STAT_TICK * playback_scale
@@ -1562,13 +1577,13 @@ func show_stat_changes(changes: Array[Dictionary]) -> void:
 			var resolve: Callable = change.resolve_caption
 			var caption: DuelStats = resolve.call() if resolve.is_valid() else null
 			var current := mini(tick, int(change.steps))
-			if current != change.last_tick:
+			var changed: bool = current != change.last_tick
+			if changed:
 				change["last_tick"] = current
 				change.display.attack = change.attack_steps[mini(current, change.attack_steps.size() - 1)]
 				change.display.defense = change.defense_steps[mini(current, change.defense_steps.size() - 1)]
-			if is_instance_valid(caption):
-				if caption.attack.to_int() != int(change.display.attack) or caption.defense.to_int() != int(change.display.defense):
-					caption.set_stats(change.display, caption.stance, true)
+			if is_instance_valid(caption) and (changed or caption.attack.to_int() != int(change.display.attack) or caption.defense.to_int() != int(change.display.defense)):
+				caption.set_stats(change.display, caption.stance, true)
 			for arrow in change.arrows:
 				if not is_instance_valid(arrow.node):
 					continue

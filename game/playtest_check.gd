@@ -960,6 +960,18 @@ func check_stat_colors() -> bool:
 			caption.free()
 			fail_check("The field stat colors did not match original, increased, and reduced ATK.")
 			return false
+	caption.set_stats({"id": 7359741, "attack": 1850, "defense": 800, "original_attack": 1850,
+		"base_attack": 1850, "attack_palette_override": "blue"}, "ATK", true)
+	if caption.attack_palette != "blue":
+		caption.free()
+		fail_check("Increasing ATK must be blue from the first animation frame.")
+		return false
+	caption.set_stats({"id": 7359741, "attack": 1000, "defense": 800, "original_attack": 1850,
+		"base_attack": 1000}, "ATK", true)
+	if caption.attack_palette != "grey" or caption.defense_palette != "white":
+		caption.free()
+		fail_check("A changed original ATK must be grey without recoloring DEF.")
+		return false
 	caption.free()
 	return true
 

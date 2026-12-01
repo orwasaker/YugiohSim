@@ -136,6 +136,24 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(self.winner(view,choices),choices[0])
         self.assertEqual(self.winner(replace(view,opposing_backrow=(None,)),choices),choices[1])
 
+    def test_mass_removal_priorities_and_lightning_storm_mode(self):
+        pot=Choice(9,"activate",Card(55144522,0,0,0))
+        view=replace(position(()),opposing_backrow=(None,None))
+        for code in (19613556,18144506,18144507,14532163,1224927):
+            choice=Choice(0,"activate",Card(code,0,0,0))
+            self.assertEqual(self.winner(view,(choice,pot,END)),choice)
+        two_monsters=replace(view,opposing=(board(ENEMY),board(ENEMY,1)),opposing_backrow=())
+        for code in (12580477,53129443,53582587,44095762,69162969,14532163):
+            choice=Choice(0,"activate",Card(code,0,0,0))
+            self.assertEqual(self.winner(two_monsters,(choice,pot,END)),choice)
+        hole=Choice(0,"activate",Card(53129443,0,0,0))
+        stronger_own=replace(two_monsters,own=(board(ENEMY),board(ENEMY,1),board(ENEMY,2)))
+        self.assertEqual(self.winner(stronger_own,(hole,pot,END)),pot)
+        monster_mode=Choice(0,"select_option",source_code=14532163<<20)
+        backrow_mode=Choice(1,"select_option",source_code=(14532163<<20)|1)
+        self.assertEqual(self.winner(view,(monster_mode,backrow_mode)),backrow_mode)
+        self.assertEqual(self.winner(two_monsters,(monster_mode,backrow_mode)),monster_mode)
+
     def test_probe_unknown_at_1100_but_not_1000(self):
         hidden=Monster(0,None,False,False)
         for atk in (1000,1100,1600):

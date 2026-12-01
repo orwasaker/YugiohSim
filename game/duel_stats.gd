@@ -4,7 +4,7 @@ const CELL := Vector2(7, 10)
 const CAPTION_HEIGHT := 15.0
 const STAT_GAP := 2.75
 const INACTIVE := Color(0.61, 0.61, 0.61)
-const ATTACK_COLORS := {"white": Color.WHITE, "blue": Color("#84dfff"), "red": Color("#ff969c")}
+const ATTACK_COLORS := {"white": Color.WHITE, "blue": Color("#84dfff"), "red": Color("#ff969c"), "grey": INACTIVE}
 
 var glyphs: Dictionary
 var attack_palette := "white"
@@ -13,6 +13,10 @@ var attack := ""
 var defense := ""
 var stance := ""
 var card_id := 0
+var printed_attack := 0
+var printed_defense := 0
+var base_attack := 0
+var base_defense := 0
 var entry_animation_active := false
 
 
@@ -34,15 +38,25 @@ func set_stats(card, position: String, visible_stats: bool) -> void:
 	attack = str(int(card.attack)) if visible_stats else ""
 	defense = str(int(card.defense)) if visible_stats else ""
 	text = attack + " / " + defense if visible_stats else ""
-	attack_palette = stat_palette(attack.to_int(), int(card.get("original_attack", card.attack))) if visible_stats else "white"
-	defense_palette = stat_palette(defense.to_int(), int(card.get("original_defense", card.defense))) if visible_stats else "white"
+	if visible_stats:
+		printed_attack = int(card.get("original_attack", card.attack))
+		printed_defense = int(card.get("original_defense", card.defense))
+		base_attack = int(card.get("base_attack", printed_attack))
+		base_defense = int(card.get("base_defense", printed_defense))
+		attack_palette = str(card.get("attack_palette_override", stat_palette(attack.to_int(), base_attack, printed_attack)))
+		defense_palette = str(card.get("defense_palette_override", stat_palette(defense.to_int(), base_defense, printed_defense)))
+	else:
+		attack_palette = "white"
+		defense_palette = "white"
 	queue_redraw()
 
 
-func stat_palette(value: int, original: int) -> String:
-	if value > original:
+static func stat_palette(value: int, base: int, printed: int) -> String:
+	if value > base:
 		return "blue"
-	return "red" if value < original else "white"
+	if value < base:
+		return "red"
+	return "grey" if base != printed else "white"
 
 
 func _draw() -> void:
@@ -59,8 +73,8 @@ func _draw() -> void:
 	var origin := (size - Vector2(span * factor, cell.y)) * 0.5
 	var attack_atlas: Texture2D = glyphs.get(attack_palette)
 	var defense_atlas: Texture2D = glyphs.get(defense_palette)
-	var attack_tint: Color = INACTIVE if defense_active else Color.WHITE
-	var defense_tint: Color = Color.WHITE if defense_active else INACTIVE
+	var attack_tint: Color = INACTIVE if defense_active and attack_palette != "grey" else Color.WHITE
+	var defense_tint: Color = INACTIVE if not defense_active and defense_palette != "grey" else Color.WHITE
 	if attack_atlas == null:
 		attack_atlas = white
 		attack_tint *= ATTACK_COLORS[attack_palette]
@@ -78,8 +92,8 @@ func draw_fallback(defense_active: bool) -> void:
 	var font := get_theme_font("font")
 	var font_size := get_theme_font_size("font_size")
 	var parts := [attack, "/", defense]
-	var colors := [ATTACK_COLORS[attack_palette] * (INACTIVE if defense_active else Color.WHITE), INACTIVE,
-		ATTACK_COLORS[defense_palette] * (Color.WHITE if defense_active else INACTIVE)]
+	var colors := [ATTACK_COLORS[attack_palette] * (INACTIVE if defense_active and attack_palette != "grey" else Color.WHITE), INACTIVE,
+		ATTACK_COLORS[defense_palette] * (INACTIVE if not defense_active and defense_palette != "grey" else Color.WHITE)]
 	var width := font.get_string_size(attack + "/" + defense, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
 	var origin := Vector2((size.x - width) * 0.5 - STAT_GAP,
 		(size.y - font.get_height(font_size)) * 0.5 + font.get_ascent(font_size))

@@ -161,6 +161,7 @@ var surrender_requested := false
 var stat_glyphs := {}
 # Presentation-only stat timelines survive rebuilding the board for a new prompt.
 var active_stat_changes: Dictionary = {}
+var pending_equip_stat_keys: Dictionary = {}
 var stat_animation_serial := 0
 var action_badge := TextureRect.new()
 var action_help := DuelActionHelp.new()
@@ -736,7 +737,12 @@ func play_visual_events(events: Array, next_board: Array = []) -> void:
 	var fusion_order := {}
 	var mutual_prepared := {}
 	var next_fusion_mark_at := -1
+	pending_equip_stat_keys.clear()
 	for event in events:
+		var equip: Dictionary = event if event.type == "equip" else event.get("equip", {})
+		if not equip.is_empty():
+			var key := stat_zone_key(int(equip.target_player), int(equip.target_slot))
+			pending_equip_stat_keys[key] = int(pending_equip_stat_keys.get(key, 0)) + 1
 		if event.type == "banish" and int(event.location) == 4:
 			banish_targets[Vector2i(int(event.player), int(event.slot))] = false
 	for event_index in range(events.size()):
@@ -1091,23 +1097,9 @@ func play_visual_events(events: Array, next_board: Array = []) -> void:
 						else:
 							await effects.turn_card(art, face, art.rotation, 0.290, Callable(), 0.290, false)
 			"live_stats":
-				var key := stat_zone_key(seat, int(event.slot))
-				var caption := stat_caption(key)
-				if is_instance_valid(caption) and caption.visible and caption.card_id == int(event.card_id):
-					var active: Dictionary = active_stat_changes.get(key, {})
-					var card := {"id": int(event.card_id), "attack": int(event.attack), "defense": int(event.defense)}
-					if active.is_empty() or int(active.card.attack) != int(card.attack) or int(active.card.defense) != int(card.defense):
-						if caption.attack.to_int() != int(card.attack) or caption.defense.to_int() != int(card.defense):
-							start_stat_change(key, seat, card, caption.attack.to_int(), caption.defense.to_int())
+				apply_live_stat_event(event)
 			"battle_stats":
-				var key := stat_zone_key(seat, int(event.slot))
-				var caption := stat_caption(key)
-				if is_instance_valid(caption) and caption.visible and caption.card_id == int(event.card_id):
-					var old_attack := caption.attack.to_int()
-					var old_defense := caption.defense.to_int()
-					if old_attack != int(event.attack) or old_defense != int(event.defense):
-						var card := {"id": int(event.card_id), "attack": int(event.attack), "defense": int(event.defense)}
-						await start_stat_change(key, seat, card, old_attack, old_defense)
+				await apply_live_stat_event(event, true)
 			"life_change":
 				var battle_damage: bool = bool(event.battle) and int(event.lp) < displayed_lp[seat]
 				var location = event.get("damage_location")
@@ -1212,6 +1204,7 @@ func play_visual_events(events: Array, next_board: Array = []) -> void:
 
 	while crush_destructions[0] > 0 or crush_reveals[0] > 0:
 		await DuelAnimationClock.next_frame(get_tree())
+	pending_equip_stat_keys.clear()
 
 
 func wait_for_battle_result() -> void:
@@ -1939,10 +1932,20 @@ func set_banish_button_flash(seat: int, lit: bool) -> void:
 
 
 func refresh_equip_stats(event: Dictionary, board: Array) -> void:
-	# Refresh only the equipped monster here; unrelated stat effects must
-	# remain synchronized with their own animation events.
+	# This is called only after the equip-copy has finished.
 	var seat := int(event.target_player)
 	var slot := int(event.target_slot)
+	var equip_key := stat_zone_key(seat, slot)
+	var remaining := int(pending_equip_stat_keys.get(equip_key, 1)) - 1
+	if remaining <= 0:
+		pending_equip_stat_keys.erase(equip_key)
+	else:
+		pending_equip_stat_keys[equip_key] = remaining
+	if event.has("post_equip_stats"):
+		apply_live_stat_event(event.post_equip_stats, false, true)
+		return
+	if remaining > 0:
+		return
 	if board.size() <= seat:
 		return
 	for monster in board[seat]:
@@ -1954,12 +1957,10 @@ func refresh_equip_stats(event: Dictionary, board: Array) -> void:
 		if not is_instance_valid(caption) or not caption.visible or caption.card_id != int(card.id):
 			return
 		var active: Dictionary = active_stat_changes.get(key, {})
-		if not active.is_empty() and int(active.card.id) == int(card.id) and int(active.card.attack) == int(card.attack) and int(active.card.defense) == int(card.defense):
+		if not active.is_empty() and stat_targets_match(active.card, card):
 			return
-		var attack := caption.attack.to_int()
-		var defense := caption.defense.to_int()
-		if attack != int(card.attack) or defense != int(card.defense):
-			start_stat_change(key, seat, card, attack, defense)
+		if not stat_caption_matches(caption, card):
+			start_stat_change(key, seat, card, caption.attack.to_int(), caption.defense.to_int())
 		return
 
 
@@ -2416,14 +2417,58 @@ func cancel_stat_change(seat: int, slot: int) -> void:
 	active_stat_changes.erase(stat_zone_key(seat, slot))
 
 
+func stat_base(card: Dictionary, stat: String) -> int:
+	return int(card.get("base_" + stat, card.get("original_" + stat, card[stat])))
+
+
+func stat_targets_match(left: Dictionary, right: Dictionary) -> bool:
+	return int(left.id) == int(right.id) and int(left.attack) == int(right.attack) and int(left.defense) == int(right.defense) and stat_base(left, "attack") == stat_base(right, "attack") and stat_base(left, "defense") == stat_base(right, "defense")
+
+
+func stat_caption_matches(caption: DuelStats, card: Dictionary) -> bool:
+	return caption.card_id == int(card.id) and caption.attack.to_int() == int(card.attack) and caption.defense.to_int() == int(card.defense) and caption.base_attack == stat_base(card, "attack") and caption.base_defense == stat_base(card, "defense")
+
+
+func apply_live_stat_event(event: Dictionary, wait_for_finish := false, after_equip := false) -> void:
+	var seat := int(event.player)
+	var key := stat_zone_key(seat, int(event.slot))
+	if pending_equip_stat_keys.has(key) and not after_equip:
+		return
+	var caption := stat_caption(key)
+	if not is_instance_valid(caption) or not caption.visible or caption.card_id != int(event.card_id):
+		return
+	var card := {"id": int(event.card_id), "attack": int(event.attack), "defense": int(event.defense),
+		"original_attack": int(event.get("original_attack", caption.printed_attack)),
+		"original_defense": int(event.get("original_defense", caption.printed_defense)),
+		"base_attack": int(event.get("base_attack", caption.base_attack)),
+		"base_defense": int(event.get("base_defense", caption.base_defense))}
+	var active: Dictionary = active_stat_changes.get(key, {})
+	if not active.is_empty() and stat_targets_match(active.card, card):
+		return
+	if stat_caption_matches(caption, card):
+		return
+	if wait_for_finish:
+		await start_stat_change(key, seat, card, caption.attack.to_int(), caption.defense.to_int())
+	else:
+		start_stat_change(key, seat, card, caption.attack.to_int(), caption.defense.to_int())
+
+
 func start_stat_change(key: String, seat: int, card: Dictionary,
 		old_attack: int, old_defense: int) -> void:
 	# Replacing an active change invalidates its resolver immediately. Its arrows
 	# are hidden on the next animation frame and cannot modify a replacement card.
 	stat_animation_serial += 1
 	var serial := stat_animation_serial
-	var change := {"seat": seat, "card": card.duplicate(),
+	var target := card.duplicate()
+	var caption := stat_caption(key)
+	target["original_attack"] = int(card.get("original_attack", caption.printed_attack if is_instance_valid(caption) else old_attack))
+	target["original_defense"] = int(card.get("original_defense", caption.printed_defense if is_instance_valid(caption) else old_defense))
+	target["base_attack"] = int(card.get("base_attack", target.original_attack))
+	target["base_defense"] = int(card.get("base_defense", target.original_defense))
+	var change := {"seat": seat, "card": target,
 		"old_attack": old_attack, "old_defense": old_defense, "serial": serial,
+		"old_base_attack": caption.base_attack if is_instance_valid(caption) else target.base_attack,
+		"old_base_defense": caption.base_defense if is_instance_valid(caption) else target.base_defense,
 		"resolve_caption": resolve_stat_caption.bind(key, serial, int(card.id))}
 	active_stat_changes[key] = change
 	# Only this detached presentation coroutine waits; the duel loop never does.
@@ -2442,10 +2487,12 @@ func animate_stat_changes(board: Array) -> void:
 			var key := stat_zone_key(seat, int(monster.slot))
 			var card: Dictionary = monster.card
 			live_zones[key] = true
+			if pending_equip_stat_keys.has(key):
+				continue
 			var active: Dictionary = active_stat_changes.get(key, {})
 			if not active.is_empty() and int(active.card.id) == int(card.id):
 				# An unchanged authoritative target must not restart its animation on every prompt.
-				if int(active.card.attack) == int(card.attack) and int(active.card.defense) == int(card.defense):
+				if stat_targets_match(active.card, card):
 					continue
 			var caption := stat_caption(key)
 			active_stat_changes.erase(key)
@@ -2453,7 +2500,7 @@ func animate_stat_changes(board: Array) -> void:
 				continue
 			var attack := caption.attack.to_int()
 			var defense := caption.defense.to_int()
-			if attack != int(card.attack) or defense != int(card.defense):
+			if not stat_caption_matches(caption, card):
 				start_stat_change(key, seat, card, attack, defense)
 	for key in active_stat_changes.keys():
 		if not live_zones.has(key):
@@ -2851,14 +2898,14 @@ func printed_stats(card):
 	if card == null:
 		return null
 	var result: Dictionary = card.duplicate()
-	result.attack = card.get("original_attack", card.attack)
-	result.defense = card.get("original_defense", card.defense)
+	result.attack = stat_base(card, "attack")
+	result.defense = stat_base(card, "defense")
 	return result
 
 
 func entry_stats_changed(card) -> bool:
-	return card != null and (card.attack != card.get("original_attack", card.attack)
-		or card.defense != card.get("original_defense", card.defense))
+	return card != null and (int(card.attack) != stat_base(card, "attack")
+		or int(card.defense) != stat_base(card, "defense"))
 
 
 func show_entry_stats(caption: DuelStats, seat: int, slot: int, card, stance: String) -> void:

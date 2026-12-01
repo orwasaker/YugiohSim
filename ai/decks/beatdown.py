@@ -4,6 +4,7 @@ from dataclasses import dataclass, replace
 
 from ..evaluation import attack_power, is_winning, strongest_attack
 from ..observation import Card, Choice, Monster, Observation
+from ..mass_removal import mass_removal_priority, MASS_TRAPS
 
 HANE_HANE = 7089711
 MAN_EATER_BUG = 54652250
@@ -305,6 +306,11 @@ def score_choices(view: Observation, choices: tuple[Choice, ...]) -> list[Scored
     scores = []
     for choice in choices:
         parts = contribution(choice, view, threat, defending, protect_board, attacking_summon_available)
+        priority = mass_removal_priority(choice, view)
+        if priority is not None:
+            parts = {"mass_destruction_priority": priority}
+        elif choice.action == "set_spell_trap" and choice.card and choice.card.code in MASS_TRAPS:
+            parts = {"set_mass_removal_trap": 28}
         if parts is not None:
             parts.update(capability_adjustments(choice, view))
             scores.append(ScoredChoice(choice, parts))
