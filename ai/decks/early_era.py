@@ -5,7 +5,7 @@ from ai.decks.yugi_set1 import score_choices as yugi
 from ai.early_effects import effect_score, monster_value, hand_value
 from ai.evaluation import strongest_attack, attack_power
 from ai.mass_removal import mass_removal_priority
-from ai.predictive import plan, initial, evaluate, equip_transition, battle_choice_values, harmful_borrowed_flip, CHANGE_OF_HEART, HEAVY_STORM, MESMERIC_CONTROL, EQUIPS, REBORN, CONTROL, POLY, RITUAL, BOARD, MESSAGES, TRAPS, FLIPS, FUSIONS, material_sets, SOUL_EXCHANGE, FIELD_RESET_FLIPS, combat_value, projected_battle, GRAVEKEEPERS_SERVANT, attack_cost, battle_restricted, SWORDS, THREATENING_ROAR
+from ai.predictive import plan, initial, evaluate, equip_transition, battle_choice_values, harmful_borrowed_flip, CHANGE_OF_HEART, HEAVY_STORM, MESMERIC_CONTROL, EQUIPS, REBORN, CONTROL, POLY, RITUAL, BOARD, MESSAGES, TRAPS, FLIPS, FUSIONS, material_sets, SOUL_EXCHANGE, FIELD_RESET_FLIPS, combat_value, projected_battle, GRAVEKEEPERS_SERVANT, attack_cost, battle_restricted, SWORDS, THREATENING_ROAR, HAND_DISRUPTION, disruption_allowed
 
 SEARCHERS={26202165,78010363,83011277,83011278,95178994,23401839,57617178}
 RECOVERY={31560081,28933734}
@@ -248,7 +248,10 @@ def tactical(c,v,profile,mandatory):
         if code==16762927:return 35 if profile=="kaiba_deck" else 10
         if code==57728570:return 50 if threat>=1500 else -20
         if code==83555666:return 120 if threat>=v.opposing_life and v.life>threat else 35 if threat>strength and v.life>threat+800 else -30
-        if code in HAND_CONTROL:return 65 if v.opposing_hand_count and v.life>2000 else -40
+        if code in HAND_CONTROL:
+            if not disruption_allowed(initial(v),code):return -10000
+            # Free targeted disruption remains useful even at low LP.
+            return 45+8*min(3,v.opposing_hand_count)
         if code in REMOVAL:
             if code in BACKROW_CLEAR|SINGLE_BACKROW and SWORDS in v.opposing_backrow and (v.battle_available or (v.battle_active and not v.opponent_turn)) and not v.attack_declarations_blocked and not v.opposing_battle_protected and (any(m.card and m.card.attack>1000 for m in v.own) or (v.normal_available and any(h.level<=4 and h.attack>1000 for h in v.hand))):
                 return 90
@@ -329,6 +332,57 @@ def tactical(c,v,profile,mandatory):
     if a=="yes":return 30 if c.source_code in SEARCHERS|RECOVERY|FLIPS else (10 if mandatory else -5)
     if a=="no":return 0
     return None
+
+def conserve_single_defender_wipe(c,v):
+    # MP2 offers no immediate attack payoff from destroying a lone wall.
+    if not v.main_phase_2 or c.action!="activate" or len(v.opposing)!=1:
+        return False
+    code=c.card.code if c.card else c.source_code
+    if code not in {12580477,53129443,69162969,14532163}:return False
+    # Lightning Storm has a separate backrow-removal mode.
+    if code==14532163 and v.opposing_backrow:return False
+    target=v.opposing[0]
+    return not target.in_attack and (target.card is None or
+            target.card.attack<=max(1500,strongest_attack(v.own)))
+
+
+def preparation_priority(item,outcomes,predictions,view):
+    """Compare complete prepared attacks with the same baseline as BP.
+
+    The ordinary battle score rewards attacking versus passing. Preparation
+    gain already compares against the immediate-battle root, so those two
+    raw score scales must not compete directly.
+    """
+    c=item.choice
+    if c.action not in ("normal_summon","set_monster","reposition","activate"):
+        return None
+    if item.score<=0 or any(value<=-1000 for value in item.contributions.values()):
+        return None
+    key=(c.action,c.card.code if c.card else c.source_code)
+    now=outcomes.get(("battle_phase",0))
+    later=outcomes.get(key)
+    if not now or not later or now["lethal"] or later["lethal"]:
+        return None
+    if later.get("battle_restricted") or not later.get("battle_attacks"):
+        return None
+    if later.get("resolution_boundary") or later.get("uncertain") and not now.get("uncertain"):
+        return None
+    if later["gain"]<=.2:return None
+    # Activation-specific opportunity costs remain authoritative. Do not
+    # spend a card just because unrelated follow-ups are attractive.
+    if c.action=="activate" and key in predictions:
+        minimum=.65 if key[1] in REBORN else 1.0 if key[1]==POLY else 0
+        if predictions[key]<=minimum:return None
+    extra_damage=now["remaining_lp"]-later["remaining_lp"]
+    extra_risk=now["own_lp"]-later["own_lp"]
+    battle_improvement=later.get("battle_value",0)-now.get("battle_value",0)
+    if extra_damage<=0 and battle_improvement<=.35:return None
+    if extra_risk>0 and extra_damage<=extra_risk:return None
+    # Prefer the better whole line while making a meaningful increase in
+    # this turn's damage matter (the Judge Man / 3400 ATK Ox case).
+    merit=later["gain"]+max(0,extra_damage)/3000-max(0,extra_risk)/1800
+    return 300+min(200,max(0,merit)*25)
+
 
 def score_choices(view,choices,profile,planning=False,diagnostics=None,plan_intents=None):
     base={s.choice.index:s for s in (yugi(view,choices) if profile=="yugi_cpu01" else combat(view,choices))}
@@ -446,7 +500,7 @@ def score_choices(view,choices,profile,planning=False,diagnostics=None,plan_inte
         # Use the terminal result, not a capped relative-value bonus, to
         # compare winning sequences. Re-plan after every native resolution.
         outcome=outcomes.get(key)
-        modeled_resource=key[1] in (set(EQUIPS)|REBORN|CONTROL|{POLY,RITUAL,SOUL_EXCHANGE})
+        modeled_resource=key[1] in (set(EQUIPS)|REBORN|CONTROL|HAND_DISRUPTION|{POLY,RITUAL,SOUL_EXCHANGE})
         if c.action=="activate" and modeled_resource and key in predictions and mass_priority is None:
             minimum=.65 if key[1] in REBORN else 1.0 if key[1]==POLY else 0
             if predictions[key]<=minimum:
@@ -477,6 +531,10 @@ def score_choices(view,choices,profile,planning=False,diagnostics=None,plan_inte
             parts={"remove_global_attack_restriction":10000}
         if c.action=="battle_phase" and battle_restricted(initial(view)):
             parts={"global_battle_restriction":1 if view.battle_removal_available and SWORDS in view.opposing_backrow and not view.attack_declarations_blocked and not view.opposing_battle_protected else -10000}
+        if conserve_single_defender_wipe(c,view):
+            parts={"save_mass_removal_for_main1":-10000}
+        if c.action=="activate" and key[1] in HAND_DISRUPTION and not disruption_allowed(initial(view),key[1]):
+            parts={"avoid_inefficient_hand_disruption":-10000}
         if c.action=="reposition" and c.card and any(m.slot==c.slot and not m.face_up for m in view.own):
             if c.card.code==MORPHING_JAR:
                 parts={"morphing_jar_context":morphing_jar_value(view,profile)}
@@ -494,6 +552,17 @@ def score_choices(view,choices,profile,planning=False,diagnostics=None,plan_inte
             if c.action == 'activate' and (c.card.code if c.card else c.source_code) in EQUIPS and not (key[1]==22046459 and view.life>view.opposing_life and any(m.face_up and m.card for m in view.opposing)) and not any(m.face_up and m.card and not m.cannot_attack for m in view.own):
                 parts['no_usable_equip_target'] = -200
             result.append(ScoredChoice(c,parts))
+    if planning and view.battle_available and ("battle_phase",0) in outcomes:
+        # Rank genuinely better MP1 preparations above immediate combat,
+        # without disturbing mass-removal, lethal, or mandatory priorities.
+        updated=[]
+        for item in result:
+            priority=preparation_priority(item,outcomes,predictions,view)
+            if priority is not None and item.score<priority:
+                item=ScoredChoice(item.choice,{**item.contributions,
+                                  "prepare_superior_battle":priority-item.score})
+            updated.append(item)
+        result=updated
     # If passing would expose an empty field, prefer the best legal set
     # even when every available defense is scored poorly. Do not override
     # a stronger proactive action or mandatory response.

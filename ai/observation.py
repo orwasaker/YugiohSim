@@ -80,6 +80,9 @@ class Observation:
     battle_removal_available: bool = False
     # Actual public source card codes, not hidden card identities.
     swords_locked_slots: tuple[int, ...] = ()
+    main_phase_2: bool = False
+    # Previously confirmed identities only; no native hidden hand queries.
+    known_opposing_hand: tuple[Card, ...] = ()
 
 
 @dataclass(frozen=True)

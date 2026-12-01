@@ -23,6 +23,13 @@ GRAVEKEEPERS_SERVANT=16762927
 SWORDS=72302403
 THREATENING_ROAR=36361633
 WABOKU=14315573
+DELINQUENT_DUO=44763025
+CONFISCATION=17375316
+FORCEFUL_SENTRY=42829885
+HAND_DISRUPTION={DELINQUENT_DUO,CONFISCATION,FORCEFUL_SENTRY}
+# Valuable known last cards may justify the otherwise inefficient single
+# discard. These codes are public only when previously confirmed.
+CRITICAL_HAND_CARDS=REBORN|CONTROL|SWEEP|{55144522,79571449,53129443,72302403,24094653,77414722,3819470}
 SINGLE_BACKROW_REMOVAL={5318639,17449108}
 POLY=24094653
 RITUAL=41426869
@@ -75,6 +82,8 @@ class State:
     opposing_attack_declarations_blocked: bool=False
     swords_locked_slots: tuple=()
     last_fusion: tuple=()
+    disruption_value: float=0.0
+    known_enemy_hand: tuple=()
 
 def initial(v):
     return State(v.hand,v.own,v.opposing,v.own_grave,v.opposing_grave,v.own_backrow,v.opposing_backrow,v.normal_available,v.life,v.opposing_life,v.deck_count,v.opposing_deck_count,v.opposing_hand_count,v.extra_cards,v.stolen_slots,battle=v.battle_available,types=v.card_types,original_attacks=v.original_attacks,position_locks=v.position_locks,equips=v.equip_links,external_tributes=v.extra_tribute_slots,own_face_up_backrow=v.own_face_up_backrow,
@@ -82,7 +91,7 @@ def initial(v):
                  opposing_battle_protected=v.opposing_battle_protected,
                  own_battle_protected=v.own_battle_protected,
                  opposing_attack_declarations_blocked=v.opposing_attack_declarations_blocked,
-                 swords_locked_slots=v.swords_locked_slots)
+                 swords_locked_slots=v.swords_locked_slots,known_enemy_hand=v.known_opposing_hand)
 
 def remove(seq,item):
     a=list(seq); a.remove(item); return tuple(a)
@@ -138,6 +147,10 @@ def reserve_value(c, types, profile):
         return 1.0+min(3000,max(c.attack,c.defense))/2500
     if c.code in REBORN:
         return 3.3
+    if c.code in HAND_DISRUPTION:
+        # Keep a reusable disruption option when spending it now would
+        # achieve little, without valuing it like an extra monster.
+        return 1.65
     if c.code in CONTROL|SWEEP:
         return 2.5
     if c.code in EQUIPS:
@@ -483,7 +496,7 @@ def evaluate(s,profile):
     own=sum(combat_value(m) for m in s.own)
     opp=sum(combat_value(m) for m in s.opp)
     score=own-opp+sum(reserve_value(c,types,profile) for c in s.hand)
-    score+=s.unknown_draws*1.65-s.enemy_hand*.9
+    score+=s.unknown_draws*1.65-s.enemy_hand*1.65+s.disruption_value
     # Active equipment is a commitment, not an additional flexible resource.
     score+=sum(.95 if c in TRAPS else .25 if c in EQUIPS else .6 for c in s.back)
     score-=len(s.other_back)*.6
@@ -521,6 +534,39 @@ def equip_transition(s,code,m,opposing=False):
     return replace(s,**{"opp" if opposing else "own":changed},
                    equips=s.equips+((False,opposing,m.slot,code),),
                    risk=s.risk+(.25 if opposing else .1))
+
+def disruption_allowed(s,code):
+    if not s.enemy_hand:return False
+    if code==FORCEFUL_SENTRY:return True
+    if s.life<=1000:return False
+    # Immediate board pressure makes the LP payment increasingly dangerous.
+    incoming=sum(m.card.attack for m in s.opp if m.card and m.face_up and m.in_attack and not m.cannot_attack)
+    shelter=max((stat(m,m.in_attack) for m in s.own),default=0)
+    if s.life<=2500 and (not s.own or incoming>=s.life-1000 or incoming>shelter):
+        return False
+    if code==DELINQUENT_DUO and s.enemy_hand==1:
+        return s.life>=4000 and any(c.code in CRITICAL_HAND_CARDS for c in s.known_enemy_hand) and incoming<s.life-2000
+    return True
+
+
+def disruption_transition(s,c):
+    code=c.code
+    if not disruption_allowed(s,code):return None
+    cost=0 if code==FORCEFUL_SENTRY else 1000
+    removed=min(s.enemy_hand,2 if code==DELINQUENT_DUO else 1)
+    # Confiscation and Sentry reveal the hand and allow deliberate selection.
+    # This is modest expected value, not knowledge of a hidden card.
+    information=(.65+min(.45,.12*s.enemy_hand)) if code!=DELINQUENT_DUO else .15
+    # Sentry returns to deck, so there is no immediate graveyard resource.
+    # It also puts the card back into the opponent's eventual draw pool.
+    if code==FORCEFUL_SENTRY:information-=.15
+    if cost:
+        information-=max(0,(3500-s.life)/1500)
+    t=replace(spend(s,c),enemy_hand=s.enemy_hand-removed,
+              enemy_deck=s.enemy_deck+(1 if code==FORCEFUL_SENTRY else 0),
+              known_enemy_hand=(),disruption_value=s.disruption_value+information)
+    return change_life(t,life=t.life-cost)
+
 
 def transitions(s,types):
     # Every transition is a prediction, never a native response.
@@ -679,11 +725,9 @@ def transitions(s,types):
                 t=replace(spend(s,c),deck=s.deck-n,unknown_draws=s.unknown_draws+(1 if code==79571449 else n))
                 if code==70368879:t=change_life(t,enemy_life=s.enemy_life+1000)
                 yield ("activate",code),t
-        elif code in (44763025,17375316,42829885) and s.enemy_hand:
-            cost=1000 if code in (44763025,17375316) else 0
-            if s.life>cost:
-                t=replace(spend(s,c),enemy_hand=max(0,s.enemy_hand-(2 if code==44763025 else 1)))
-                yield ("activate",code),change_life(t,life=s.life-cost)
+        elif code in HAND_DISRUPTION:
+            t=disruption_transition(s,c)
+            if t is not None:yield ("activate",code),t
 
 class PlanScores(dict):
     """Relative resource gains plus independently ranked actual terminal outcomes."""
@@ -828,7 +872,8 @@ def _plan(view,choices,profile,width,depth,diagnostics):
                 "resolution_boundary":any(interrupts_battle(m) and any(target==m.slot for _,target in battle.moves) for m in state.opp),
                 "attack_cost_per_attack":attack_cost(state),"cards_milled":battle.milled,
                 "deck_after_battle":state.deck-battle.milled,
-                "battle_restricted":battle_restricted(state)}
+                "battle_restricted":battle_restricted(state),
+                "battle_value":outcome_value(state,battle) if state.battle and battle.moves else 0.0}
     def rank(outcome):
         if outcome["lethal"]:
             return (2 if not outcome["uncertain"] else 1,-outcome["length"],outcome["gain"])

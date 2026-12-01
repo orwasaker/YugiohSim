@@ -1698,6 +1698,8 @@ class PlayableDuel:
                                original_attacks=tuple((code, self.resources.cards[code].attack) for code in self.state.cards),
                                own_face_up_backrow=tuple(code for code, face in self.spells[player].values() if face),
                                opponent_turn=self.turn_player != player,
+                               main_phase_2=self.phase[0] == "main2",
+                               known_opposing_hand=tuple(self.state.cards[code] for code in self.state.known_hand[player].values() if code in self.state.cards),
                                battle_active=self.phase[0] == 'battle',
                                incoming_attacker_slot=self.battle_source[1] if self.battle_source and self.battle_source[0]!=player else None,
                                incoming_target_slot=self.battle_target[1] if self.battle_target and self.battle_target[0]==player else None,

@@ -125,6 +125,60 @@ class BattlePlanningTests(unittest.TestCase):
 
 
 class PlanHierarchyTests(unittest.TestCase):
+    def test_prepare_judge_man_before_battle(self):
+        ox=Card(5053103,3400,1000,4)
+        dragon=Card(87564352,1500,800,4)
+        rat=Card(549481,500,2000,4)
+        judge=Card(30113682,2200,1500,6)
+        v=replace(position((board(ox),Monster(1,dragon,False,False)),hand=(judge,),normal=True),
+                  opposing=(board(rat,attack=False),),life=5550,opposing_life=6450,
+                  card_types=tuple((c.code,17) for c in (ox,dragon,rat,judge)))
+        summon=Choice(0,"normal_summon",judge)
+        bp=Choice(2,"battle_phase")
+        flip=Choice(3,"reposition",dragon,slot=1)
+        ranked=score_choices(v,(summon,bp,flip,END),PROFILE,planning=True)
+        self.assertEqual(max(ranked,key=lambda x:x.score).choice,summon)
+
+    def test_control_tribute_setup_before_battle(self):
+        neo=Card(50930991,1700,1000,4)
+        skull=Card(70781052,2500,1200,6)
+        mammoth=Card(40374923,1200,800,3)
+        control=Card(4031928,0,0,0)
+        v=replace(position((board(neo),),hand=(skull,control),normal=True),
+                  opposing=(board(mammoth),),life=4700,opposing_life=7800,
+                  card_types=((neo.code,17),(skull.code,17),(mammoth.code,17),(control.code,2)))
+        steal=Choice(0,"activate",control)
+        options=(steal,END,Choice(2,"normal_summon",skull),Choice(3,"battle_phase"))
+        self.assertEqual(max(score_choices(v,options,"yugi_cpu01",planning=True),key=lambda x:x.score).choice,steal)
+
+    def test_duo_conserves_lp_and_single_unknown_card(self):
+        from ai.predictive import disruption_allowed, disruption_transition
+        duo=Card(44763025,0,0,0)
+        v=replace(position((),hand=(duo,)),life=2100,opposing_hand_count=1,
+                  opposing=(board(Card(89631139,3000,2500,8)),))
+        self.assertFalse(disruption_allowed(initial(v),duo.code))
+        self.assertFalse(disruption_allowed(initial(replace(v,life=8000)),duo.code))
+        safe=initial(replace(v,life=8000,opposing=(),opposing_hand_count=2))
+        child=disruption_transition(safe,duo)
+        self.assertEqual((child.life,child.enemy_hand),(7000,0))
+        self.assertGreater(child.disruption_value,0)
+
+    def test_free_hand_disruption_at_low_lp(self):
+        from ai.predictive import disruption_allowed
+        v=replace(position((),hand=()),life=500,opposing_hand_count=1)
+        self.assertTrue(disruption_allowed(initial(v),42829885))
+
+    def test_save_raigeki_against_single_wall_in_main2(self):
+        raigeki=Card(12580477,0,0,0)
+        v=replace(position((board(ATTACKER),),hand=(raigeki,)),battle_available=False,
+                  main_phase_2=True,opposing=(board(WALL,attack=False),))
+        clear=Choice(0,"activate",raigeki)
+        self.assertEqual(max(score_choices(v,(clear,END),PROFILE,planning=True),key=lambda x:x.score).choice,END)
+        # Multiple targets retain the established wipe priority.
+        v=replace(v,opposing=(board(WALL,attack=False),board(WEAK,1,attack=False)))
+        self.assertEqual(max(score_choices(v,(clear,END),PROFILE,planning=True),key=lambda x:x.score).choice,clear)
+
+
     def test_swords_blocks_new_attackers_until_removed(self):
         from ai.predictive import projected_battle, transitions
         swords=72302403
