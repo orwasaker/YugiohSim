@@ -759,7 +759,12 @@ def transitions(s,types):
                 pool += [("f",m.slot,m.card) for m in s.own if m.card and m.card.level>=1]
                 for where,i,m in pool:
                     t=material_spend(s,((where,i,m),))
-                    t=replace(spend(t,c),hand=remove(t.hand,r))
+                    # Remove the spell and then the Ritual Monster from
+                    # the resulting hand. Using the pre-spend hand here
+                    # resurrected the spent spell in the simulated hand,
+                    # making the planner classify this as a retained spell.
+                    t=spend(t,c)
+                    t=replace(t,hand=remove(t.hand,r))
                     child=summon(t,r)
                     if child:
                         yield ("activate",code),replace(child,last_ritual=(r.code,((2 if where=="h" else 4,i,m.code),)))

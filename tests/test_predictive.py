@@ -147,6 +147,50 @@ class PlanHierarchyTests(unittest.TestCase):
         scores=score_choices(v,(activate,END),"kaiba_jj",planning=True)
         self.assertEqual(max(scores,key=lambda x:x.score).choice,activate)
 
+    def test_ritual_spends_exactly_one_spell_and_two_ritual_monsters(self):
+        from ai.predictive import transitions
+        ritual=Card(64631466,0,0,1)
+        spell=Card(41426869,0,0,0)
+        boss=Card(89631139,3000,2500,8)
+        v=replace(position((),hand=(ritual,spell,ritual,spell)),opposing=(board(boss),),
+                  card_types=((ritual.code,161),(spell.code,130),(boss.code,17)))
+        root=initial(v)
+        children=[child for key,child in transitions(root,dict(v.card_types))
+                  if key==("activate",spell.code)]
+        self.assertTrue(children)
+        for child in children:
+            self.assertEqual(child.hand,(spell,))
+            self.assertEqual(child.grave.count(spell),1)
+            self.assertEqual(child.grave.count(ritual),1)
+            self.assertEqual(child.own[0].card,ritual)
+
+    def test_relinquished_nonlethal_rescue_from_batch_duel_96(self):
+        # Batch 20261201-060813_a2a7f9, duel 96, turn 13, sequence 29.
+        ritual=Card(64631466,0,0,1)
+        spell=Card(41426869,0,0,0)
+        share=Card(56830749,0,0,0)
+        mesmeric=Card(48642904,0,0,0)
+        boss=Card(89631139,3000,2500,8)
+        versago=Card(50259460,1100,900,3)
+        v=Observation((),(board(boss,1),board(versago,0)),
+                      (ritual,ritual,share,mesmeric,spell),4,800,7600,13,
+                      normal_available=True,battle_available=True,deck_count=25,
+                      opposing_deck_count=31,own_backrow=(3027001,),
+                      card_types=((ritual.code,161),(spell.code,130),(share.code,2),
+                                  (mesmeric.code,2),(boss.code,17),(versago.code,33)))
+        activate=Choice(0,"activate",spell)
+        bp=Choice(2,"battle_phase")
+        choices=(activate,bp,END)
+        diagnostics={}
+        gains=plan(v,choices,"kaiba_jj",diagnostics=diagnostics)
+        key=("activate",spell.code)
+        self.assertGreater(gains[key],0)
+        self.assertIsNotNone(diagnostics[key]["spend_gain"])
+        self.assertFalse(gains.outcomes[key]["lethal"])
+        self.assertEqual(gains.outcomes[key]["remaining_lp"],5700)
+        self.assertEqual(gains.outcomes[key]["own_lp"],800)
+        self.assertEqual(max(score_choices(v,choices,"kaiba_jj",planning=True),key=lambda x:x.score).choice,activate)
+
     def test_relinquished_battle_replacement_and_reflection(self):
         from ai.predictive import attack_step
         ritual=Monster(0,Card(64631466,1500,1000,1),True,True,absorbed_card=WEAK.code)
