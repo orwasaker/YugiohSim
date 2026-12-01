@@ -66,6 +66,9 @@ class Observation:
     equipped_control_slots: tuple[int, ...] = ()
     # (source is opposing, target is opposing, target slot, equip card code).
     equip_links: tuple[tuple[bool, bool, int, int], ...] = ()
+    # Public location of the current attack, if one has been declared.
+    incoming_attacker_slot: int | None = None
+    incoming_target_slot: int | None = None
 
 
 @dataclass(frozen=True)

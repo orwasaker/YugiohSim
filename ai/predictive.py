@@ -17,6 +17,7 @@ SOUL_EXCHANGE=68005187
 HEAVY_STORM=19613556
 MESMERIC_CONTROL=48642904
 PROBE_THRESHOLD=1000
+GRAVEKEEPERS_SERVANT=16762927
 POLY=24094653
 RITUAL=41426869
 RELINQUISHED=64631466
@@ -61,9 +62,10 @@ class State:
     position_locks: tuple=()
     equips: tuple=()
     external_tributes: tuple=()
+    own_face_up_backrow: tuple=()
 
 def initial(v):
-    return State(v.hand,v.own,v.opposing,v.own_grave,v.opposing_grave,v.own_backrow,v.opposing_backrow,v.normal_available,v.life,v.opposing_life,v.deck_count,v.opposing_deck_count,v.opposing_hand_count,v.extra_cards,v.stolen_slots,battle=v.battle_available,types=v.card_types,original_attacks=v.original_attacks,position_locks=v.position_locks,equips=v.equip_links,external_tributes=v.extra_tribute_slots)
+    return State(v.hand,v.own,v.opposing,v.own_grave,v.opposing_grave,v.own_backrow,v.opposing_backrow,v.normal_available,v.life,v.opposing_life,v.deck_count,v.opposing_deck_count,v.opposing_hand_count,v.extra_cards,v.stolen_slots,battle=v.battle_available,types=v.card_types,original_attacks=v.original_attacks,position_locks=v.position_locks,equips=v.equip_links,external_tributes=v.extra_tribute_slots,own_face_up_backrow=v.own_face_up_backrow)
 
 def remove(seq,item):
     a=list(seq); a.remove(item); return tuple(a)
@@ -154,6 +156,7 @@ class BattleResult:
     enemy_life: int
     gain: float = 0.0
     moves: tuple = ()
+    milled: int = 0
 
 
 def battle_reward(result, life, enemy_life):
@@ -256,14 +259,14 @@ def possible_targets(attacker, defenders):
 
 
 @lru_cache(maxsize=16384)
-def battle_rollout(own, opp, life, enemy_life, ready, morphs=()):
+def battle_rollout(own, opp, life, enemy_life, ready, morphs=(), deck=None, attack_cost=0):
     """Search attack order, target order and stopping, with each slot used once.
 
     Five monster zones bound the depth. Memoization merges equivalent attack
     orders. Unknown sets use estimated stats, never their hidden card identity.
     """
     best = BattleResult(own, opp, life, enemy_life)
-    if life <= 0 or enemy_life <= 0 or not ready:
+    if life <= 0 or enemy_life <= 0 or not ready or (deck is not None and deck<attack_cost):
         return best
     best_score = battle_reward(best, life, enemy_life)
     for attacker in own:
@@ -277,14 +280,18 @@ def battle_rollout(own, opp, life, enemy_life, ready, morphs=()):
                 continue
             if step.own == own and step.opp == opp and step.life == life and step.enemy_life == enemy_life:
                 continue
+            left=None if deck is None else deck-attack_cost
             if interrupts_battle(target):
-                # Stop at an unmodeled mandatory effect; the real board
-                # after it resolves may no longer support any later attacks.
+                # Stop at an unmodeled mandatory effect.
                 result=step
             else:
                 rest = battle_rollout(step.own, step.opp, step.life, step.enemy_life,
-                                      tuple(i for i in ready if i != attacker.slot),morphs)
+                                      tuple(i for i in ready if i != attacker.slot),morphs,left,attack_cost)
                 result = replace(rest, gain=step.gain+rest.gain, moves=step.moves+rest.moves)
+            # Milling ordinary cards is not itself a reason to avoid attacking.
+            # Spending the final card without winning is a major liability.
+            result=replace(result,milled=result.milled+attack_cost,
+                           gain=result.gain-(95 if attack_cost and left==0 and result.enemy_life>0 else 0))
             score = battle_reward(result, life, enemy_life)
             if score > best_score + 1e-8:
                 best, best_score = result, score
@@ -295,8 +302,12 @@ def ready_slots(own):
     return tuple(m.slot for m in own if m.face_up and m.in_attack and not m.cannot_attack)
 
 
+def attack_cost(s):
+    # The opposing backrow contains actual IDs only for face-up cards.
+    return s.other_back.count(GRAVEKEEPERS_SERVANT)
+
 def projected_battle(s):
-    return battle_rollout(s.own,s.opp,s.life,s.enemy_life,ready_slots(s.own),morph_targets(s))
+    return battle_rollout(s.own,s.opp,s.life,s.enemy_life,ready_slots(s.own),morph_targets(s),s.deck,attack_cost(s))
 
 def battle_gain(attackers, defenders, life, enemy_life):
     result = battle_rollout(attackers, defenders, life, enemy_life, ready_slots(attackers))
@@ -313,7 +324,8 @@ def opponent_reply(s, defenders):
                     for m in enemy if m.in_attack and not m.cannot_change_position)
     def reply_cost(row):
         result = battle_rollout(row,s.own,s.enemy_life,s.life,ready_slots(row),
-                                tuple((not source,not enemy,slot,atk) for source,enemy,slot,atk in morph_targets(s)))
+                                tuple((not source,not enemy,slot,atk) for source,enemy,slot,atk in morph_targets(s)),
+                                s.enemy_deck,s.own_face_up_backrow.count(GRAVEKEEPERS_SERVANT))
         pressure = battle_reward(result,s.enemy_life,s.life)
         if result.enemy_life <= 0:
             return 100.0
@@ -327,7 +339,8 @@ def opponent_reply(s, defenders):
 def after_battle(s, result):
     t=remove_field(s,tuple(m.slot for m in s.own if all(x.slot!=m.slot for x in result.own)),
                    tuple(m.slot for m in s.opp if all(x.slot!=m.slot for x in result.opp)))
-    return replace(t,own=result.own,opp=result.opp,life=result.life,enemy_life=result.enemy_life)
+    return replace(t,own=result.own,opp=result.opp,life=result.life,enemy_life=result.enemy_life,
+                   deck=max(0,t.deck-result.milled))
 
 
 def outcome_value(s, result):
@@ -348,12 +361,13 @@ def battle_choice_values(view, choices):
     if any(c.action == "attack" for c in choices):
         ready = tuple(c.slot for c in choices if c.action == "attack" and c.slot is not None)
     passing = outcome_value(s,BattleResult(s.own,s.opp,s.life,s.enemy_life))
+    cost=attack_cost(s)
     values = {}
     for c in choices:
         if c.action == "battle_phase":
             result = projected_battle(s)
             value=(outcome_value(s,result)-passing)*20 if result.moves else -.5
-            if any(stat(m,True)>PROBE_THRESHOLD and
+            if (not cost or s.deck>cost) and any(stat(m,True)>PROBE_THRESHOLD and
                    any(unknown_set(target) for target in possible_targets(m,s.opp))
                    for m in s.own if m.slot in ready_slots(s.own)):
                 value=max(1.0,value)
@@ -374,6 +388,12 @@ def battle_choice_values(view, choices):
             targets = possible_targets(attacker,s.opp)
             if c.direct and None not in targets and not attacker.cannot_direct_attack:
                 targets += (None,)
+        # A target prompt is part of an attack already declared. Do not
+        # charge that attack again; the public deck count reflects paid costs.
+        paid=0 if c.action=="attack_target" else cost
+        if s.deck<paid:
+            values[c.index]=-10000
+            continue
         scores=[]
         for target in targets:
             if unknown_set(target) and stat(attacker,True)<=PROBE_THRESHOLD:
@@ -384,10 +404,12 @@ def battle_choice_values(view, choices):
                 result=step
             else:
                 rest=battle_rollout(step.own,step.opp,step.life,step.enemy_life,
-                                    tuple(i for i in ready if i!=attacker.slot),morph_targets(s))
+                                    tuple(i for i in ready if i!=attacker.slot),morph_targets(s),s.deck-paid,cost)
                 result=replace(rest,gain=step.gain+rest.gain,moves=step.moves+rest.moves)
+            result=replace(result,milled=result.milled+paid,
+                           gain=result.gain-(95 if paid and s.deck==paid and result.enemy_life>0 else 0))
             value=(outcome_value(s,result)-passing)*20
-            if unknown_set(target):
+            if unknown_set(target) and (not paid or s.deck>paid):
                 value=max(1.0,value)
             scores.append(value)
         if scores:
@@ -405,6 +427,10 @@ def evaluate(s,profile):
     score+=sum(.95 if c in TRAPS else .25 if c in EQUIPS else .6 for c in s.back)
     score-=len(s.other_back)*.6
     score+=(s.life-s.enemy_life)/1800-s.risk
+    # Reserve the mandatory draw. A deck-out next turn is not worth routine
+    # development, but an immediate winning line can still use the last card.
+    if s.deck==0:score-=90
+    elif s.deck<=2:score-=(3-s.deck)*1.5
     if s.life<=0:return -1000
     if s.enemy_life<=0:return 1000
     # The cheapest excess cards will be discarded at the end of the turn.
@@ -521,7 +547,12 @@ def transitions(s,types):
             for opposing,row in ((False,s.own),(True,s.opp)):
                 for m in row:
                     if not m.face_up or not m.card:continue
-                    yield ("activate",code),equip_transition(committed,code,m,opposing)
+                    child=equip_transition(committed,code,m,opposing)
+                    # Secure control first. Never invest a beneficial equip
+                    # in an enemy monster on the assumption a later steal works.
+                    changed=next(x for x in (child.opp if opposing else child.own) if x.slot==m.slot)
+                    if opposing and changed.card.attack>=m.card.attack:continue
+                    yield ("activate",code),child
         elif code==POLY:
             for f in s.extra:
                 if f.code not in FUSIONS:continue
@@ -554,7 +585,8 @@ def transitions(s,types):
             t=spend(s,c)
             t=replace(t,other_back=(),back=() if code==19613556 else s.back,
                       own=restore(t.own,False),opp=restore(t.opp,True),
-                      equips=tuple(link for link in t.equips if link not in cleared))
+                      equips=tuple(link for link in t.equips if link not in cleared),
+                      own_face_up_backrow=() if code==19613556 else t.own_face_up_backrow)
             for source,enemy,i,ec in cleared:
                 if ec==70828912:
                     t=remove_field(t,() if enemy else (i,),(i,) if enemy else ())
@@ -658,7 +690,9 @@ def plan(view,choices,profile,width=16,depth=4,diagnostics=None):
         return {"lethal":battle.enemy_life<=0 and battle.life>0,"uncertain":bool(unknown),
                 "length":length,"remaining_lp":battle.enemy_life,"own_lp":battle.life,
                 "gain":score,"intent":intent,"battle_attacks":battle.moves,
-                "resolution_boundary":any(interrupts_battle(m) and any(target==m.slot for _,target in battle.moves) for m in state.opp)}
+                "resolution_boundary":any(interrupts_battle(m) and any(target==m.slot for _,target in battle.moves) for m in state.opp),
+                "attack_cost_per_attack":attack_cost(state),"cards_milled":battle.milled,
+                "deck_after_battle":state.deck-battle.milled}
     def rank(outcome):
         if outcome["lethal"]:
             return (2 if not outcome["uncertain"] else 1,-outcome["length"],outcome["gain"])

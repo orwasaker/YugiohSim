@@ -5,7 +5,7 @@ from ai.decks.yugi_set1 import score_choices as yugi
 from ai.early_effects import effect_score, monster_value, hand_value
 from ai.evaluation import strongest_attack, attack_power
 from ai.mass_removal import mass_removal_priority
-from ai.predictive import plan, initial, evaluate, equip_transition, battle_choice_values, harmful_borrowed_flip, CHANGE_OF_HEART, HEAVY_STORM, MESMERIC_CONTROL, EQUIPS, REBORN, CONTROL, POLY, RITUAL, BOARD, MESSAGES, TRAPS, FLIPS, FUSIONS, material_sets, SOUL_EXCHANGE, FIELD_RESET_FLIPS, combat_value, projected_battle
+from ai.predictive import plan, initial, evaluate, equip_transition, battle_choice_values, harmful_borrowed_flip, CHANGE_OF_HEART, HEAVY_STORM, MESMERIC_CONTROL, EQUIPS, REBORN, CONTROL, POLY, RITUAL, BOARD, MESSAGES, TRAPS, FLIPS, FUSIONS, material_sets, SOUL_EXCHANGE, FIELD_RESET_FLIPS, combat_value, projected_battle, GRAVEKEEPERS_SERVANT, attack_cost
 
 SEARCHERS={26202165,78010363,83011277,83011278,95178994,23401839,57617178}
 RECOVERY={31560081,28933734}
@@ -169,7 +169,11 @@ def tactical(c,v,profile,mandatory):
             row=state.opp if c.opposing_target else state.own
             target=next((m for m in row if m.slot==c.slot and m.card),None)
             if target:
-                return 20*(evaluate(equip_transition(state,v.effect_code,target,c.opposing_target),profile)-evaluate(state,profile))
+                child=equip_transition(state,v.effect_code,target,c.opposing_target)
+                changed=next(m for m in (child.opp if c.opposing_target else child.own) if m.slot==target.slot)
+                if c.opposing_target and changed.card.attack>=target.card.attack:
+                    return -10000
+                return 20*(evaluate(child,profile)-evaluate(state,profile))
         return (-80 if c.opposing_target else 40)+card.attack/100+(25 if code==93013676 else 0)
     if a in ("opponent_hand_target","hand_to_deck_target") and c.opposing_target:
         return utility(card,v,profile) if card else 0
@@ -292,7 +296,7 @@ def score_choices(view,choices,profile,planning=False,diagnostics=None,plan_inte
             parts={"mass_destruction_priority":mass_priority}
         # A lone blocker need not have a known identity to be worth stealing.
         # Count only damage from visible, attack-ready monsters for this bonus.
-        if c.action=="activate" and key[1]==CHANGE_OF_HEART and view.battle_available and len(view.opposing)==1 and len(view.own)<5:
+        if c.action=="activate" and key[1]==CHANGE_OF_HEART and view.battle_available and len(view.opposing)==1 and len(view.own)<5 and GRAVEKEEPERS_SERVANT not in view.opposing_backrow:
             direct=sum(m.card.attack for m in view.own if m.card and m.face_up and m.in_attack and not m.cannot_attack and not m.cannot_direct_attack)
             blocker=view.opposing[0]
             if blocker.card and not blocker.cannot_attack and not blocker.cannot_direct_attack:
@@ -312,7 +316,8 @@ def score_choices(view,choices,profile,planning=False,diagnostics=None,plan_inte
         outcome=outcomes.get(key)
         modeled_resource=key[1] in (set(EQUIPS)|REBORN|CONTROL|{POLY,RITUAL,SOUL_EXCHANGE})
         if c.action=="activate" and modeled_resource and key in predictions and mass_priority is None:
-            if predictions[key]<=0:
+            minimum=.65 if key[1] in REBORN else 0
+            if predictions[key]<=minimum:
                 parts={"retain_resource_predicted_no_gain":-10000}
             elif outcome and not outcome["lethal"]:
                 # Positive payoff must still compete on actual gain, not
@@ -325,6 +330,17 @@ def score_choices(view,choices,profile,planning=False,diagnostics=None,plan_inte
             lethal=1000000+(0 if outcome["uncertain"] else 10000)-1000*outcome["length"]
             if mass_priority is not None:lethal+=2000
             parts={"predicted_lethal":lethal,"terminal_value":max(-100,min(100,outcome["gain"]))}
+        if mass_priority is not None:
+            # Preserve the explicit two-card wipe policy even when a
+            # competing hypothetical lethal line exists.
+            parts={"mass_destruction_priority":2000000+mass_priority}
+        if c.action=="activate" and key[1] in {19613556,18144506,18144507,17449108,5318639}:
+            servants=view.opposing_backrow.count(GRAVEKEEPERS_SERVANT)
+            if servants and view.battle_available and view.deck_count<=servants*max(1,len(view.own))+1:
+                parts={"remove_attack_cost_before_battle":3000000 if key[1] in {19613556,18144506,18144507} else 90000}
+        if c.action=="effect_target" and c.opposing_target and c.target_zone==8 and c.card and c.card.code==GRAVEKEEPERS_SERVANT and view.effect_code in {17449108,5318639}:
+            if view.deck_count<=view.opposing_backrow.count(GRAVEKEEPERS_SERVANT)*max(1,len(view.own))+1:
+                parts={"remove_attack_cost_target":10000}
         if c.action=="reposition" and c.card and any(m.slot==c.slot and not m.face_up for m in view.own):
             if c.card.code in FIELD_RESET_FLIPS:
                 parts={"board_reset_context":reset_flip_value(c.card,view,c.slot)}
