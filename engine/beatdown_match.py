@@ -380,7 +380,9 @@ def make_decks(names, resources, rng):
             raise RuntimeError(f"Invalid {name} fixture deck size or copy count.")
         shuffle[name].shuffle(deck)
         for code in deck:
-            card = resources.cards[code]
+            card = resources.cards.get(code)
+            if card is None:
+                raise ValueError(f"{name}: Main Deck card {code} is missing from the installed card database.")
             valid_type = (card.type == 0x2 if code in (
                               POT_OF_GREED, RAIGEKI, GIANT_TRUNADE, THE_FORCEFUL_SENTRY, NOBLEMAN_OF_CROSSOUT,
                               NOBLEMAN_OF_EXTERMINATION, SHARE_THE_PAIN)
@@ -432,7 +434,9 @@ def make_decks(names, resources, rng):
         decks.append(deck)
         extra = KAIBA_DECKS[name][3] if name in KAIBA_DECKS else EXTRA_DECK_LISTS.get(name, ())
         for code in extra:
-            card = resources.cards[code]
+            card = resources.cards.get(code)
+            if card is None:
+                raise ValueError(f"{name}: Extra Deck card {code} is missing from the installed card database.")
             if not resources.script_bytes(card.script_name):
                 raise RuntimeError(f"Missing effect script for {card.name}.")
             cards[code] = Card(code, card.attack, card.defense, card.level & 0xFF)
