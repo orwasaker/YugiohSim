@@ -6,6 +6,8 @@ from ai.early_effects import POT, CHARITY, REBORN, RAIGEKI, CHANGE, SWORDS, YAMI
 from ai.floodgates import from_view, card_activation_state, delayed_spell_value
 
 HANE_HANE = 7089711
+TRAP_MASTER = 46461247
+RULE_PILOTS = frozenset({"yugi_cpu01", "yugi_cpu02"})
 FLIP_REMOVAL = {BUG, HANE_HANE, 93920745}
 RESET_FLIPS = {34124316, 79106360, 78706415}
 SIMPLE_FIELDS = {
@@ -29,7 +31,7 @@ def is_monster(c, v):
 
 
 def is_flip(c, v):
-    return c is not None and (c.code in FLIP_REMOVAL | RESET_FLIPS or bool(dict(v.card_types).get(c.code, 0) & 0x200000))
+    return c is not None and (c.code in FLIP_REMOVAL | RESET_FLIPS | {TRAP_MASTER} or bool(dict(v.card_types).get(c.code, 0) & 0x200000))
 
 
 def normal_monster(c, v):
@@ -96,6 +98,47 @@ def beats(attack, target, slot=None):
 
 def removable(target, targeted=True):
     return not target.effect_protection and (not targeted or not target.effect_target_restricted)
+
+
+def flip_removable(code, target, v):
+    if code == HANE_HANE:
+        # The native flag is EFFECT_INDESTRUCTABLE_EFFECT, not immunity
+        # to non-destruction effects such as returning a card to the hand.
+        return not target.effect_target_restricted
+    return removable(target)
+
+
+def bounce_priority(target, v):
+    if target.card is None:
+        return 0
+    flags = dict(v.card_types).get(target.card.code, 0)
+    return 40 if flags & SPECIAL else 25 if target.card.level > 4 else 0
+
+
+def trap_master_targets(v):
+    """Public enemy targets: face-up traps and unknown sets, never peek."""
+    types = dict(v.card_types)
+    if v.backrow_slots:
+        return tuple((slot, code, face) for enemy,slot,code,face in v.backrow_slots
+                     if enemy and (not face or types.get(code,0)&4))
+    return tuple((i,code,code is not None) for i,code in enumerate(v.opposing_backrow)
+                 if code is None or types.get(code,0)&4)
+
+
+def trap_master_target_rank(c, v):
+    types = dict(v.card_types)
+    record = next(((code,face) for enemy,slot,code,face in v.backrow_slots
+                   if enemy == c.opposing_target and slot == c.slot), None)
+    code,face = record if record is not None else (c.card.code if c.card else None, bool(c.card))
+    typ = types.get(code,0)
+    if c.opposing_target:
+        if face and typ&4:
+            from ai.floodgates import BACKROW_GATES
+            return 500 if code in BACKROW_GATES or code in {18807108,18807109,58921041,88279736} else 350
+        return 200 if not face else -10000
+    if not face and typ&2:
+        return 100  # reveal our own known Spell without losing it
+    return -100 - SPELL_VALUES.get(code, 35) if typ&4 else -1000
 
 
 def normal_available(v):
@@ -213,6 +256,10 @@ def tribute_followup(v, c, borrowed=False):
 def has_out(v, target, include_delayed=True, exclude=()):
     if battle_out(v, target):
         return True
+    if v.extra_cards:
+        from ai.early_fusion import fusion_out
+        if fusion_out(v, target, exclude):
+            return True
     if len(v.own) < 5 and REBORN not in exclude and spell_ready(REBORN, v, v.opponent_turn):
         if any(not is_flip(c, v) and beats(boosted(c, v).attack, target) for c in grave_monsters(v)):
             return True
@@ -221,15 +268,15 @@ def has_out(v, target, include_delayed=True, exclude=()):
     if CHANGE not in exclude and len(v.own) < 5 and spell_ready(CHANGE, v, v.opponent_turn):
         future = replace(v, normal_available=normal_available(v), opponent_turn=False,
                          opposing=tuple(m for m in v.opposing if m.slot != target.slot))
-        if removable(target) and tribute_followup(future, target.card if target.face_up else None, borrowed=True):
+        if not target.effect_target_restricted and tribute_followup(future, target.card if target.face_up else None, borrowed=True):
             return True
-        if any(m.slot != target.slot and m.face_up and m.card and not m.cannot_attack and removable(m)
+        if any(m.slot != target.slot and m.face_up and m.card and not m.cannot_attack and not m.effect_target_restricted
                and beats(m.card.attack, target) for m in v.opposing):
             return True
     if from_view(v).monster_negated:
         return False
     def relevant(c):
-        return c is not None and ((c.code in FLIP_REMOVAL and removable(target))
+        return c is not None and ((c.code in FLIP_REMOVAL and flip_removable(c.code, target, v))
                                   or (c.code in RESET_FLIPS and removable(target, False)))
     if any(not m.face_up and not m.disabled and relevant(m.card) and (
             include_delayed or not v.opponent_turn and m.slot not in v.position_locks and not m.cannot_change_position)
@@ -272,6 +319,14 @@ def on_defensive(v, exclude=()):
 def hand_card_value(c, v):
     if c.code in SPELL_VALUES:
         return SPELL_VALUES[c.code]
+    if v.extra_cards:
+        from ai.early_fusion import POLY
+        from ai.predictive import FUSIONS
+        recipes = [FUSIONS[f.code] for f in v.extra_cards if f.code in FUSIONS]
+        if c.code == POLY:
+            return 65 if recipes else 12
+        if any(c.code in recipe for recipe in recipes) and spell_ready(POLY, v, v.opponent_turn):
+            return 60
     if is_flip(c, v):
         return 55 if c.code == BUG else 45
     if not is_monster(c, v):
@@ -301,6 +356,11 @@ def discard_cost(indices, v):
         strongest_grave = max((c.attack for c in grave_monsters(v)), default=0)
         cost -= max((min(40, max(0, c.attack - strongest_grave) / 65)
                      for c in lost if normal_monster(c, v) and c.level > 4 and not is_flip(c, v)), default=0)
+    if v.extra_cards:
+        from ai.early_fusion import fusion_options
+        if fusion_options(v, next_turn=v.opponent_turn) and not fusion_options(
+                replace(v, hand=tuple(kept)), next_turn=v.opponent_turn):
+            cost += 65
     return cost
 
 

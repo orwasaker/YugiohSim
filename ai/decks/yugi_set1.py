@@ -3,6 +3,7 @@ from dataclasses import replace
 from ai.observation import Monster
 from ai.decks.beatdown import score_choices as combat_scores, ScoredChoice
 from ai.early_rules import *
+from ai.early_fusion import POLY, fusion_options, fusion_intent, supplied_fusion
 from ai.predictive import initial, projected_battle, battle_restricted, battle_choice_values, harmful_borrowed_flip
 
 
@@ -41,8 +42,11 @@ def revive_rank(c, v):
         return -1
     card = boosted(c, v)
     followup = tribute_followup(v, c)
+    fusion = supplied_fusion(v,c) if v.extra_cards else ()
     if is_flip(c, v):
-        return 110 if followup else -1
+        return 500 if fusion else 110 if followup else -1
+    if fusion:
+        return 910 if fusion[0][0] >= 1000 else 480
     board = replace(v, own=v.own + (Monster(free_slot(v), card, True, True),))
     if can_attack_now(v) and clear_lethal(board, v.opposing):
         return 900 + card.attack / 100
@@ -61,7 +65,7 @@ def revive_rank(c, v):
 
 
 def control_rank(m, v):
-    if len(v.own) >= 5 or not removable(m):
+    if len(v.own) >= 5 or m.effect_target_restricted:
         return -1
     rest = tuple(n for n in v.opposing if n.slot != m.slot)
     slot = free_slot(v)
@@ -73,6 +77,9 @@ def control_rank(m, v):
     board = replace(v, own=v.own + (borrowed,), opposing=rest, stolen_slots=v.stolen_slots + (slot,))
     if can_attack_now(v) and clear_lethal(board, rest):
         return 900 + (known.attack / 100 if known else 0)
+    fusion = supplied_fusion(v, known, borrowed=True, source_slot=m.slot) if v.extra_cards else ()
+    if fusion:
+        return 920 if fusion[0][0] >= 1000 else 480 + (target_stat(m) or 0)/100
     if tribute_followup(replace(v, opposing=rest), known, borrowed=True):
         return 400 + (target_stat(m) or 0) / 100
     if known and not borrowed.cannot_attack and can_attack_now(v):
@@ -114,6 +121,10 @@ def raigeki_worth(v):
 
 
 def pronged_targets(v):
+    if v.pronged_unconfirmed:
+        return ()
+    v = replace(v, own=tuple(m for m in v.own if m.slot not in v.pronged_reserved_own),
+                opposing=tuple(m for m in v.opposing if m.slot not in v.pronged_reserved_enemy))
     if len(v.own) < 2:
         return ()
     incoming = projected_incoming(v)
@@ -180,11 +191,25 @@ def summon_policy(c, v, choices, base, battle, plan_intents):
                           for other in choices)
         if from_view(v).monster_negated:
             return 90 + card.defense / 100
-        worthwhile = any(removable(m) for m in v.opposing)
-        no_battle_out = worthwhile and any(not battle_out(v, m) for m in v.opposing)
+        if card.code == TRAP_MASTER:
+            targets = trap_master_targets(v)
+            if not targets:
+                return 45 + card.defense/100
+            dangerous = any(face and code in {61740673,51452091,18807108,18807109,58921041,88279736}
+                            for _,code,face in targets)
+            return 245 if dangerous else 170 if any(face for _,_,face in targets) else 145
+        targets = tuple(m for m in v.opposing if flip_removable(card.code,m,v))
+        worthwhile = bool(targets)
+        no_battle_out = any(not battle_out(v,m) for m in targets)
         if threat and normal_wall:
             return 105
-        return 160 if no_battle_out else 100 if worthwhile else 85
+        priority = 160 if no_battle_out else 100 if worthwhile else 85
+        if card.code == HANE_HANE and targets:
+            bonus = max(bounce_priority(m,v) for m in targets)
+            priority += 12 if bonus else -8
+            if any(m.effect_protection and not removable(m) for m in targets):
+                priority += 15
+        return priority
     card = boosted(card, v)
     threat = enemy_threat(v)
     if a == "set_monster":
@@ -217,6 +242,11 @@ def score_choices(v, choices, plan_intents=None):
                 score, reason = ((1200 if code == POT else 1190) if v.deck_count >= (2 if code == POT else 3) else -10000), "draw_first"
             elif code == RAIGEKI:
                 score, reason = raigeki_worth(v), "raigeki_rule"
+            elif code == POLY:
+                options = fusion_options(v)
+                score, reason = (options[0][0] if options else -10000), "fusion_material_payoff"
+                if options and plan_intents is not None:
+                    plan_intents[c.index] = fusion_intent(options[0])
             elif code == CHANGE:
                 value = max((control_rank(m, v) for m in v.opposing), default=-1)
                 score, reason = (960 if value >= 900 else 740 + value / 100 if value > 0 else -10000), "control_payoff"
@@ -235,6 +265,8 @@ def score_choices(v, choices, plan_intents=None):
                 score, reason = (1000 if not duplicate and not clear and (target is None or removable(target)) else -10000), "trap_hole_use_legal_summon"
             elif code == TWO_PRONGED:
                 score, reason = (850 if len(v.own) >= 2 and pronged_targets(v) else -10000), "two_pronged_only_without_out"
+            elif code == TRAP_MASTER:
+                score, reason = (900 if mandatory or trap_master_targets(v) else -10000), "resolve_trap_master"
             elif is_flip(card, v) or code in FLIP_REMOVAL | RESET_FLIPS:
                 score, reason = (900 if mandatory or v.opposing else -10000), "resolve_flip"
             elif not mandatory:
@@ -264,7 +296,9 @@ def score_choices(v, choices, plan_intents=None):
                     card, v.opposing, len(v.hand), v.opposing_hand_count):
                 score, reason = -10000, "avoid_harmful_borrowed_flip"
             elif m and not m.face_up and is_flip(card, v):
-                useful = any(removable(t) for t in v.opposing) and not from_view(v).monster_negated and not m.disabled
+                useful = (bool(trap_master_targets(v)) if card.code == TRAP_MASTER else
+                          any(flip_removable(card.code,t,v) for t in v.opposing))
+                useful = useful and not from_view(v).monster_negated and not m.disabled
                 score, reason = (550 if useful else -10000), "flip_only_with_opposing_target"
             elif score > 0:
                 score += 100
@@ -274,6 +308,8 @@ def score_choices(v, choices, plan_intents=None):
             prefer_defense = is_flip(card, v) or (enemy_threat(v) > boosted(card, v).attack and
                 boosted(card, v).defense >= enemy_threat(v) and not any(beats(boosted(card, v).attack, t) for t in v.opposing))
             score, reason = (100 if (a == "summon_defense") == prefer_defense else 0), "revival_position"
+        elif a in ("effect_target", "select_toggle") and c.target_zone in (8,256) and v.effect_code == TRAP_MASTER:
+            score, reason = trap_master_target_rank(c,v), "trap_master_target"
         elif a in ("effect_target", "equip_target", "select_toggle") and c.target_zone == 4:
             target = next((m for m in (v.opposing if c.opposing_target else v.own) if m.slot == c.slot), None)
             if v.effect_code == CHANGE:
@@ -281,15 +317,22 @@ def score_choices(v, choices, plan_intents=None):
             elif v.effect_code == TWO_PRONGED:
                 good = target in pronged_targets(v)
                 score, reason = ((1000 if good else 0) + (target_stat(target) or 0) / 100 if target and c.opposing_target else -10000), "pronged_target"
+                if not c.opposing_target and target:
+                    score = -material_cost(target,v)
+                if c.slot in (v.pronged_reserved_enemy if c.opposing_target else v.pronged_reserved_own):
+                    score = -100000
             elif v.effect_code in FLIP_REMOVAL | {TRAP_HOLE}:
                 score, reason = (1000 + (target_stat(target) or 0) / 100 + (30 if target.card and target.card.code in DANGEROUS else 0)
-                                 if target and c.opposing_target and removable(target) else
+                                 + (bounce_priority(target,v) if v.effect_code == HANE_HANE else 0)
+                                 if target and c.opposing_target and flip_removable(v.effect_code,target,v) else
                                  -material_cost(target, v) if target and not c.opposing_target else -10000), "remove_opponent_not_self"
         elif a == "tribute" and not c.opposing_target:
             m = next((m for m in v.own if m.slot == c.slot), None)
             score, reason = (-material_cost(m, v) if m else -1000), "tribute_material"
         elif a in ("tribute_group", "effect_group"):
             score, reason = -sum(material_cost(m, v) for m in v.own if m.slot in c.slots), "least_cost_materials"
+            if v.effect_code == TWO_PRONGED and a == "effect_group" and set(c.slots).intersection(v.pronged_reserved_own):
+                score, reason = -100000, "avoid_already_targeted_materials"
         elif a == "discard_group":
             score, reason = -discard_cost(c.slots, v), "preserve_hand_resources"
         elif a == "discard" and c.slot is not None:

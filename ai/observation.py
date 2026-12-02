@@ -101,6 +101,10 @@ class Observation:
     # Actual public chain source locations; duplicates are distinct cards.
     chain_sources: tuple[tuple[bool, int, int, int], ...] = ()
     opposing_normal_summon_slot: int | None = None
+    # Publicly selected/committed Two-Pronged targets from earlier chain links.
+    pronged_reserved_own: tuple[int, ...] = ()
+    pronged_reserved_enemy: tuple[int, ...] = ()
+    pronged_unconfirmed: bool = False
 
 
 @dataclass(frozen=True)

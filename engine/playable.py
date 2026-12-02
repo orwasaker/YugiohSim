@@ -11,7 +11,7 @@ from ai.decision_log import DecisionLog
 from dataclasses import replace
 from ai.decks.early_era import score_choices as score_early, utility
 from ai.early_effects import hand_value
-from ai.early_rules import best_discards
+from ai.early_rules import best_discards, RULE_PILOTS, TWO_PRONGED
 
 from .beatdown_match import (
     BIG_EYE, DECK_LISTS, DRAW, FACE_UP, FLIP_SUMMONING, HINT, IN_ATTACK, MOVE, POS_CHANGE, SHUFFLE_HAND, NormalMonsterState,
@@ -290,6 +290,8 @@ class PlayableDuel:
         self.chain_spell_sources = {}
         self.chain_origins = {}
         self.chain_visual_links = {}
+        self.ai_pronged_commitments = {}
+        self.ai_pronged_selecting = None
         self.chain_presented = False
         self.resolving_origin = None
         self.resolving_code = None
@@ -859,6 +861,7 @@ class PlayableDuel:
             self.resolving_spell = self.chain_spell_sources.get(body[0])
             self.resolving_origin = self.chain_origins.get(body[0])
             self.resolving_code = self.chain_visual_links.get(body[0], {}).get("code")
+            self.ai_pronged_selecting = None
             self.crush_field_checked.clear()
         elif kind in (CHAIN_NEGATED, CHAIN_DISABLED):
             self.flush_equip_activation(body[0])
@@ -915,6 +918,8 @@ class PlayableDuel:
                 self.visual_events.append({"type": "chain_clear", "player": self.turn_player})
             self.chain_presented = False
             self.chain_visual_links.clear()
+            self.ai_pronged_commitments.clear()
+            self.ai_pronged_selecting = None
             self.crush_initial_links.clear()
             self.resolving_chain = False
             self.effect_resolution += 1
@@ -1813,7 +1818,12 @@ class PlayableDuel:
                 disabled=tuple(code for seat,slot in self.ai_disabled_backrow
                                for code,face in (self.spells[seat].get(slot,(0,False)),)
                                if face and code in BACKROW_GATES and not (jinzo_live or decree_live and code!=ROYAL_DECREE))
+                commitments = [entry for key,entry in self.ai_pronged_commitments.items()
+                               if key[0] == player and (kind in (CHAIN,IDLE,BATTLE) or key != self.ai_pronged_selecting)]
                 view = replace(view,
+                               pronged_reserved_own=tuple(sorted({slot for entry in commitments for slot in entry[0]})),
+                               pronged_reserved_enemy=tuple(sorted({slot for entry in commitments for slot in entry[1]})),
+                               pronged_unconfirmed=any(len(entry[0]) != 2 or len(entry[1]) != 1 for entry in commitments),
                                active_own_backrow=active_backrows[0],active_opposing_backrow=active_backrows[1],
                                disabled_floodgates=disabled,
                                set_spell_codes=tuple(code for _,code in set_spells),
@@ -1885,7 +1895,7 @@ class PlayableDuel:
                                    and self.last_normal_summon[0] != player else None))
                 choices = tuple(self.yugi_choice(choice, actions[choice.index], player, view) for choice in choices)
                 profile = self.ai_profiles[player]
-                planning = kind == IDLE and profile != "yugi_cpu01" and (profile in YUGI_DECKS or profile in KAIBA_DECKS)
+                planning = kind == IDLE and profile not in RULE_PILOTS and (profile in YUGI_DECKS or profile in KAIBA_DECKS)
                 predictions = {} if self.detailed_ai_logs else None
                 plan_intents = {}
                 if self.ai_policies[player] == "beatdown":
@@ -1971,7 +1981,7 @@ class PlayableDuel:
             if self.is_ai(player):
                 if repeat_signature is not None and best.action in ("activate","chain"):
                     self.ai_optional_repeats[repeat_signature,actions[best.index].response]+=1
-                if planning or (self.ai_policies[player] == "current" and profile == "yugi_cpu01" and kind == IDLE):
+                if planning or (self.ai_policies[player] == "current" and profile in RULE_PILOTS and kind == IDLE):
                     intent=plan_intents.get(best.index,{})
                     self.ai_plan_intents[player]={**intent,"source":best.card.code if best.card else best.source_code} if intent else {}
                 self.decision_logs[player].record(view, choices, ranked, best, self.phase, kind, planning, self.resources, tribute_priority, predictions)
@@ -2016,7 +2026,7 @@ class PlayableDuel:
         if raw.label == "effect_group":
             slots = tuple(target[2] for target in raw.targets)
         if raw.label == "discard_group":
-            if self.ai_profiles[player] == "yugi_cpu01" and self.ai_policies[player] == "current":
+            if self.ai_profiles[player] in RULE_PILOTS and self.ai_policies[player] == "current":
                 slots = best_discards(view, (target[2] for target in raw.targets), raw.selection_count)
             else:
                 slots = tuple(sorted((target[2] for target in raw.targets), key=lambda slot: utility(view.hand[slot], view, self.ai_profiles[player]))[:raw.selection_count])
@@ -2186,6 +2196,25 @@ class PlayableDuel:
         response = action_response(raw, choice.slots if self.is_ai(player) else slots)
         if choice.action in ("activate", "chain"):
             self.activating_code = raw.code
+            if raw.code == TWO_PRONGED and raw.origin and self.is_ai(player) and self.ai_profiles[player] in RULE_PILOTS:
+                key = (player, raw.origin[2])
+                self.ai_pronged_commitments[key] = (set(), set())
+                self.ai_pronged_selecting = key
+            else:
+                self.ai_pronged_selecting = None
+        elif self.ai_pronged_selecting is not None and self.ai_pronged_selecting[0] == player:
+            if choice.action in ("effect_target", "select_toggle", "effect_group", "select_group"):
+                targets = (tuple(raw.targets[i] for i in choice.slots) if choice.action == "select_group"
+                           else raw.targets or ((raw.target,) if raw.target else ()))
+                entry = self.ai_pronged_commitments[self.ai_pronged_selecting]
+                for seat, zone, slot in targets:
+                    if zone == LOCATION_MZONE:
+                        entry[int(seat != player)].add(slot)
+            elif choice.action == "unselect_toggle" and raw.target:
+                seat, zone, slot = raw.target
+                if zone == LOCATION_MZONE:
+                    self.ai_pronged_commitments[self.ai_pronged_selecting][int(seat != player)].discard(slot)
+        if choice.action in ("activate", "chain"):
             if raw.origin and raw.origin[1] == LOCATION_HAND and self.is_self_equip_candidate(raw.code, raw.origin[1]):
                 self.equip_activation_offer = self.monster_activation_event(raw.code, player, raw.origin[1], raw.origin[2])
                 self.equip_activation_offer.pop("type", None)

@@ -2,6 +2,7 @@
 from dataclasses import replace
 from ai.decks.beatdown import score_choices as combat, ScoredChoice, capability_adjustments
 from ai.decks.yugi_set1 import score_choices as yugi
+from ai.early_rules import RULE_PILOTS
 from ai.early_effects import effect_score, monster_value, hand_value
 from ai.card_strength import hand_removal_score, ritual_search_bonus, base_strength
 from ai.floodgates import card_activation_state, delayed_spell_value, from_view, gate_removal_target, gate_is_obstructing, BACKROW_GATES, SINGLE_GATE_REMOVAL, MONSTER_REMOVAL, IMPERIAL_ORDER, ROYAL_DECREE, ANTI_SPELL, SKILL_DRAIN
@@ -452,7 +453,7 @@ def preparation_priority(item,outcomes,predictions,view,battle_score):
 
 
 def score_choices(view,choices,profile,planning=False,diagnostics=None,plan_intents=None):
-    if profile == "yugi_cpu01":
+    if profile in RULE_PILOTS:
         return yugi(view, choices, plan_intents=plan_intents)
     base={s.choice.index:s for s in combat(view,choices)}
     voluntary={"end_phase","battle_phase","main_phase_2","pass_chain","no","cancel_selection"}
