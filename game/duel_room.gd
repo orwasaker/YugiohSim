@@ -89,6 +89,13 @@ var connection := Connection.new()
 var body: VBoxContainer
 var screen_margins: MarginContainer
 var menu_header: VBoxContainer
+var deck_view_id := ""
+var deck_view_picture: TextureRect
+var deck_view_name: Label
+var deck_view_type: Label
+var deck_view_stats: Label
+var deck_view_text: RichTextLabel
+var deck_view_selected: Button
 var menu_row: HBoxContainer
 var screen_frame: VBoxContainer
 var control_buttons: GridContainer
@@ -620,6 +627,21 @@ func send(request: Dictionary) -> void:
 func receive(message: Dictionary) -> void:
 	if str(message.get("type", "")) == "debug_state":
 		apply_debug_state(message)
+		return
+	if str(message.get("type", "")) == "deck_view":
+		pending = false
+		if snapshot.is_empty():
+			render_deck_view(message)
+		return
+	if str(message.get("type", "")) == "deck_view_error":
+		pending = false
+		var alert := AcceptDialog.new()
+		alert.title = "Deck Viewer"
+		alert.dialog_text = str(message.message)
+		add_child(alert)
+		alert.confirmed.connect(alert.queue_free)
+		alert.canceled.connect(alert.queue_free)
+		alert.popup_centered(Vector2i(540, 160))
 		return
 	if str(message.get("type", "")).begins_with("artwork_"):
 		pending = false
@@ -3500,6 +3522,7 @@ func add_attack_marker(tile: Control, seat: int, targeting := false) -> void:
 
 
 func render_menu() -> void:
+	deck_view_id = ""
 	active_stat_changes.clear()
 	duel_cursor.set_active(false)
 	disarm_surrender()
@@ -3546,6 +3569,7 @@ func render_menu() -> void:
 			if index == 0 or bool(deck_options[deck_index].opponent_allowed):
 				available.append(deck_index)
 		fill_deck_popup(root_popup, available, 0, choose)
+		button_item(section, "View Deck", func(): request_deck_view(str(deck_options[deck_indices[index]].id)))
 
 	var footer := row(content, 16)
 	button_item(footer, "Import Deck (YDKE)", show_ydke_import)
@@ -3559,6 +3583,167 @@ func render_menu() -> void:
 			"opponent": deck_options[deck_indices[1]].id}), true)
 	launch.custom_minimum_size = Vector2(172, 48)
 	ui_buttons["start"] = launch
+
+
+func request_deck_view(id: String) -> void:
+	if not pending and snapshot.is_empty():
+		send({"command": "deck_view", "id": id})
+
+
+func render_deck_view(data: Dictionary) -> void:
+	reset_body()
+	deck_view_id = str(data.id)
+	deck_view_selected = null
+	menu_header.hide()
+	padding(screen_margins, 14, 12)
+	var header := row(body, 12)
+	button_item(header, "Back", render_menu)
+	title(header, "Deck Viewer", 25)
+	spacer(header)
+	var picker := MenuButton.new()
+	style_button(picker)
+	picker.text = str(data.name) + "  ▾"
+	picker.clip_text = true
+	picker.custom_minimum_size.x = 280
+	header.add_child(picker)
+	var indices: Array = []
+	for index in range(deck_options.size()):
+		indices.append(index)
+	var choose := func(index: int):
+		if index >= 0 and index < deck_options.size():
+			picker.get_popup().hide()
+			request_deck_view(str(deck_options[index].id))
+	fill_deck_popup(picker.get_popup(), indices, 0, choose)
+	var split := row(body, 12)
+	split.size_flags_vertical = Control.SIZE_EXPAND_FILL
+
+	var left_panel := panel(split, DEEP, BORDER, 8)
+	left_panel.custom_minimum_size.x = 248
+	var left := padded_column(left_panel, 10, 10, 6)
+	deck_view_picture = TextureRect.new()
+	deck_view_picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	deck_view_picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	deck_view_picture.custom_minimum_size = Vector2(220, 302)
+	deck_view_picture.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left.add_child(deck_view_picture)
+	deck_view_name = label_item(left, "Select a card", 18, GOLD)
+	deck_view_name.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	deck_view_type = label_item(left, "", 13, GREEN)
+	deck_view_type.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	deck_view_stats = label_item(left, "", 13, IVORY)
+	left.add_child(rule())
+	deck_view_text = RichTextLabel.new()
+	deck_view_text.custom_minimum_size.y = 90
+	deck_view_text.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	deck_view_text.add_theme_font_size_override("normal_font_size", 14)
+	deck_view_text.add_theme_color_override("default_color", IVORY)
+	left.add_child(deck_view_text)
+
+	var right_panel := panel(split, PANEL, BORDER, 8)
+	right_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var right := padded_column(right_panel, 10, 8, 6)
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	right.add_child(scroll)
+	var sections := column(scroll, 8)
+	sections.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var main: Array = data.main
+	var extra: Array = data.extra
+	var main_grid := add_deck_view_section(sections, "Main Deck", main, true)
+	var extra_grid := add_deck_view_section(sections, "Extra Deck", extra, false)
+	# Ten cards per row, with the whole deck fitting vertically whenever the
+	# window allows. Larger decks remain scrollable without cropping any card.
+	var fit := func():
+		var total_rows := maxi(1, ceili(main.size() / 10.0) + ceili(extra.size() / 10.0))
+		var available_width := maxf(0.0, scroll.size.x - 22.0)
+		var width_limit := (available_width - 9.0 * 4.0) / 10.0
+		var height_limit := (scroll.size.y - 70.0 - maxi(0, total_rows - 1) * 4.0) / total_rows
+		var card_width := floorf(clampf(minf(width_limit, height_limit * CARD_ASPECT), 42.0, 112.0))
+		var bounds := Vector2(card_width, ceilf(card_width / CARD_ASPECT))
+		for grid in [main_grid, extra_grid]:
+			for tile in grid.get_children():
+				tile.custom_minimum_size = bounds
+	scroll.resized.connect(fit)
+	fit.call_deferred()
+	if main_grid.get_child_count() > 0:
+		inspect_deck_view_card(main[0], main_grid.get_child(0) as Button)
+	elif extra_grid.get_child_count() > 0:
+		inspect_deck_view_card(extra[0], extra_grid.get_child(0) as Button)
+
+
+func add_deck_view_section(parent: VBoxContainer, heading: String, cards: Array, show_counts: bool) -> GridContainer:
+	var bar := row(parent, 8)
+	label_item(bar, "%s  (%d)" % [heading, cards.size()], 18, GOLD)
+	spacer(bar)
+	if show_counts:
+		var monsters := 0
+		var spells := 0
+		var traps := 0
+		for card in cards:
+			var flags := int(card.get("type_flags", 0))
+			if flags & 1:
+				monsters += 1
+			elif flags & 2:
+				spells += 1
+			elif flags & 4:
+				traps += 1
+		label_item(bar, "Monster %d    Spell %d    Trap %d" % [monsters, spells, traps], 13, MUTED)
+	var grid := GridContainer.new()
+	grid.columns = 10
+	grid.add_theme_constant_override("h_separation", 4)
+	grid.add_theme_constant_override("v_separation", 4)
+	parent.add_child(grid)
+	for card in cards:
+		var tile := Button.new()
+		tile.custom_minimum_size = Vector2(42, 62)
+		tile.focus_mode = Control.FOCUS_NONE
+		tile.tooltip_text = str(card.name)
+		tile.clip_text = true
+		tile.add_theme_font_size_override("font_size", 10)
+		for state in ["normal", "hover", "pressed", "focus"]:
+			tile.add_theme_stylebox_override(state, box(DEEP, GOLD if state != "normal" else BORDER, 2, 1))
+		grid.add_child(tile)
+		var texture := card_texture(card)
+		if texture == null:
+			tile.text = str(card.name)
+		else:
+			var picture := TextureRect.new()
+			picture.texture = texture
+			picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			tile.add_child(picture)
+			picture.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+			picture.offset_left = 1
+			picture.offset_top = 1
+			picture.offset_right = -1
+			picture.offset_bottom = -1
+		tile.pressed.connect(inspect_deck_view_card.bind(card, tile))
+		tile.mouse_entered.connect(inspect_deck_view_card.bind(card, tile))
+	if cards.is_empty():
+		label_item(parent, "No cards", 13, MUTED)
+	return grid
+
+
+func inspect_deck_view_card(card: Dictionary, tile: Button) -> void:
+	if is_instance_valid(deck_view_selected):
+		deck_view_selected.add_theme_stylebox_override("normal", box(DEEP, BORDER, 2, 1))
+	deck_view_selected = tile
+	tile.add_theme_stylebox_override("normal", box(DEEP, GOLD, 2, 1))
+	deck_view_picture.texture = card_texture(card)
+	deck_view_name.text = str(card.name)
+	deck_view_type.text = str(card.get("type_line", ""))
+	deck_view_stats.text = ""
+	if int(card.get("type_flags", 0)) & 1:
+		var attack := int(card.get("attack", -1))
+		var defense := int(card.get("defense", -1))
+		deck_view_stats.text = "Level / Rank %d    ATK %s / DEF %s" % [
+			int(card.get("level", 0)), str(attack) if attack >= 0 else "?", str(defense) if defense >= 0 else "?"]
+		if int(card.get("type_flags", 0)) & 0x4000000:
+			deck_view_stats.text = "Link %d    ATK %s" % [int(card.get("level", 0)), str(attack) if attack >= 0 else "?"]
+	deck_view_text.text = str(card.get("description", ""))
+	deck_view_text.scroll_to_line(0)
 
 
 func deck_count_text(deck: Dictionary) -> String:

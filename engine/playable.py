@@ -143,6 +143,50 @@ def deck_menu():
                 for key,entry in IMPORTED.items()]
 
 
+def deck_view(resources, key):
+    """Read-only deck contents, using the same artwork catalog as the duel."""
+    if not isinstance(key, str):
+        raise ValueError("Choose an available deck.")
+    if key in IMPORTED:
+        entry = IMPORTED[key]
+        name, main, extra = entry["name"], entry["main"], entry["extra"]
+    elif key in KAIBA_DECKS or key in YUGI_DECKS:
+        name, _, main, extra = (KAIBA_DECKS if key in KAIBA_DECKS else YUGI_DECKS)[key]
+    elif key in TRAINING_DECK_INFO:
+        name = TRAINING_DECK_INFO[key][0]
+        # The training fixtures contain generated substitutions, including
+        # an optional historical Crush Card Virus. Match actual duel contents.
+        mains, extras, _ = make_decks((key,), resources, Random(0))
+        main, extra = sorted(mains[0]), extras[0]
+    else:
+        raise ValueError("Choose an available deck.")
+
+    def section(codes):
+        # Keep duplicate copies adjacent, with monsters, Spells and Traps grouped.
+        counts = Counter(codes)
+        def category(code):
+            card = resources.cards.get(code)
+            flags = card.type if card is not None else 0
+            return 0 if flags & 1 else 1 if flags & 2 else 2 if flags & 4 else 3
+        result = []
+        for code in sorted(counts, key=category):
+            card = resources.cards.get(code)
+            if card is None:
+                details = {"id": code, "name": f"Unknown card {code}", "description": "Card missing from the installed database.",
+                           "image": "", "type_flags": 0, "type_line": "Unknown"}
+            else:
+                details = {"id": code, "name": card.name, "description": card.description,
+                           "attack": card.attack, "defense": card.defense, "level": card.level & 0xFF,
+                           "image": resources.card_image(code),
+                           "artwork_selected": resources.artwork.selected_path(code) is not None,
+                           "type_flags": card.type, "type_line": card_type_line(card.type, card.race)}
+            result.extend(details.copy() for _ in range(counts[code]))
+        return result
+
+    return {"type": "deck_view", "id": key, "name": name,
+            "main": section(main), "extra": section(extra)}
+
+
 class PlayableDuel:
     def __init__(self, core, resources, decks, seed, *, self_play=False, log_dir=None, detailed=True, policies=None):
         player_deck, opposing_deck = decks

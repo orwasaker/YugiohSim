@@ -8,7 +8,7 @@ import secrets
 import socket
 
 from engine.core import Core
-from engine.playable import PlayableDuel, deck_menu
+from engine.playable import PlayableDuel, deck_menu, deck_view
 from engine.ydke_decks import load_library, import_deck
 from engine.resources import DEFAULT_INSTALL, UPDATE_PATH, Resources
 
@@ -66,6 +66,11 @@ def serve(stream, core, resources, token, test_seed):
                         response = {'type': 'menu', 'decks': deck_menu(), 'imported_id': key}
                     except ValueError as error:
                         response = {'type': 'import_error', 'message': str(error)}
+                elif command == "deck_view" and duel is None:
+                    try:
+                        response = deck_view(resources, request.get("id"))
+                    except (ValueError, RuntimeError, OSError, KeyError) as error:
+                        response = {"type": "deck_view_error", "message": str(error)}
                 elif command == "artwork_catalog" and duel is None:
                     try:
                         response = {"type": "artwork_catalog",
