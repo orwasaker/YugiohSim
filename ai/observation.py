@@ -100,6 +100,7 @@ class Observation:
     backrow_slots: tuple[tuple[bool, int, int | None, bool], ...] = ()
     # Actual public chain source locations; duplicates are distinct cards.
     chain_sources: tuple[tuple[bool, int, int, int], ...] = ()
+    opposing_normal_summon_slot: int | None = None
 
 
 @dataclass(frozen=True)

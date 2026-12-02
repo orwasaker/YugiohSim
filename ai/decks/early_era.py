@@ -452,7 +452,9 @@ def preparation_priority(item,outcomes,predictions,view,battle_score):
 
 
 def score_choices(view,choices,profile,planning=False,diagnostics=None,plan_intents=None):
-    base={s.choice.index:s for s in (yugi(view,choices) if profile=="yugi_cpu01" else combat(view,choices))}
+    if profile == "yugi_cpu01":
+        return yugi(view, choices, plan_intents=plan_intents)
+    base={s.choice.index:s for s in combat(view,choices)}
     voluntary={"end_phase","battle_phase","main_phase_2","pass_chain","no","cancel_selection"}
     mandatory=not any(c.action in voluntary for c in choices)
     predictions=plan(view,choices,profile,diagnostics=diagnostics) if planning else {}

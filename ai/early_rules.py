@@ -1,0 +1,308 @@
+"""Opt-in shared early-era rules; only public/own information is used."""
+from dataclasses import replace
+from itertools import combinations
+from ai.observation import Monster
+from ai.early_effects import POT, CHARITY, REBORN, RAIGEKI, CHANGE, SWORDS, YAMI, TRAP_HOLE, TWO_PRONGED, BUG
+from ai.floodgates import from_view, card_activation_state, delayed_spell_value
+
+HANE_HANE = 7089711
+FLIP_REMOVAL = {BUG, HANE_HANE, 93920745}
+RESET_FLIPS = {34124316, 79106360, 78706415}
+SIMPLE_FIELDS = {
+    YAMI: (2 | 8, 4),
+    86318356: (1 | 0x8000, 0),  # Sogen
+    87430998: (0x800 | 0x4000 | 0x400, 0),  # Forest
+    23424603: (0x10 | 0x100 | 0x10000, 0),  # Wasteland
+    50913601: (0x2000 | 0x1000 | 0x200, 0),  # Mountain
+    22702055: (0x20000 | 0x40000 | 0x40 | 0x1000, 0x20 | 0x80),  # Umi
+}
+DANGEROUS = {77585513, 84636823, 64631466, 81480460, 81480461,
+             74131780, 31305911, 34124316, 79106360, 78706415}
+SPECIAL = 0x40 | 0x80 | 0x2000 | 0x800000 | 0x4000000 | 0x2000000
+VOLUNTARY = {"end_phase", "battle_phase", "main_phase_2", "pass_chain", "no", "cancel_selection"}
+SPELL_VALUES = {POT:100, CHARITY:95, REBORN:90, RAIGEKI:95, CHANGE:85, SWORDS:65, YAMI:35,
+                TRAP_HOLE:55, TWO_PRONGED:32}
+
+
+def is_monster(c, v):
+    return c is not None and bool(dict(v.card_types).get(c.code, 1 if c.level > 0 else 0) & 1)
+
+
+def is_flip(c, v):
+    return c is not None and (c.code in FLIP_REMOVAL | RESET_FLIPS or bool(dict(v.card_types).get(c.code, 0) & 0x200000))
+
+
+def normal_monster(c, v):
+    return is_monster(c, v) and not dict(v.card_types).get(c.code, 0) & SPECIAL
+
+
+def field_codes(v):
+    own = v.active_own_backrow if v.active_own_backrow is not None else v.own_face_up_backrow
+    enemy = v.active_opposing_backrow if v.active_opposing_backrow is not None else v.opposing_backrow
+    types = dict(v.card_types)
+    def is_field(code):
+        return code is not None and (code in SIMPLE_FIELDS or types.get(code, 0) & 0x80000)
+    return tuple(c for c in own if is_field(c)), tuple(c for c in enemy if is_field(c))
+
+
+def field_delta(code, c, v):
+    if c is None or code not in SIMPLE_FIELDS:
+        return 0
+    plus, minus = SIMPLE_FIELDS[code]
+    race = dict(v.races).get(c.code, 0)
+    return 200 * (bool(race & plus) - bool(race & minus))
+
+
+def boosted(c, v):
+    if c is None or from_view(v).spell_negated:
+        return c
+    own, enemy = field_codes(v)
+    delta = sum(field_delta(code, c, v) for code in own + enemy)
+    return replace(c, attack=max(0, c.attack + delta), defense=max(0, c.defense + delta))
+
+
+def simple_field_worthwhile(code, v):
+    own, enemy = field_codes(v)
+    if code not in SIMPLE_FIELDS or code in own + enemy:
+        return False
+    affected = []
+    for m in v.own:
+        if m.card is None:
+            continue
+        change = field_delta(code, m.card, v) - sum(field_delta(old, m.card, v) for old in own + enemy)
+        if change:
+            affected.append((m.card.attack if m.in_attack and m.face_up else m.card.defense, change))
+    if affected:
+        strongest = max(x[0] for x in affected)
+        if sum(delta for value, delta in affected if value == strongest) < 0:
+            return False
+    return any(field_delta(code, m.card, v) > 0 for m in v.own if m.card) or bool(enemy)
+
+
+def enemy_threat(v):
+    return max((m.card.attack for m in v.opposing if m.face_up and m.card and not m.cannot_attack
+                and (m.in_attack or not m.cannot_change_position)), default=0)
+
+
+def target_stat(m):
+    return (m.card.attack if m.in_attack else m.card.defense) if m.card else None
+
+
+def beats(attack, target, slot=None):
+    value = target_stat(target)
+    return value is not None and attack > value and not target.battle_protection and (
+        slot is None or slot not in target.protected_against)
+
+
+def removable(target, targeted=True):
+    return not target.effect_protection and (not targeted or not target.effect_target_restricted)
+
+
+def normal_available(v):
+    return v.normal_available or v.opponent_turn
+
+
+def material_cost(m, v):
+    if m.slot in v.stolen_slots:
+        return -10000
+    if m.card is None:
+        return 25
+    if is_flip(m.card, v) and m.face_up:
+        return 0
+    if is_flip(m.card, v) and not from_view(v).monster_negated:
+        return 65
+    if m.cannot_attack:
+        return 5 + m.card.defense / 250
+    return 10 + max(m.card.attack, m.card.defense * .8) / 100
+
+
+def tribute_groups(c, v, row=None, defensive=False):
+    """Eligible tribute groups, ordered by actual material cost."""
+    if c is None or not normal_monster(c, v) or c.level <= 4:
+        return ()
+    row = v.own if row is None else tuple(row)
+    summoned = boosted(c, v)
+    needed = 2 if c.level >= 7 else 1
+    threat = enemy_threat(v)
+    result = []
+    for group in combinations(row, needed):
+        own = [m for m in group if m.slot not in v.stolen_slots]
+        if defensive:
+            if threat <= 0 or summoned.defense < threat or summoned.defense <= summoned.attack:
+                continue
+            if any(m.card and m.card.defense >= summoned.defense for m in own):
+                continue
+            if any(m.card and m.card.defense >= threat for m in row if m not in group and not m.in_attack):
+                continue
+        else:
+            if any(m.card and m.card.attack >= summoned.attack for m in own):
+                continue
+            pressure = sum(m.card.attack for m in own if m.card and m.in_attack and m.face_up and not m.cannot_attack)
+            breaks_wall = any(beats(summoned.attack, t) and not any(
+                n.card and n.in_attack and n.face_up and not n.cannot_attack and beats(n.card.attack, t, n.slot)
+                for n in row) for t in v.opposing)
+            if pressure >= summoned.attack and not breaks_wall:
+                continue
+            if own and threat > summoned.attack and not any(beats(summoned.attack, t) for t in v.opposing):
+                continue
+        result.append(group)
+    return tuple(sorted(result, key=lambda group: (sum(material_cost(m, v) for m in group), tuple(m.slot for m in group))))
+
+
+def possible_normals(v):
+    if not normal_available(v):
+        return ()
+    result = []
+    for c in v.hand:
+        if not normal_monster(c, v) or is_flip(c, v):
+            continue
+        if c.level <= 4 and len(v.own) < 5:
+            result.append((boosted(c, v), ()))
+        elif c.level > 4:
+            groups = tribute_groups(c, v)
+            if groups:
+                result.append((boosted(c, v), groups[0]))
+    return tuple(result)
+
+
+def spell_ready(code, v, next_turn=False):
+    r = from_view(v)
+    if r.spell_negated or r.spell_prohibited:
+        return False
+    if any(c.code == code for c in v.ready_set_spells) or (next_turn and code in v.set_spell_codes):
+        return True
+    return not r.spell_delayed and any(c.code == code for c in v.hand)
+
+
+def grave_monsters(v):
+    # Unknown proper-summon prerequisites are not assumed. Native targets
+    # are used when the actual revival prompt arrives.
+    return tuple(c for c in v.own_grave + v.opposing_grave if normal_monster(c, v))
+
+
+def battle_out(v, target, include_hand=True):
+    for m in v.own:
+        if not m.card or m.cannot_attack:
+            continue
+        if not (m.face_up and m.in_attack) and (m.cannot_change_position or (
+                not v.opponent_turn and m.slot in v.position_locks)):
+            continue
+        if is_flip(m.card, v) and not m.face_up:
+            continue
+        if beats(m.card.attack, target, m.slot):
+            return True
+    return include_hand and any(beats(c.attack, target) for c, _ in possible_normals(v))
+
+
+def tribute_followup(v, c, borrowed=False):
+    if not v.normal_available or v.opponent_turn or len(v.own) >= 5:
+        return False
+    slot = next(i for i in range(5) if all(m.slot != i for m in v.own))
+    body = Monster(slot, c if borrowed else boosted(c, v), c is not None, c is not None and not is_flip(c, v))
+    future = replace(v, own=v.own + (body,), stolen_slots=v.stolen_slots + ((slot,) if borrowed else ()))
+    for h in v.hand:
+        if not normal_monster(h, v) or h.level <= 4:
+            continue
+        for defense in (False, True):
+            groups = tribute_groups(h, future, defensive=defense)
+            if groups and body in groups[0]:
+                return True
+    return False
+
+
+def has_out(v, target, include_delayed=True, exclude=()):
+    if battle_out(v, target):
+        return True
+    if len(v.own) < 5 and REBORN not in exclude and spell_ready(REBORN, v, v.opponent_turn):
+        if any(not is_flip(c, v) and beats(boosted(c, v).attack, target) for c in grave_monsters(v)):
+            return True
+    if RAIGEKI not in exclude and removable(target, False) and spell_ready(RAIGEKI, v, v.opponent_turn):
+        return True
+    if CHANGE not in exclude and len(v.own) < 5 and spell_ready(CHANGE, v, v.opponent_turn):
+        future = replace(v, normal_available=normal_available(v), opponent_turn=False,
+                         opposing=tuple(m for m in v.opposing if m.slot != target.slot))
+        if removable(target) and tribute_followup(future, target.card if target.face_up else None, borrowed=True):
+            return True
+        if any(m.slot != target.slot and m.face_up and m.card and not m.cannot_attack and removable(m)
+               and beats(m.card.attack, target) for m in v.opposing):
+            return True
+    if from_view(v).monster_negated:
+        return False
+    def relevant(c):
+        return c is not None and ((c.code in FLIP_REMOVAL and removable(target))
+                                  or (c.code in RESET_FLIPS and removable(target, False)))
+    if any(not m.face_up and not m.disabled and relevant(m.card) and (
+            include_delayed or not v.opponent_turn and m.slot not in v.position_locks and not m.cannot_change_position)
+           for m in v.own):
+        return True
+    return include_delayed and normal_available(v) and len(v.own) < 5 and any(relevant(c) for c in v.hand)
+
+
+def wall_holds(v):
+    threat = enemy_threat(v)
+    return threat > 0 and any(m.card and not m.in_attack and m.card.defense >= threat for m in v.own)
+
+
+def projected_incoming(v, excluded=()):
+    from ai.predictive import battle_rollout, ready_slots
+    enemy = tuple(replace(m, in_attack=True) if not m.cannot_change_position else m
+                  for m in v.opposing if m.face_up and m.card and m.slot not in excluded)
+    own = tuple(m for m in v.own if m.slot not in v.stolen_slots)
+    if v.opposing_attack_declarations_blocked or v.own_battle_protected:
+        return 0
+    if SWORDS in v.own_face_up_backrow and not from_view(v).spell_negated:
+        return 0
+    result = battle_rollout(enemy, own, v.opposing_life, v.life, ready_slots(enemy))
+    return max(0, v.life - result.enemy_life)
+
+
+def on_defensive(v, exclude=()):
+    threat = enemy_threat(v)
+    if threat <= 0:
+        return False
+    if wall_holds(v) and not any(m.in_attack and m.card and m.card.attack < threat for m in v.own):
+        return False
+    threats = tuple(m for m in v.opposing if m.face_up and m.card and not m.cannot_attack
+                    and (m.in_attack or not m.cannot_change_position))
+    return any(not has_out(v, t, include_delayed=False, exclude=exclude) for t in threats) and (
+        threat > max((m.card.attack for m in v.own if m.card and m.face_up and not m.cannot_attack), default=0)
+        or projected_incoming(v) > 0)
+
+
+def hand_card_value(c, v):
+    if c.code in SPELL_VALUES:
+        return SPELL_VALUES[c.code]
+    if is_flip(c, v):
+        return 55 if c.code == BUG else 45
+    if not is_monster(c, v):
+        return 35
+    if c.code in {40374923, 33064647, 56342351, 92731455}:
+        return 12
+    value = max(c.attack, c.defense * .9) / 100 + (12 if c.level <= 4 else -8 if c.level >= 7 else 0)
+    if c.code == 70781052:
+        value = 62
+    elif c.code in {50930991, 15025844, 13039848}:
+        value = max(value, 48)
+    return value
+
+
+def discard_cost(indices, v):
+    indices = set(indices)
+    lost = [c for i, c in enumerate(v.hand) if i in indices]
+    kept = [c for i, c in enumerate(v.hand) if i not in indices]
+    cost = sum(hand_card_value(c, v) for c in lost)
+    for c in lost:
+        if any(k.code == c.code for k in kept):
+            cost -= 8
+    if any(normal_monster(c, v) and c.level <= 4 for c in v.hand) and not any(
+            normal_monster(c, v) and c.level <= 4 for c in kept):
+        cost += 75
+    if (any(c.code == REBORN for c in kept) or any(c.code == REBORN for c in v.ready_set_spells)) and not from_view(v).spell_negated:
+        strongest_grave = max((c.attack for c in grave_monsters(v)), default=0)
+        cost -= max((min(40, max(0, c.attack - strongest_grave) / 65)
+                     for c in lost if normal_monster(c, v) and c.level > 4 and not is_flip(c, v)), default=0)
+    return cost
+
+
+def best_discards(v, candidates, count):
+    return min(combinations(tuple(candidates), count), key=lambda group: (discard_cost(group, v), group))

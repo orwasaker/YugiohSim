@@ -11,6 +11,7 @@ from ai.decision_log import DecisionLog
 from dataclasses import replace
 from ai.decks.early_era import score_choices as score_early, utility
 from ai.early_effects import hand_value
+from ai.early_rules import best_discards
 
 from .beatdown_match import (
     BIG_EYE, DECK_LISTS, DRAW, FACE_UP, FLIP_SUMMONING, HINT, IN_ATTACK, MOVE, POS_CHANGE, SHUFFLE_HAND, NormalMonsterState,
@@ -245,6 +246,7 @@ class PlayableDuel:
         self.announced_races = {}
         self.backrow_set_turn = {}
         self.normal_placements = set()
+        self.last_normal_summon = None
         self.attacked_slots = set()
         self.attack_ready = []
         self.battle_survivors = set()
@@ -488,6 +490,7 @@ class PlayableDuel:
             if self.turn_player in self.crush_watches:
                 self.crush_watches[self.turn_player]["remaining"] -= 1
             self.normal_placements.clear()
+            self.last_normal_summon = None
             self.forced_prompt_counts.clear()
             self.ai_optional_repeats.clear()
             self.ai_plan_intents = [{}, {}]
@@ -1167,6 +1170,8 @@ class PlayableDuel:
                 self.position_locks.add((player, new_slot))
                 if not special:
                     self.normal_placements.add(player)
+                    if face_up:
+                        self.last_normal_summon = (player, new_slot)
                 if player != 0 and not face_up:
                     self.events.append("Opponent set a monster.")
                 else:
@@ -1585,6 +1590,7 @@ class PlayableDuel:
                 self.core.respond(self.duel.handle, choice.response, len(choice.response))
                 continue
             if kind in (IDLE, BATTLE):
+                self.last_normal_summon = None
                 self.pending_tribute = False
                 self.ai_plan_intents[player] = {}
                 self.activating_code = None
@@ -1874,10 +1880,12 @@ class PlayableDuel:
                                                    and link.get("slot") is not None and link.get("code")),
                                chain_is_own=next(reversed(self.chain_visual_links.values()), {}).get('player') == player,
                                position_locks=tuple(slot for seat, slot in self.position_locks if seat == player),
-                               extra_tribute_slots=tuple(slot for seat, slot in self.ai_extra_tributes if seat == player))
+                               extra_tribute_slots=tuple(slot for seat, slot in self.ai_extra_tributes if seat == player),
+                               opposing_normal_summon_slot=(self.last_normal_summon[1] if self.last_normal_summon is not None
+                                   and self.last_normal_summon[0] != player else None))
                 choices = tuple(self.yugi_choice(choice, actions[choice.index], player, view) for choice in choices)
                 profile = self.ai_profiles[player]
-                planning = kind == IDLE and (profile in YUGI_DECKS or profile in KAIBA_DECKS)
+                planning = kind == IDLE and profile != "yugi_cpu01" and (profile in YUGI_DECKS or profile in KAIBA_DECKS)
                 predictions = {} if self.detailed_ai_logs else None
                 plan_intents = {}
                 if self.ai_policies[player] == "beatdown":
@@ -1963,7 +1971,7 @@ class PlayableDuel:
             if self.is_ai(player):
                 if repeat_signature is not None and best.action in ("activate","chain"):
                     self.ai_optional_repeats[repeat_signature,actions[best.index].response]+=1
-                if planning:
+                if planning or (self.ai_policies[player] == "current" and profile == "yugi_cpu01" and kind == IDLE):
                     intent=plan_intents.get(best.index,{})
                     self.ai_plan_intents[player]={**intent,"source":best.card.code if best.card else best.source_code} if intent else {}
                 self.decision_logs[player].record(view, choices, ranked, best, self.phase, kind, planning, self.resources, tribute_priority, predictions)
@@ -2008,7 +2016,10 @@ class PlayableDuel:
         if raw.label == "effect_group":
             slots = tuple(target[2] for target in raw.targets)
         if raw.label == "discard_group":
-            slots = tuple(sorted((target[2] for target in raw.targets), key=lambda slot: utility(view.hand[slot], view, self.ai_profiles[player]))[:raw.selection_count])
+            if self.ai_profiles[player] == "yugi_cpu01" and self.ai_policies[player] == "current":
+                slots = best_discards(view, (target[2] for target in raw.targets), raw.selection_count)
+            else:
+                slots = tuple(sorted((target[2] for target in raw.targets), key=lambda slot: utility(view.hand[slot], view, self.ai_profiles[player]))[:raw.selection_count])
         return replace(choice, card=card, slot=raw.target[2] if raw.target else choice.slot, slots=slots, source_code=raw.code if raw.label == "select_option" or (raw.origin and raw.origin[0] == player) else 0,
                        target_zone=raw.target[1] if raw.target else 0,
                        origin_zone=raw.origin[1] if raw.origin else 0,

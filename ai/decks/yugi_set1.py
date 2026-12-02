@@ -1,42 +1,310 @@
-"""Yugi Set #1: defensive midrange pilot layered over shared beatdown combat."""
+"""Explicit Yugi Set #1 pilot; shared combat calculations, no generic planner."""
+from dataclasses import replace
+from ai.observation import Monster
 from ai.decks.beatdown import score_choices as combat_scores, ScoredChoice
-from ai.early_effects import effect_score, hand_value, monster_value, BUG, SPELLS, TRAPS
-from ai.evaluation import strongest_attack, attack_power
+from ai.early_rules import *
+from ai.predictive import initial, projected_battle, battle_restricted, battle_choice_values, harmful_borrowed_flip
 
-def score_choices(view, choices):
-    base = {s.choice.index:s for s in combat_scores(view, choices)}
+
+def free_slot(v):
+    return next((i for i in range(5) if all(m.slot != i for m in v.own)), None)
+
+
+def can_attack_now(v):
+    return v.battle_available and not battle_restricted(initial(v))
+
+
+def direct_power(v):
+    if not can_attack_now(v):
+        return 0
+    return sum(m.card.attack for m in v.own if m.card and m.face_up and m.in_attack
+               and not m.cannot_attack and not m.cannot_direct_attack)
+
+
+def clear_lethal(v, remaining):
+    if not can_attack_now(v) or any(m.card is None for m in remaining):
+        return False
+    board = replace(v, opposing=tuple(remaining))
+    if projected_battle(initial(board)).enemy_life <= 0:
+        return True
+    for card, group in possible_normals(board):
+        row = tuple(m for m in board.own if m not in group)
+        slot = next((i for i in range(5) if all(m.slot != i for m in row)), None)
+        if slot is not None and projected_battle(initial(replace(board, own=row + (
+                Monster(slot, card, True, True),), normal_available=False))).enemy_life <= 0:
+            return True
+    return False
+
+
+def revive_rank(c, v):
+    if c is None or len(v.own) >= 5:
+        return -1
+    card = boosted(c, v)
+    followup = tribute_followup(v, c)
+    if is_flip(c, v):
+        return 110 if followup else -1
+    board = replace(v, own=v.own + (Monster(free_slot(v), card, True, True),))
+    if can_attack_now(v) and clear_lethal(board, v.opposing):
+        return 900 + card.attack / 100
+    strong_targets = [m for m in v.opposing if beats(card.attack, m) and not battle_out(v, m, include_hand=False)]
+    similar = any(n.attack >= card.attack and n.defense >= card.defense * .75
+                  and not group for n, group in possible_normals(v))
+    if strong_targets and can_attack_now(v) and not similar:
+        return 300 + max((target_stat(t) or 0) for t in strong_targets) / 100
+    if followup:
+        return 110 + card.attack / 100
+    if card.attack >= max(1500, enemy_threat(v)) and not similar:
+        return 170 + card.attack / 100
+    if enemy_threat(v) and card.defense >= enemy_threat(v) and not wall_holds(v) and not similar:
+        return 130 + card.defense / 100
+    return -1
+
+
+def control_rank(m, v):
+    if len(v.own) >= 5 or not removable(m):
+        return -1
+    rest = tuple(n for n in v.opposing if n.slot != m.slot)
+    slot = free_slot(v)
+    # Anonymous set monsters have no assumed attack or effect. They can
+    # still be tributed or moved out of the way.
+    known = m.card if m.face_up else None
+    borrowed = Monster(slot, known, bool(known), bool(known), cannot_attack=m.cannot_attack,
+                       cannot_direct_attack=m.cannot_direct_attack)
+    board = replace(v, own=v.own + (borrowed,), opposing=rest, stolen_slots=v.stolen_slots + (slot,))
+    if can_attack_now(v) and clear_lethal(board, rest):
+        return 900 + (known.attack / 100 if known else 0)
+    if tribute_followup(replace(v, opposing=rest), known, borrowed=True):
+        return 400 + (target_stat(m) or 0) / 100
+    if known and not borrowed.cannot_attack and can_attack_now(v):
+        destroy = [t for t in rest if beats(known.attack, t) and not battle_out(v, t, include_hand=False)]
+        if destroy:
+            return 250 + max(target_stat(t) or 0 for t in destroy) / 100
+        if any(beats(known.attack, t) for t in rest):
+            return 175 + known.attack / 100
+        # The monster will return: temporary removal alone is not defense.
+        if not rest and known.code != 71107816 and direct_power(board) >= 3000 and (
+                v.own and projected_incoming(v) < v.life and any(
+                    n.card and max(n.card.attack, n.card.defense) >= known.attack for n in v.own)):
+            return 130 + direct_power(board) / 100
+    if can_attack_now(v) and rest:
+        before = projected_battle(initial(v))
+        after = projected_battle(initial(board))
+        if len(after.opp) < len(rest) and len(before.opp) == len(v.opposing):
+            return 140
+    return -1
+
+
+def raigeki_worth(v):
+    targets = tuple(m for m in v.opposing if removable(m, False))
+    if not targets:
+        return -1
+    survivors = tuple(m for m in v.opposing if m not in targets)
+    if clear_lethal(v, survivors):
+        return 950
+    if len(v.opposing) >= 2:
+        return 850
+    target = targets[0]
+    if target.card and target.card.code in DANGEROUS | FLIP_REMOVAL and not target.disabled and not from_view(v).monster_negated:
+        return 800
+    if target.face_up and on_defensive(v, exclude=(RAIGEKI,)):
+        return 790
+    if target.card and not has_out(v, target, False, (RAIGEKI,)):
+        return 780
+    return -1
+
+
+def pronged_targets(v):
+    if len(v.own) < 2:
+        return ()
+    incoming = projected_incoming(v)
+    # Sacrificing two blockers can itself open a lethal attack. Evaluate
+    # the cost as part of the survival check, not just the removed enemy.
+    materials = min(combinations(v.own, 2), key=lambda group: sum(material_cost(m, v) for m in group))
+    reduced = replace(v, own=tuple(m for m in v.own if m not in materials))
     result = []
-    threat = strongest_attack(view.opposing)
-    for choice in choices:
-        card, action = choice.card, choice.action
-        parts = dict(base[choice.index].contributions) if choice.index in base else {}
-        effect = effect_score(choice, view)
-        if effect is not None:
-            parts = {"early_effect": effect}
-        if action == "normal_summon" and card and card.level > 4 and parts:
-            required = 2 if card.level >= 7 else 1
-            if len(view.own) >= required:
-                if view.stolen_slots:
-                    parts["convert_temporary_control"] = 100
-                if card.attack <= strongest_attack(view.own) and not view.stolen_slots:
-                    parts["avoid_redundant_tribute"] = -35
-        if action == "set_monster" and card and card.code not in SPELLS | TRAPS and parts:
-            if threat > strongest_attack(view.own) and card.defense >= threat:
-                parts["hold_defensive_line"] = 14
-            if card.code == BUG and view.opposing:
-                parts["preserve_removal"] = 12
-        if action == "battle_phase" and view.stolen_slots:
-            parts["use_temporary_monster"] = 15
-        if action == "discard_group":
-            parts = {"preserve_resources": -sum(hand_value(view.hand[i], view) for i in choice.slots)}
-        if action == "yes" and choice.source_code == BUG:
-            parts = {"optional_removal": 25 if view.opposing else -30}
-        if action == "no":
-            parts = {"decline": 0}
-        if parts:
-            result.append(ScoredChoice(choice, parts))
-    # Mandatory unfamiliar prompts must still receive a legal response. Never
-    # invent actions or bypass the core. Voluntary unknown actions are ignored.
-    if not result:
-        result = [ScoredChoice(c, {"legal_fallback": -100}) for c in choices]
+    for m in v.opposing:
+        if not removable(m):
+            continue
+        after = projected_incoming(reduced, excluded=(m.slot,))
+        emergency = v.opponent_turn and incoming >= v.life and after < v.life
+        if emergency or (not has_out(v, m, True, (TWO_PRONGED,)) and not (incoming < v.life <= after)):
+            result.append(m)
+    return tuple(result)
+
+
+def summon_policy(c, v, choices, base, battle, plan_intents):
+    card, a = c.card, c.action
+    if card.level > 4:
+        groups = tribute_groups(card, v, defensive=a == "set_monster")
+        if not groups or a == "normal_summon" and is_flip(card, v):
+            return -10000
+        group = groups[0]
+        stolen = any(m.slot in v.stolen_slots for m in group)
+        if stolen and can_attack_now(v) and not any(m.card is None for m in v.opposing) and any(
+                other.action == "battle_phase" and battle.get(other.index, -1) > 0 for other in choices):
+            result = projected_battle(initial(v))
+            if result.moves and (result.enemy_life <= 0 or (
+                    result.life >= v.life and all(any(n.slot == m.slot for n in result.own) for m in group)
+                    and (result.enemy_life < v.opposing_life or len(result.opp) < len(v.opposing)))):
+                return -10000
+        if plan_intents is not None:
+            plan_intents[c.index] = {"role": "tribute", "slots": tuple(m.slot for m in group), "enemy_slots": ()}
+        if stolen:
+            return 720 + boosted(card, v).attack / 100
+        stat = boosted(card, v).defense if a == "set_monster" else boosted(card, v).attack
+        gain = stat - max((m.card.defense if a == "set_monster" else m.card.attack for m in group if m.card), default=0)
+        if a == "normal_summon":
+            new_card = boosted(card, v)
+            row = tuple(m for m in v.own if m not in group)
+            slot = next(i for i in range(5) if all(m.slot != i for m in row))
+            projected = replace(v, own=row + (Monster(slot, new_card, True, True),), normal_available=False)
+            if can_attack_now(v) and not any(m.card is None for m in v.opposing) and projected_battle(initial(projected)).enemy_life <= 0:
+                return 1050
+            if any(beats(new_card.attack, t) and not battle_out(v, t, include_hand=False) for t in v.opposing):
+                return 260 + gain / 100
+            # A second independent attacker may contribute more than an
+            # upgrade that consumes a body. Compare useful added attack.
+            spent = sum(m.card.attack for m in group if m.card and m.face_up and m.in_attack and not m.cannot_attack)
+            added = new_card.attack - spent
+            if any(n.level <= 4 and not is_flip(n, v) and boosted(n, v).attack > added
+                   and (not v.opposing or boosted(n, v).attack > enemy_threat(v))
+                   for n in v.hand if normal_monster(n, v)) and len(v.own) < 5:
+                return 140 + added / 100
+        return 210 + gain / 100 - 8 * (len(group) - 1)
+    if is_flip(card, v):
+        if a != "set_monster":
+            return -10000
+        threat = enemy_threat(v)
+        normal_wall = any(other.action == "set_monster" and other.card and other.card.level <= 4
+                          and not is_flip(other.card, v) and boosted(other.card, v).defense >= threat
+                          for other in choices)
+        if from_view(v).monster_negated:
+            return 90 + card.defense / 100
+        worthwhile = any(removable(m) for m in v.opposing)
+        no_battle_out = worthwhile and any(not battle_out(v, m) for m in v.opposing)
+        if threat and normal_wall:
+            return 105
+        return 160 if no_battle_out else 100 if worthwhile else 85
+    card = boosted(card, v)
+    threat = enemy_threat(v)
+    if a == "set_monster":
+        if threat and card.defense >= threat:
+            return 180 + card.defense / 100
+        return 90 + max(-20, min(30, base)) + card.defense / 300
+    viable = not v.opposing or any(beats(card.attack, t) for t in v.opposing)
+    if can_attack_now(v) and not any(m.card is None for m in v.opposing) and free_slot(v) is not None:
+        projected = replace(v, own=v.own + (Monster(free_slot(v), card, True, True),), normal_available=False)
+        if projected_battle(initial(projected)).enemy_life <= 0:
+            return 1050
+    if not viable and threat > card.attack:
+        return 40 + max(-20, min(20, base))
+    if viable and card.attack > threat:
+        return 205 + card.attack / 100
+    return 125 + max(-20, min(35, base)) + card.attack / 150
+
+
+def score_choices(v, choices, plan_intents=None):
+    base = {s.choice.index: s.score for s in combat_scores(v, choices)}
+    mandatory = not any(c.action in VOLUNTARY for c in choices)
+    battle = battle_choice_values(v, choices) if any(c.action in ("attack", "attack_target", "battle_phase") for c in choices) else {}
+    result = []
+    for c in choices:
+        a, card = c.action, c.card
+        code = card.code if card else c.source_code
+        score, reason = base.get(c.index, -1000), "legal_combat_or_selection"
+        if a in ("activate", "chain"):
+            if code in (POT, CHARITY):
+                score, reason = ((1200 if code == POT else 1190) if v.deck_count >= (2 if code == POT else 3) else -10000), "draw_first"
+            elif code == RAIGEKI:
+                score, reason = raigeki_worth(v), "raigeki_rule"
+            elif code == CHANGE:
+                value = max((control_rank(m, v) for m in v.opposing), default=-1)
+                score, reason = (960 if value >= 900 else 740 + value / 100 if value > 0 else -10000), "control_payoff"
+            elif code == REBORN:
+                value = max((revive_rank(m, v) for m in grave_monsters(v)), default=-1)
+                score, reason = (960 if value >= 900 else 700 + value / 100 if value > 0 else -10000), "revival_payoff"
+            elif code in SIMPLE_FIELDS:
+                score, reason = (650 if simple_field_worthwhile(code, v) else -10000), "field_spell_rule"
+            elif code == SWORDS:
+                active = SWORDS in (v.active_own_backrow if v.active_own_backrow is not None else v.own_face_up_backrow)
+                score, reason = (580 if not active and on_defensive(v, exclude=(SWORDS,)) else -10000), "swords_when_no_immediate_out"
+            elif code == TRAP_HOLE:
+                target = next((m for m in v.opposing if m.slot == v.opposing_normal_summon_slot), None)
+                duplicate = any(source == TRAP_HOLE for _, _, _, source in v.chain_sources)
+                clear = any(source == RAIGEKI for enemy, _, _, source in v.chain_sources if not enemy)
+                score, reason = (1000 if not duplicate and not clear and (target is None or removable(target)) else -10000), "trap_hole_use_legal_summon"
+            elif code == TWO_PRONGED:
+                score, reason = (850 if len(v.own) >= 2 and pronged_targets(v) else -10000), "two_pronged_only_without_out"
+            elif is_flip(card, v) or code in FLIP_REMOVAL | RESET_FLIPS:
+                score, reason = (900 if mandatory or v.opposing else -10000), "resolve_flip"
+            elif not mandatory:
+                score, reason = -10000, "unhandled_optional_effect"
+            blocked = card_activation_state(c, v)
+            if blocked and not mandatory:
+                score, reason = -10000, blocked
+        elif a == "set_spell_trap" and card:
+            delayed = delayed_spell_value(card, v)
+            if delayed is not None:
+                score, reason = ((500 if code in (POT, CHARITY) else 300) + delayed if delayed > 0 else -10000), "anti_spell_preparation"
+            elif code in (TRAP_HOLE, TWO_PRONGED):
+                score, reason = ((75 if code == TRAP_HOLE else 55) if not from_view(v).trap_negated else -10000), "prepare_trap"
+            else:
+                score = -10000
+        elif a in ("normal_summon", "set_monster") and card:
+            score, reason = summon_policy(c, v, choices, score, battle, plan_intents), "monster_development"
+            if v.stolen_slots and can_attack_now(v) and card.level <= 4 and any(
+                    other.action in ("normal_summon", "set_monster") and other.card and other.card.level > 4
+                    and any(any(m.slot in v.stolen_slots for m in g)
+                            for g in tribute_groups(other.card, v, defensive=other.action == "set_monster"))
+                    for other in choices):
+                score, reason = -10000, "reserve_normal_for_borrowed_tribute"
+        elif a == "reposition" and card:
+            m = next((m for m in v.own if m.slot == c.slot), None)
+            if m and not m.face_up and m.slot in v.stolen_slots and harmful_borrowed_flip(
+                    card, v.opposing, len(v.hand), v.opposing_hand_count):
+                score, reason = -10000, "avoid_harmful_borrowed_flip"
+            elif m and not m.face_up and is_flip(card, v):
+                useful = any(removable(t) for t in v.opposing) and not from_view(v).monster_negated and not m.disabled
+                score, reason = (550 if useful else -10000), "flip_only_with_opposing_target"
+            elif score > 0:
+                score += 100
+        elif a == "grave_target" and card and v.effect_code == REBORN:
+            score, reason = revive_rank(card, v), "revival_target"
+        elif a in ("summon_attack", "summon_defense") and card and v.effect_code == REBORN:
+            prefer_defense = is_flip(card, v) or (enemy_threat(v) > boosted(card, v).attack and
+                boosted(card, v).defense >= enemy_threat(v) and not any(beats(boosted(card, v).attack, t) for t in v.opposing))
+            score, reason = (100 if (a == "summon_defense") == prefer_defense else 0), "revival_position"
+        elif a in ("effect_target", "equip_target", "select_toggle") and c.target_zone == 4:
+            target = next((m for m in (v.opposing if c.opposing_target else v.own) if m.slot == c.slot), None)
+            if v.effect_code == CHANGE:
+                score, reason = (control_rank(target, v) if target and c.opposing_target else -10000), "control_target"
+            elif v.effect_code == TWO_PRONGED:
+                good = target in pronged_targets(v)
+                score, reason = ((1000 if good else 0) + (target_stat(target) or 0) / 100 if target and c.opposing_target else -10000), "pronged_target"
+            elif v.effect_code in FLIP_REMOVAL | {TRAP_HOLE}:
+                score, reason = (1000 + (target_stat(target) or 0) / 100 + (30 if target.card and target.card.code in DANGEROUS else 0)
+                                 if target and c.opposing_target and removable(target) else
+                                 -material_cost(target, v) if target and not c.opposing_target else -10000), "remove_opponent_not_self"
+        elif a == "tribute" and not c.opposing_target:
+            m = next((m for m in v.own if m.slot == c.slot), None)
+            score, reason = (-material_cost(m, v) if m else -1000), "tribute_material"
+        elif a in ("tribute_group", "effect_group"):
+            score, reason = -sum(material_cost(m, v) for m in v.own if m.slot in c.slots), "least_cost_materials"
+        elif a == "discard_group":
+            score, reason = -discard_cost(c.slots, v), "preserve_hand_resources"
+        elif a == "discard" and c.slot is not None:
+            score, reason = -discard_cost((c.slot,), v), "preserve_hand_resources"
+        elif a in ("attack", "attack_target", "battle_phase") and c.index in battle:
+            value = battle[c.index]
+            if a == "battle_phase" and value > 0:
+                lethal = not any(m.card is None for m in v.opposing) and projected_battle(initial(v)).enemy_life <= 0
+                score = 1050 if lethal else 110 + min(35, value)
+            else:
+                score = value
+            reason = "legal_battle_calculation"
+        elif a == "main_phase_2":
+            score = 0.1
+        elif a in ("end_phase", "pass_chain", "no", "cancel_selection"):
+            score = 0
+        result.append(ScoredChoice(c, {reason: score}))
     return result
