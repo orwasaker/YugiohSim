@@ -3,7 +3,8 @@ from dataclasses import replace
 from ai.floodgates import from_view
 from ai.early_rules import (KURIBOH, SPELLBINDING, SIMPLE_HEAL, SIMPLE_BURN, SWORDS,
     DANGEROUS, boosted, enemy_threat, has_out, battle_out, projected_incoming, wall_holds,
-    is_flip, flip_removable, FLIP_REMOVAL, target_stat)
+    is_flip, flip_removable, FLIP_REMOVAL, target_stat, normal_available, normal_monster,
+    tribute_groups, EXODIA)
 
 # Only visible, active continuous conversion effects are considered.
 HEAL_REVERSAL_TRAP = 40633297  # Bad Reaction to Simochi
@@ -112,6 +113,25 @@ def defensive_out(v,target,exclude=(),include_delayed=True):
         return False
     if target.cannot_attack or v.own_battle_protected or v.opposing_attack_declarations_blocked:
         return True
+    if target.card and target.face_up and target.in_attack:
+        # A real wall is a defensive alternative, not a way to remove a
+        # monster or disable its continuing effects. Require it to hold
+        # against the whole visible attacking row, not just this target.
+        threat = enemy_threat(v)
+        exposed = any(m.in_attack and m.card and m.card.attack < threat
+                      and not m.battle_protection for m in v.own)
+        if threat>0 and not exposed:
+            if any(m.card and not m.in_attack and
+                   (m.card if m.face_up else boosted(m.card,v)).defense>=threat for m in v.own):
+                return True
+            if normal_available(v):
+                for c in v.hand:
+                    if not normal_monster(c,v) or is_flip(c,v) or c.code==KURIBOH or (v.exodia_possible and c.code in EXODIA):
+                        continue
+                    card=boosted(c,v)
+                    if card.defense>card.attack and card.defense>=threat and (
+                            c.level<=4 and len(v.own)<5 or c.level>4 and tribute_groups(c,v,defensive=True)):
+                        return True
     if SPELLBINDING not in exclude and circle_ready(v) and circle_targetable(target,v):
         # One set Circle cannot cover several independent threats.
         other=[m for m in v.opposing if m.slot!=target.slot and circle_targetable(m,v)

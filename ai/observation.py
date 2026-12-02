@@ -111,6 +111,7 @@ class Observation:
     pending_battle_damage: int | None = None
     opposing_attacked_slots: tuple[int, ...] = ()
     ready_trap_codes: tuple[int, ...] = ()
+    selection_hint: int | None = None
 
 
 @dataclass(frozen=True)

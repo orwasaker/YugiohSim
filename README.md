@@ -144,7 +144,7 @@ The main menu reads the recursive `decks/` library. Shipped Kaiba, Yugi and diag
 
 ### Yugi rule-driven pilots
 
-Yugi Sets #1–#4 and J share the opt-in rule-driven early-era pilot instead of
+Yugi Sets #1–#4, J and JJ share the opt-in rule-driven early-era pilot instead of
 the generic multi-action planner. Set #4 normally plays for battle victory
 while retaining its Exodia pieces. In single-player with the current AI,
 the Set #4 CPU has a seeded, intentionally biased initial deck shuffle:
@@ -157,3 +157,7 @@ Set J adds shared damage prevention, simple LP spells, attack locks and
 own Field Spell replacement. Weak ordinary attackers (600 ATK or less)
 are still developed normally above 2500 LP; at or below 2500 LP the
 pilot avoids exposing them in attack position except for immediate wins.
+
+Set JJ reuses Set J. All playable and headless simulation AI profiles
+share final preferences for equivalent unspent removal targets, defensive
+Normal Monster sets and redundant Two-Pronged Attack placements.

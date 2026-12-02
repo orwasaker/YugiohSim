@@ -12,6 +12,7 @@ from dataclasses import replace
 from ai.decks.early_era import score_choices as score_early, utility
 from ai.early_effects import hand_value
 from ai.early_rules import best_discards, RULE_PILOTS, TWO_PRONGED, FLIP_REMOVAL
+from ai.shared_decisions import apply_shared_preferences
 from ai.exodia import EXODIA, EXODIA_PROFILE, bias_exodia_order
 
 from .beatdown_match import (
@@ -1899,6 +1900,7 @@ class PlayableDuel:
                                main_phase_2=self.phase[0] == "main2",
                                known_opposing_hand=tuple(self.state.cards[code] for code in self.state.known_hand[player].values() if code in self.state.cards),
                                battle_active=self.phase[0] == 'battle',
+                               selection_hint=hint,
                                pending_battle_damage=self.pending_battle_damage.get(player),
                                opposing_attacked_slots=tuple(sorted(slot for seat,slot in self.attacked_slots if seat!=player)),
                                ready_trap_codes=tuple(code for slot,(code,face) in self.spells[player].items()
@@ -1996,6 +1998,10 @@ class PlayableDuel:
                         if item.choice.action in ("activate","chain") and
                            self.ai_optional_repeats[repeat_signature,actions[item.choice.index].response]>=2
                         else item for item in ranked]
+            if self.is_ai(player):
+                # Apply after all pilot/predictive scores and continuation
+                # bonuses, but never alter the native candidate list.
+                ranked = apply_shared_preferences(view, ranked)
             tribute_priority = None
             if self.is_ai(player) and self.pending_tribute and view.extra_tribute_slots:
                 # The native candidates, not board counts, decide what can actually

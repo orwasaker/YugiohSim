@@ -245,8 +245,8 @@ def summon_policy(c, v, choices, base, battle, plan_intents):
         if threat and normal_wall:
             return 105
         priority = 160 if no_battle_out else 100 if worthwhile else 85
-        if card.code == BUG:
-            waiting = sum(m.card and m.card.code == BUG and not m.face_up and not m.disabled for m in v.own if m.card)
+        if card.code in (BUG,HANE_HANE):
+            waiting = sum(m.card and m.card.code == card.code and not m.face_up and not m.disabled for m in v.own if m.card)
             unanswered = sum(not battle_out(v,m) for m in targets)
             if waiting and unanswered <= waiting:
                 useful_attacker = any(other.action == "normal_summon" and other.card and other.card.level <= 4
