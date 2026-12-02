@@ -3484,6 +3484,7 @@ func render_menu() -> void:
 
 	var footer := row(content, 16)
 	button_item(footer, "Import Deck (YDKE)", show_ydke_import)
+	button_item(footer, "Refresh Decks", func(): send({"command": "menu"}))
 	button_item(footer, "Card Artwork", show_artwork_menu)
 	spacer(footer)
 	var launch := button_item(footer, "Start Duel", func():
