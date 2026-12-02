@@ -163,9 +163,16 @@ def run_job(folder, job, timeout):
 
 def code_fingerprint():
     digest = hashlib.sha256()
+    from engine.deck_storage import DECK_ROOT
+    builtins=[]
+    for path in DECK_ROOT.rglob("*.json"):
+        try:
+            if json.loads(path.read_text(encoding="utf-8-sig")).get("kind") in ("kaiba","yugi"):
+                builtins.append(path)
+        except (OSError,ValueError,AttributeError):continue
     for path in sorted([*ROOT.glob("ai/**/*.py"),*ROOT.glob("engine/*.py"),*ROOT.glob("engine/*.lua"),
-                        ROOT/"ai_simulation.py"]):
-        digest.update(path.relative_to(ROOT).as_posix().encode())
+                        ROOT/"ai_simulation.py",*builtins]):
+        digest.update((path.relative_to(ROOT).as_posix() if path.is_relative_to(ROOT) else str(path)).encode())
         digest.update(path.read_bytes())
     return digest.hexdigest()
 
@@ -293,7 +300,8 @@ def main():
     if args.interactive and not args.jobs:
         print("\n=== Yu-Gi-Oh! AI Batch Simulator ===\n0. Random built-in deck")
         for i,item in enumerate(menu,1):
-            print(f"{i:2}. {item['name']} ({item['id']})")
+            folder="/".join(item.get("folder",[]))
+            print(f"{i:2}. {folder+' / ' if folder else ''}{item['name']} ({item['id']})")
         args.player1 = pick_deck("Player 1 deck",menu,args.player1)
         args.player2 = pick_deck("Player 2 deck",menu,args.player2)
         args.duels = pick_int("Number of duels",args.duels,1,10000)

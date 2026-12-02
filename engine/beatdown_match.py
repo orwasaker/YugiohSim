@@ -16,7 +16,7 @@ from .core import (
     AWAITING, CONTINUE, Duel, LOCATION_DECK, LOCATION_EXTRA, LOCATION_GRAVE, LOCATION_HAND, LOCATION_MZONE,
     LOCATION_REMOVED, LOCATION_SZONE,
 )
-from .yugi_deck import YUGI_DECK, YUGI_DECK_ID
+from .yugi_deck import YUGI_DECK, YUGI_DECK_ID, YUGI_DECKS
 from .kaiba_decks import KAIBA_DECKS
 from .resources import PRE_ERRATA_RING_OF_DESTRUCTION, RING_OF_DESTRUCTION, TYPE_FIELD
 from .smoke_duel import (
@@ -331,8 +331,8 @@ def make_decks(names, resources, rng):
             continue
         if name in KAIBA_DECKS:
             deck = list(KAIBA_DECKS[name][2])
-        elif name == YUGI_DECK_ID:
-            deck = list(YUGI_DECK)
+        elif name in YUGI_DECKS:
+            deck = list(YUGI_DECKS[name][2])
         else:
             codes = DECK_LISTS[name]
             deck = [code for code in codes[:-1] for _ in range(3)] + [codes[-1]]
@@ -404,9 +404,7 @@ def make_decks(names, resources, rng):
                 valid_type = card.type == 0x82
             if code == GATE_GUARDIAN:
                 valid_type = bool(card.type & 0x1)
-            if name == YUGI_DECK_ID:
-                valid_type = valid_type or bool(card.type & 0x6)
-            if name in KAIBA_DECKS:
+            if name in KAIBA_DECKS or name in YUGI_DECKS:
                 valid_type = bool(card.type & 0x7) and not bool(card.type & TYPE_FUSION)
             if code == YELLOW_LUSTER_SHIELD:
                 valid_type = card.type == 0x20002
@@ -418,7 +416,7 @@ def make_decks(names, resources, rng):
             # Keep their original IDs for artwork and deck composition, but
             # validate the alias target rather than rejecting every alias.
             valid_alias = not card.alias or code in (PRE_ERRATA_RING_OF_DESTRUCTION, pre_errata_crush)
-            if name in KAIBA_DECKS or name == YUGI_DECK_ID:
+            if name in KAIBA_DECKS or name in YUGI_DECKS:
                 original = resources.cards.get(card.alias)
                 if original is not None and original.code != code:
                     valid_alias = bool(original.ot & 3) and original.type == card.type
@@ -432,7 +430,8 @@ def make_decks(names, resources, rng):
                 raise RuntimeError(f"Missing effect script for {card.name}.")
             cards[code] = Card(code, card.attack, card.defense, card.level)
         decks.append(deck)
-        extra = KAIBA_DECKS[name][3] if name in KAIBA_DECKS else EXTRA_DECK_LISTS.get(name, ())
+        extra = (KAIBA_DECKS[name][3] if name in KAIBA_DECKS else YUGI_DECKS[name][3] if name in YUGI_DECKS
+                 else EXTRA_DECK_LISTS.get(name, ()))
         for code in extra:
             card = resources.cards.get(code)
             if card is None:

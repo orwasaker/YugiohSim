@@ -31,3 +31,6 @@ Thumbs.db
 desktop.ini
 
 .restore/
+# Local deck imports; files can be moved into any nested deck folder.
+decks/**/ydke_*.json
+decks/.legacy_imports_migrated

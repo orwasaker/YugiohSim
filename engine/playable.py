@@ -27,7 +27,8 @@ from .smoke_duel import (
 from .resources import TYPE_FIELD
 from .hand_presentation import HumanHandOrder
 from .stat_presentation import order_equip_stat_events
-from .yugi_deck import YUGI_DECK_ID
+from .yugi_deck import YUGI_DECK_ID, YUGI_DECKS
+from .deck_storage import read_entries, builtin_decks
 from .ydke_decks import IMPORTED
 from .kaiba_decks import KAIBA_DECKS
 
@@ -108,22 +109,38 @@ PRESENT_ACTIONS = {
     "effect_group", "grave_target", "equip_target", "search_card", "hand_to_deck_target", "hand_to_deck_group", "opponent_hand_target",
     "announce_race", "announce_number", "sort_deck", "select_option",
 }
-DECK_INFO = {
+TRAINING_DECK_INFO = {
     "attack": ("Heavy Assault", "High-ATK monsters keep the pressure on."),
     "balanced": ("Vanguard", "Strong attackers backed by dependable defenders."),
     "defense": ("Iron Guard", "Durable defenders buy time for a stronger attacker."),
-    YUGI_DECK_ID: ("Yugi • Set #1", "Yugi’s original 40-card CPU deck from Power of Chaos."),
 }
+DECK_INFO=dict(TRAINING_DECK_INFO)
 
+def refresh_builtin_catalog():
+    entries=read_entries()
+    KAIBA_DECKS.clear()
+    KAIBA_DECKS.update(builtin_decks("kaiba",entries))
+    YUGI_DECKS.clear()
+    YUGI_DECKS.update(builtin_decks("yugi",entries))
+    DECK_INFO.clear()
+    DECK_INFO.update(TRAINING_DECK_INFO)
+    DECK_INFO.update({key:(entry[0],entry[1]) for key,entry in (*KAIBA_DECKS.items(),*YUGI_DECKS.items())})
+    return entries
 
-DECK_INFO.update({key: (entry[0], entry[1]) for key, entry in KAIBA_DECKS.items()})
-
+refresh_builtin_catalog()
 
 def deck_menu():
-    return [{"id": key, "name": name, "description": description, "opponent_allowed": key in DECK_INFO}
-            for key, (name, description) in DECK_INFO.items()] + [
-                {'id': key, 'name': entry['name'], 'description': f"Imported YDKE · {len(entry['main'])} Main / {len(entry['extra'])} Extra / {len(entry['side'])} Side", 'opponent_allowed': True, 'main_count': len(entry['main'])}
-                for key, entry in IMPORTED.items()]
+    entries=refresh_builtin_catalog()
+    return [{"id":key,"name":name,"description":description,"opponent_allowed":True,
+             "folder":entries[key]["folder"] if key in entries else ["Training"],
+             "main_count":len(entries[key]["main"]) if key in entries else 40,
+             "extra_count":len(entries[key]["extra"]) if key in entries else 0}
+            for key,(name,description) in DECK_INFO.items()]+[
+                {"id":key,"name":entry["name"],
+                 "description":f"Imported YDKE · {len(entry['main'])} Main / {len(entry['extra'])} Extra / {len(entry['side'])} Side",
+                 "opponent_allowed":True,"folder":entry.get("folder",[]),"main_count":len(entry["main"]),
+                 "extra_count":len(entry["extra"])}
+                for key,entry in IMPORTED.items()]
 
 
 class PlayableDuel:
@@ -1786,7 +1803,7 @@ class PlayableDuel:
                                extra_tribute_slots=tuple(slot for seat, slot in self.ai_extra_tributes if seat == player))
                 choices = tuple(self.yugi_choice(choice, actions[choice.index], player, view) for choice in choices)
                 profile = self.ai_profiles[player]
-                planning = kind == IDLE and (profile == YUGI_DECK_ID or profile in KAIBA_DECKS)
+                planning = kind == IDLE and (profile in YUGI_DECKS or profile in KAIBA_DECKS)
                 predictions = {} if self.detailed_ai_logs else None
                 plan_intents = {}
                 if self.ai_policies[player] == "beatdown":

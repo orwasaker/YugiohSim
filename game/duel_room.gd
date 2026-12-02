@@ -634,7 +634,17 @@ func receive(message: Dictionary) -> void:
 			surrender_requested = false
 			close_prompt_window()
 			effects.sfx.stop_all()
+			var selected_deck_ids: Array = []
+			for seat_index in range(2):
+				var old_index: int = deck_indices[seat_index]
+				selected_deck_ids.append(str(deck_options[old_index].id) if old_index >= 0 and old_index < deck_options.size() else "")
 			deck_options = message.decks
+			for seat_index in range(2):
+				deck_indices[seat_index] = clampi(deck_indices[seat_index], 0, maxi(0, deck_options.size()-1))
+				for item_index in range(deck_options.size()):
+					if str(deck_options[item_index].id) == selected_deck_ids[seat_index]:
+						deck_indices[seat_index] = item_index
+						break
 			if message.has("imported_id"):
 				for index in range(deck_options.size()):
 					if deck_options[index].id == message.imported_id:
@@ -3446,25 +3456,32 @@ func render_menu() -> void:
 		seat.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var section := padded_column(seat, 19, 18, 12)
 		label_item(section, "YOUR DECK" if index == 0 else "OPPONENT DECK", 13, GOLD)
-		var picker := OptionButton.new()
+		var picker := MenuButton.new()
 		style_button(picker)
-		picker.custom_minimum_size.y = 46
-		for deck_index in range(deck_options.size()):
-			var deck: Dictionary = deck_options[deck_index]
-			if index == 0 or bool(deck.opponent_allowed):
-				picker.add_item(str(deck.name), deck_index)
-		picker.select(picker.get_item_index(deck_indices[index]))
+		picker.custom_minimum_size = Vector2(285, 46)
+		picker.clip_text = true
+		picker.text = str(deck_options[deck_indices[index]].name) + "  ▾"
 		section.add_child(picker)
 		ui_buttons["deck:%d" % index] = picker
 		var summary := label_item(section, str(deck_options[deck_indices[index]].description), 16, IVORY)
 		summary.custom_minimum_size = Vector2(285, 47)
 		summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		var count_label := label_item(section, "%d cards" % int(deck_options[deck_indices[index]].get("main_count", 40)), 14, MUTED)
-		picker.item_selected.connect(func(item: int):
-			var deck_index := picker.get_item_id(item)
+		var count_label := label_item(section, deck_count_text(deck_options[deck_indices[index]]), 14, MUTED)
+		var root_popup := picker.get_popup()
+		var choose := func(deck_index: int):
+			if deck_index < 0 or deck_index >= deck_options.size():
+				return
 			deck_indices[index] = deck_index
+			picker.text = str(deck_options[deck_index].name) + "  ▾"
 			summary.text = str(deck_options[deck_index].description)
-			count_label.text = "%d cards" % int(deck_options[deck_index].get("main_count", 40)))
+			count_label.text = deck_count_text(deck_options[deck_index])
+			root_popup.hide()
+		var available: Array = []
+		for deck_index in range(deck_options.size()):
+			if index == 0 or bool(deck_options[deck_index].opponent_allowed):
+				available.append(deck_index)
+		fill_deck_popup(root_popup, available, 0, choose)
+
 	var footer := row(content, 16)
 	button_item(footer, "Import Deck (YDKE)", show_ydke_import)
 	button_item(footer, "Card Artwork", show_artwork_menu)
@@ -3476,6 +3493,48 @@ func render_menu() -> void:
 			"opponent": deck_options[deck_indices[1]].id}), true)
 	launch.custom_minimum_size = Vector2(172, 48)
 	ui_buttons["start"] = launch
+
+
+func deck_count_text(deck: Dictionary) -> String:
+	var main := int(deck.get("main_count", 40))
+	var extra := int(deck.get("extra_count", 0))
+	return "%d Main / %d Extra" % [main, extra] if extra > 0 else "%d cards" % main
+
+
+func fill_deck_popup(popup: PopupMenu, indices: Array, depth: int, choose: Callable) -> void:
+	# Native submenus keep ancestor menus open during navigation.
+	popup.id_pressed.connect(choose)
+	var groups: Dictionary = {}
+	var leaves: Array = []
+	for deck_index in indices:
+		var deck: Dictionary = deck_options[int(deck_index)]
+		var folders: Array = deck.get("folder", [])
+		if depth >= folders.size():
+			leaves.append(deck_index)
+		else:
+			var folder := str(folders[depth])
+			if not groups.has(folder):
+				groups[folder] = []
+			groups[folder].append(deck_index)
+	var folder_names := groups.keys()
+	folder_names.sort()
+	var group_index := 0
+	for folder in folder_names:
+		var submenu := PopupMenu.new()
+		submenu.name = "DeckFolder%d" % group_index
+		group_index += 1
+		popup.add_child(submenu)
+		fill_deck_popup(submenu, groups[folder], depth + 1, choose)
+		popup.add_submenu_item(str(folder), str(submenu.name), 100000+group_index)
+	if not folder_names.is_empty() and not leaves.is_empty():
+		popup.add_separator()
+	for deck_index in leaves:
+		var deck: Dictionary = deck_options[int(deck_index)]
+		var label := str(deck.name)
+		var folders: Array = deck.get("folder", [])
+		if not folders.is_empty():
+			label = label.trim_prefix(str(folders.back()) + " • ")
+		popup.add_item(label, int(deck_index))
 
 
 func show_artwork_menu() -> void:

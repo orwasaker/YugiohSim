@@ -84,6 +84,7 @@ def serve(stream, core, resources, token, test_seed):
                     if duel:
                         duel.close()
                         duel = None
+                    load_library(resources)
                     response = {"type": "menu", "decks": deck_menu()}
                 elif duel and command == "act":
                     response = duel.act(request.get("prompt"), request.get("action"), request.get("slots"))

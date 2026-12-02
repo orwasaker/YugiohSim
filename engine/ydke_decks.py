@@ -7,6 +7,9 @@ import struct
 import uuid
 from collections import Counter
 from pathlib import Path
+import logging
+import re
+from .deck_storage import DECK_ROOT, read_entries, save_entry
 
 LIBRARY_PATH = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "YugiohSim" / "imported_decks.json"
 IMPORTED = {}
@@ -49,22 +52,33 @@ def validate_deck(sections, resources):
     if errors:
         raise ValueError("; ".join(errors[:12]) + (f"; and {len(errors)-12} more" if len(errors)>12 else ""))
 
-def load_library(resources):
-    IMPORTED.clear()
-    if not LIBRARY_PATH.exists():
-        return
+def migrate_legacy_library():
+    """Migrate old imports once, leaving the original file as a backup."""
+    marker=DECK_ROOT/".legacy_imports_migrated"
+    if marker.exists() or not LIBRARY_PATH.exists():return
     try:
-        entries = json.loads(LIBRARY_PATH.read_text(encoding="utf-8"))
-        for key, entry in entries.items():
-            try:
-                if not key.startswith("ydke_"):
-                    continue
-                validate_deck([entry[k] for k in ("main", "extra", "side")], resources)
-                IMPORTED[key] = entry
-            except (ValueError, KeyError, TypeError):
-                continue
-    except (OSError, ValueError, AttributeError):
-        return
+        entries=json.loads(LIBRARY_PATH.read_text(encoding="utf-8"))
+        if not isinstance(entries,dict):raise ValueError("Invalid old library")
+        existing=read_entries(DECK_ROOT)
+        for key,entry in entries.items():
+            if not isinstance(key,str) or not re.fullmatch(r"ydke_[a-fA-F0-9]+",key) or not isinstance(entry,dict):continue
+            if key in existing:continue
+            save_entry(DECK_ROOT/(key+".json"),{**entry,"id":key,"kind":"imported"})
+        DECK_ROOT.mkdir(parents=True,exist_ok=True)
+        marker.touch()
+    except (OSError,ValueError,TypeError) as exc:
+        logging.warning("Legacy deck migration not completed: %s",exc)
+
+def load_library(resources):
+    migrate_legacy_library()
+    IMPORTED.clear()
+    for key,entry in read_entries(DECK_ROOT).items():
+        if entry["kind"]!="imported":continue
+        try:
+            validate_deck([entry[k] for k in ("main","extra","side")],resources)
+            IMPORTED[key]=entry
+        except (ValueError,KeyError,TypeError) as exc:
+            logging.warning("Skipping imported deck %s: %s",key,exc)
 
 def import_deck(name, link, resources):
     if not isinstance(name, str) or not isinstance(link, str):
@@ -76,24 +90,11 @@ def import_deck(name, link, resources):
     validate_deck(sections, resources)
     key = "ydke_" + uuid.uuid4().hex
     entry = dict(zip(("main", "extra", "side"), sections))
-    entry["name"] = name
-    # Merge with the existing file so a deck temporarily missing local scripts
-    # is not erased when another deck is added.
-    saved = {}
-    if LIBRARY_PATH.exists():
-        try:
-            saved = json.loads(LIBRARY_PATH.read_text(encoding="utf-8"))
-            if not isinstance(saved, dict):
-                raise ValueError("Invalid deck library.")
-        except (OSError, ValueError):
-            raise ValueError("Cannot read the existing imported deck library.") from None
-    saved[key] = entry
+    entry.update(name=name,id=key,kind="imported")
+    safe=re.sub(r'[^\w .-]+','_',name).strip(" .")[:60] or "deck"
     try:
-        LIBRARY_PATH.parent.mkdir(parents=True, exist_ok=True)
-        temp = LIBRARY_PATH.with_suffix(".tmp")
-        temp.write_text(json.dumps(saved, ensure_ascii=False, indent=2), encoding="utf-8")
-        temp.replace(LIBRARY_PATH)
+        save_entry(DECK_ROOT/f"ydke_{safe}_{key[5:]}.json",entry)
     except OSError as error:
         raise ValueError(f"Unable to save imported deck: {error}") from None
-    IMPORTED[key] = entry
+    load_library(resources)
     return key
