@@ -4,7 +4,10 @@ from ai.floodgates import from_view
 from ai.early_rules import (KURIBOH, SPELLBINDING, SIMPLE_HEAL, SIMPLE_BURN, SWORDS,
     DANGEROUS, boosted, enemy_threat, has_out, battle_out, projected_incoming, wall_holds,
     is_flip, flip_removable, FLIP_REMOVAL, target_stat, normal_available, normal_monster,
-    tribute_groups, EXODIA)
+    tribute_groups, EXODIA, WALL_OF_ILLUSION, WABOKU, CARD_DESTRUCTION,
+    POT, CHARITY, REBORN, RAIGEKI, CHANGE, TWO_PRONGED, MIRROR_FORCE, TRAP_HOLE,
+    material_cost, removable, hand_card_value, doomed_pronged_slots, doomed_pronged_targets, spell_ready)
+from itertools import combinations
 
 # Only visible, active continuous conversion effects are considered.
 HEAL_REVERSAL_TRAP = 40633297  # Bad Reaction to Simochi
@@ -91,7 +94,7 @@ def kuriboh_worth(v):
 
 def circle_targetable(m,v):
     return bool(m.card and m.face_up and not m.cannot_attack and not m.effect_target_restricted
-                and m.slot not in v.reserved_removal_slots + v.pronged_reserved_enemy
+                and not pending_removed(v,m)
                 and (m.in_attack or not m.cannot_change_position))
 
 
@@ -112,6 +115,15 @@ def defensive_out(v,target,exclude=(),include_delayed=True):
     if not target.in_attack and not v.opponent_turn:
         return False
     if target.cannot_attack or v.own_battle_protected or v.opposing_attack_declarations_blocked:
+        return True
+    if target.face_up and target.card and not from_view(v).monster_negated:
+        walls = [m for m in v.own if m.card and m.card.code==WALL_OF_ILLUSION and not m.disabled and not m.in_attack]
+        if walls and len(v.own)==1 and len(v.opposing)==1:
+            return True
+        if include_delayed and normal_available(v) and len(v.own)<5 and not v.own and len(v.opposing)==1 and any(c.code==WALL_OF_ILLUSION for c in v.hand):
+            return True
+    r=from_view(v)
+    if WABOKU not in exclude and v.opponent_turn and WABOKU in v.ready_trap_codes and not (r.trap_negated or r.trap_prohibited):
         return True
     if target.card and target.face_up and target.in_attack:
         # A real wall is a defensive alternative, not a way to remove a
@@ -161,6 +173,8 @@ def circle_rank(m,v):
             if (not defender.face_up and not defender.disabled and not from_view(v).monster_negated
                 and defender.card.code in FLIP_REMOVAL and flip_removable(defender.card.code,m,v)):
                 return -1
+            if defender.card.code==WALL_OF_ILLUSION and not defender.disabled and not from_view(v).monster_negated:
+                return -1
             destroyed=m.card.attack>=stat if defender.in_attack else m.card.attack>stat
             if destroyed and not defender.battle_protection and m.slot not in defender.protected_against:
                 if max(card.attack,card.defense)>=1800 or card.attack>=1500:
@@ -180,3 +194,137 @@ def circle_worth(v):
     if any(code==SPELLBINDING and not enemy for enemy,_,_,code in v.chain_sources):
         return False
     return max((circle_rank(m,v) for m in v.opposing),default=-1)>0
+
+
+def pending_removed(v,m):
+    """Public chain commitments, never infer hidden targets."""
+    if m.slot in v.reserved_removal_slots+v.pronged_reserved_enemy:
+        return True
+    return any(not enemy and ((code==RAIGEKI and not m.effect_protection) or
+               (code==MIRROR_FORCE and m.face_up and m.in_attack and not m.effect_protection))
+               for enemy,_,_,code in v.chain_sources)
+
+
+def pronged_exchange(v):
+    """Rank complete two-for-one exchanges. Unknown sets alone do not
+    justify consuming an established wall; doomed materials are free."""
+    if v.pronged_unconfirmed:
+        return ()
+    own=tuple(m for m in v.own if m.slot not in v.pronged_reserved_own and not m.effect_target_restricted and not m.effect_protection)
+    enemies=tuple(m for m in v.opposing if removable(m) and not pending_removed(v,m))
+    doomed=set(doomed_pronged_slots(v))
+    if len(own)<2 or not enemies:
+        return ()
+    incoming=projected_incoming(v)
+    options=[]
+    for group in combinations(own,2):
+        slots={m.slot for m in group}
+        free=slots<=doomed
+        reduced=replace(v,own=tuple(m for m in v.own if m.slot not in slots))
+        cost=sum(material_cost(m,v) for m in group)
+        for target in enemies:
+            after=projected_incoming(reduced,excluded=(target.slot,))
+            emergency=incoming>=v.life and after<v.life
+            lethal=False
+            if not v.opponent_turn and v.battle_available:
+                from ai.decks.yugi_set1 import clear_lethal
+                lethal=(not clear_lethal(v,v.opposing) and
+                        clear_lethal(reduced,tuple(m for m in v.opposing if m.slot!=target.slot)))
+            if not free and not emergency and not lethal:
+                if target.card is None or not target.face_up:
+                    continue
+                # Never consume a wall to remove an attacker it already
+                # holds back, even if other face-down monsters are present.
+                if any(m.card and not m.in_attack and
+                       (m.card if m.face_up else boosted(m.card,v)).defense>=target.card.attack
+                       for m in group):
+                    continue
+                if after>incoming or after>=v.life or defensive_out(v,target,exclude=(TWO_PRONGED,),include_delayed=True):
+                    continue
+                if v.opponent_turn and not target.in_attack and not v.battle_active:
+                    continue
+            score=(100000 if free else 20000 if lethal else 10000 if emergency else 1000)-cost+ (target_stat(target) or 0)/100
+            options.append((score,tuple(sorted(slots)),target))
+    return tuple(sorted(options,key=lambda x:(-x[0],x[1],x[2].slot)))
+
+
+def card_destruction_value(v,choice):
+    hand=list(v.hand)
+    if choice.origin_zone==2 or (choice.origin_zone==0 and any(c.code==CARD_DESTRUCTION for c in hand)):
+        i=next((i for i,c in enumerate(hand) if c.code==CARD_DESTRUCTION),None)
+        if i is not None: hand.pop(i)
+    count=len(hand)
+    if v.deck_count<count:
+        return -10000
+    if v.opposing_deck_count<v.opposing_hand_count:
+        return 1250
+    if not count or v.deck_count==count:
+        return -10000
+    if v.exodia_possible and any(c.code in EXODIA for c in hand):
+        return -10000
+    valuable={POT,CHARITY,RAIGEKI,CHANGE,REBORN,MIRROR_FORCE,TRAP_HOLE,WABOKU,SWORDS,SPELLBINDING}
+    # Reconsider after playing useful resources; never discard these
+    # merely to fish for an upgrade.
+    if any(c.code in valuable for c in hand):
+        return -10000
+    values=[]
+    revive=spell_ready(REBORN,v)
+    for c in hand:
+        value=hand_card_value(c,v)
+        if c.level>4 and normal_monster(c,v) and not (tribute_groups(c,v) or tribute_groups(c,v,defensive=True)):
+            value=min(value,16)
+            if revive and c.attack>=2000: value-=8
+        values.append(value)
+    useful=sum(value>=40 for value in values)
+    average=sum(values)/count
+    if count<2 or useful>=2 or average>=38:
+        return -10000
+    # Below ordinary development/setting priority, so a good normal
+    # summon or Trap is used first; empty enemy hand improves the trade.
+    return 40+min(12,count*2)+(3 if not v.opposing_hand_count else -min(5,v.opposing_hand_count)) if average<32 else -10000
+
+
+def waboku_worth(v):
+    if v.own_battle_protected or any(not enemy and code==WABOKU for enemy,_,_,code in v.chain_sources):
+        return False
+    if v.opponent_turn:
+        if not v.battle_active:
+            return False
+        attacker=next((m for m in v.opposing if m.slot==v.incoming_attacker_slot),None)
+        defender=next((m for m in v.own if m.slot==v.incoming_target_slot),None)
+        future=tuple(m for m in remaining_enemy(v) if not pending_removed(v,m))
+        if attacker and pending_removed(v,attacker): attacker=None
+        damage=incoming_damage(v) if attacker else 0
+        row=list(v.own)
+        protect=False
+        if attacker and attacker.card and defender and defender.card:
+            card=defender.card if defender.face_up else boosted(defender.card,v)
+            lost=(attacker.card.attack>=card.attack if defender.in_attack else attacker.card.attack>card.defense)
+            if lost and not defender.battle_protection and attacker.slot not in defender.protected_against:
+                live=not defender.disabled and not from_view(v).monster_negated
+                expendable_flip=not defender.face_up and live and defender.card.code in FLIP_REMOVAL and flip_removable(defender.card.code,attacker,v)
+                protect=not expendable_flip and (max(card.attack,card.defense)>=1500 or live and card.code==WALL_OF_ILLUSION)
+                row.remove(defender)
+        from ai.predictive import battle_rollout, ready_slots
+        later=battle_rollout(future,tuple(row),v.opposing_life,max(0,v.life-damage),ready_slots(future))
+        total=damage+max(0,max(0,v.life-damage)-later.enemy_life)
+        future_loss=any(m.card and max(m.card.attack,m.card.defense)>=1800 and
+                        all(n.slot!=m.slot for n in later.opp) for m in row)
+        return protect or future_loss or total>=v.life or total>=2000 or (v.life<=4000 and total>=1000)
+    # Own turn: only spend protection when the actual battle or a legal
+    # future attack sequence is improved by it.
+    if not (v.battle_available or v.battle_active):
+        return False
+    from ai.predictive import initial, projected_battle, battle_reward, attack_step
+    s=initial(v)
+    if v.own_attacker_slot is not None and v.battle_active:
+        a=next((m for m in s.own if m.slot==v.own_attacker_slot),None)
+        t=next((m for m in s.opp if m.slot==v.own_attack_target_slot),None)
+        if a and a.card and t and t.card:
+            before=attack_step(s.own,s.opp,s.life,s.enemy_life,a,t)
+            after=attack_step(s.own,s.opp,s.life,s.enemy_life,a,t,protect_own=True)
+            return before.life<=0<after.life or (battle_reward(after,s.life,s.enemy_life)-battle_reward(before,s.life,s.enemy_life)>=1.0)
+    before=projected_battle(s,rule_trades=True)
+    after=projected_battle(replace(s,own_battle_protected=True),rule_trades=True)
+    return after.enemy_life<=0<before.enemy_life or (after.moves and
+        battle_reward(after,s.life,s.enemy_life)-battle_reward(before,s.life,s.enemy_life)>=1.5)

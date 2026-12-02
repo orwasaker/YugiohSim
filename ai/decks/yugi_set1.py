@@ -4,7 +4,7 @@ from ai.observation import Monster
 from ai.decks.beatdown import score_choices as combat_scores, ScoredChoice
 from ai.early_rules import *
 from ai.early_fusion import POLY, fusion_options, fusion_intent, supplied_fusion
-from ai.early_defense import simple_lp_value, kuriboh_worth, circle_worth, circle_rank, defensive_out
+from ai.early_defense import simple_lp_value, kuriboh_worth, circle_worth, circle_rank, defensive_out, pronged_exchange, card_destruction_value, waboku_worth, pending_removed
 from ai.predictive import initial, projected_battle, battle_restricted, battle_choice_values, harmful_borrowed_flip
 
 
@@ -46,6 +46,8 @@ def revive_rank(c, v):
     card = boosted(c, v)
     followup = tribute_followup(v, c)
     fusion = supplied_fusion(v,c) if v.extra_cards else ()
+    if c.code == WALL_OF_ILLUSION and enemy_threat(v) and not wall_holds(v) and not from_view(v).monster_negated:
+        return 145 + card.defense/100
     if is_flip(c, v) or c.code == KURIBOH:
         return 500 if fusion else 110 if followup else -1
     if fusion:
@@ -132,34 +134,7 @@ def raigeki_worth(v):
 
 
 def pronged_targets(v):
-    if v.pronged_unconfirmed:
-        return ()
-    doomed=doomed_pronged_targets(v)
-    if doomed:
-        return doomed
-    v = replace(v, own=tuple(m for m in v.own if m.slot not in v.pronged_reserved_own),
-                opposing=tuple(m for m in v.opposing if m.slot not in v.pronged_reserved_enemy))
-    if len(v.own) < 2:
-        return ()
-    incoming = projected_incoming(v)
-    # Sacrificing two blockers can itself open a lethal attack. Evaluate
-    # the cost as part of the survival check, not just the removed enemy.
-    materials = min(combinations(v.own, 2), key=lambda group: sum(material_cost(m, v) for m in group))
-    reduced = replace(v, own=tuple(m for m in v.own if m not in materials))
-    result = []
-    for m in v.opposing:
-        if not removable(m):
-            continue
-        after = projected_incoming(reduced, excluded=(m.slot,))
-        emergency = v.opponent_turn and incoming >= v.life and after < v.life
-        # An attack lock is a defensive alternative, not a way to clear
-        # an obstructing monster for a real lethal attack.
-        lethal_clear = (not v.opponent_turn and clear_lethal(reduced,tuple(t for t in v.opposing if t!=m))
-                        and not clear_lethal(v,v.opposing))
-        if emergency or lethal_clear or (not defensive_out(v,m,exclude=(TWO_PRONGED,),include_delayed=True)
-                and not (incoming < v.life <= after)):
-            result.append(m)
-    return tuple(result)
+    return tuple(dict.fromkeys(target for _,_,target in pronged_exchange(v)))
 
 
 def summon_policy(c, v, choices, base, battle, plan_intents):
@@ -275,6 +250,8 @@ def summon_policy(c, v, choices, base, battle, plan_intents):
     card = boosted(card, v)
     threat = enemy_threat(v)
     if a == "set_monster":
+        if card.code==WALL_OF_ILLUSION and threat and not from_view(v).monster_negated:
+            return 175+card.defense/100+(20 if any(m.card and m.card.level>4 and m.face_up for m in v.opposing) else 0)
         if threat and card.defense >= threat:
             return 180 + card.defense / 100
         return 90 + max(-20, min(30, base)) + card.defense / 300
@@ -310,6 +287,10 @@ def score_choices(v, choices, plan_intents=None):
                 score, reason = ((1200 if code == POT else 1190) if v.deck_count >= (2 if code == POT else 3) else -10000), "draw_first"
             elif code in SIMPLE_HEAL or code in SIMPLE_BURN:
                 score, reason = simple_lp_value(code,v), "immediate_lp_effect"
+            elif code == CARD_DESTRUCTION:
+                score, reason = card_destruction_value(v,c), "refresh_weak_hand"
+            elif code == WABOKU:
+                score, reason = (820 if waboku_worth(v) else -10000), "protect_full_battle_phase"
             elif code == KURIBOH:
                 score, reason = (1100 if kuriboh_worth(v) else -10000), "kuriboh_damage_timing"
             elif code == SPELLBINDING:
@@ -359,8 +340,8 @@ def score_choices(v, choices, plan_intents=None):
                     score,reason=510,"anti_spell_lp_preparation"
                 else:
                     score, reason = ((500 if code in (POT, CHARITY) else 300) + delayed if delayed > 0 else -10000), "anti_spell_preparation"
-            elif code in (TRAP_HOLE, TWO_PRONGED, MIRROR_FORCE,SPELLBINDING):
-                score, reason = ({TRAP_HOLE:75,TWO_PRONGED:55,MIRROR_FORCE:85,SPELLBINDING:70}[code] if not from_view(v).trap_negated else -10000), "prepare_trap"
+            elif code in (TRAP_HOLE, TWO_PRONGED, MIRROR_FORCE,SPELLBINDING,WABOKU):
+                score, reason = ({TRAP_HOLE:75,TWO_PRONGED:55,MIRROR_FORCE:85,SPELLBINDING:70,WABOKU:65}[code] if not from_view(v).trap_negated else -10000), "prepare_trap"
             else:
                 score = -10000
         elif a in ("normal_summon", "set_monster") and card:
@@ -392,12 +373,14 @@ def score_choices(v, choices, plan_intents=None):
                           any(flip_removable(card.code,t,v) for t in v.opposing))
                 useful = useful and not from_view(v).monster_negated and not m.disabled
                 score, reason = (550 if useful else -10000), "flip_only_with_opposing_target"
+            elif m and not m.in_attack and card.code==WALL_OF_ILLUSION and enemy_threat(v)>card.attack:
+                score,reason=-10000,"retain_repeatable_battle_wall"
             elif score > 0:
                 score += 100
         elif a == "grave_target" and card and v.effect_code == REBORN:
             score, reason = revive_rank(card, v), "revival_target"
         elif a in ("summon_attack", "summon_defense") and card and v.effect_code == REBORN:
-            prefer_defense = is_flip(card, v) or card.code == KURIBOH or (enemy_threat(v) > boosted(card, v).attack and
+            prefer_defense = is_flip(card, v) or card.code in (KURIBOH,WALL_OF_ILLUSION) or (enemy_threat(v) > boosted(card, v).attack and
                 boosted(card, v).defense >= enemy_threat(v) and not any(beats(boosted(card, v).attack, t) for t in v.opposing))
             score, reason = (100 if (a == "summon_defense") == prefer_defense else 0), "revival_position"
         elif a in ("effect_target", "select_toggle") and c.target_zone in (8,256) and v.effect_code in BACKROW_FLIPS:
@@ -409,10 +392,12 @@ def score_choices(v, choices, plan_intents=None):
             elif v.effect_code == CHANGE:
                 score, reason = (control_rank(target, v) if target and c.opposing_target else -10000), "control_target"
             elif v.effect_code == TWO_PRONGED:
-                good = target in pronged_targets(v)
-                score, reason = ((1000 if good else 0) + (target_stat(target) or 0) / 100 if target and c.opposing_target else -10000), "pronged_target"
+                options=pronged_exchange(v)
+                score, reason = (max((s for s,_,t in options if t==target),default=-10000) if target and c.opposing_target else -10000), "pronged_target"
                 if not c.opposing_target and target:
                     score = -material_cost(target,v)
+                    if options and c.slot in options[0][1]:
+                        score += 10000
                     if c.slot in doomed_pronged_slots(v):
                         score += 100000
                 if c.slot in (v.pronged_reserved_enemy if c.opposing_target else v.pronged_reserved_own):
@@ -432,6 +417,9 @@ def score_choices(v, choices, plan_intents=None):
         elif a in ("tribute_group", "effect_group"):
             score, reason = -sum(material_cost(m, v) for m in v.own if m.slot in c.slots), "least_cost_materials"
             if v.effect_code == TWO_PRONGED and a == "effect_group":
+                options=pronged_exchange(v)
+                if options and set(c.slots)==set(options[0][1]):
+                    score += 10000
                 score += 100000*len(set(c.slots).intersection(doomed_pronged_slots(v)))
                 if set(c.slots).intersection(v.pronged_reserved_own):
                     score, reason = -100000, "avoid_already_targeted_materials"

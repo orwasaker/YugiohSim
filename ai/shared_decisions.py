@@ -260,10 +260,33 @@ def _prepare_attack_positions(v,result):
                               "prepare_profitable_attack_before_battle")
 
 
+def _pronged_exchange_guard(v,result):
+    from ai.early_defense import pronged_exchange, pending_removed
+    options=None
+    for i,item in enumerate(result):
+        c=item.choice
+        code=c.card.code if c.card else c.source_code
+        if c.action in ("activate","chain") and code==TWO_PRONGED:
+            if options is None: options=pronged_exchange(v)
+            if not options:
+                result[i]=_with_score(item,min(item.score,-10000),"avoid_unprofitable_two_for_one")
+        elif v.effect_code==TWO_PRONGED and c.action in ("effect_target","select_toggle","effect_group"):
+            if options is None: options=pronged_exchange(v)
+            if not options: continue
+            _,slots,target=options[0]
+            if c.action=="effect_group" and set(c.slots)==set(slots) or (c.target_zone==4 and (
+                    c.opposing_target and c.slot==target.slot or not c.opposing_target and c.slot in slots)):
+                result[i]=_with_score(item,max(item.score,200000),"preferred_complete_exchange")
+        elif c.action=="chain" and code==18807108 and v.opposing and all(pending_removed(v,m) for m in v.opposing if m.face_up and m.in_attack):
+            if any(m.face_up and m.in_attack for m in v.opposing):
+                result[i]=_with_score(item,min(item.score,-10000),"avoid_redundant_attack_lock")
+
+
 def apply_shared_preferences(v,ranked):
     result=list(ranked)
     _save_raigeki(v,result)
     _chain_doomed_materials(v,result)
+    _pronged_exchange_guard(v,result)
     _prefer_unspent_targets(v,result)
     _defensive_sets(v,result)
     _limit_pronged_sets(v,result)

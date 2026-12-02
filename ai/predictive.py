@@ -291,7 +291,7 @@ def change_life(s, life=None, enemy_life=None):
                    own=morph_adjust(s.own,False,morphs,s.life,s.enemy_life,life,enemy_life),
                    opp=morph_adjust(s.opp,True,morphs,s.life,s.enemy_life,life,enemy_life))
 
-def attack_step(own, opp, life, enemy_life, attacker, target, morphs=()):
+def attack_step(own, opp, life, enemy_life, attacker, target, morphs=(), protect_own=False):
     """Public-info, ordinary single attack. Never a native response."""
     old_life,old_enemy=life,enemy_life
     atk = stat(attacker, True)
@@ -318,8 +318,12 @@ def attack_step(own, opp, life, enemy_life, attacker, target, morphs=()):
         if attacker.slot in target.protected_against or (
                 not target.capabilities_known and target.card and target.card.code == 31305911):
             removed = False
-        if target.slot in attacker.protected_against:
+        if target.slot in attacker.protected_against or attacker.battle_protection or protect_own:
             lost = False
+        if target.battle_protection:
+            removed = False
+        if protect_own:
+            life = old_life
         if removed and target.absorbed_card>=0:
             weakened=lose_absorbed_card(target)
             opp=tuple(weakened if m==target else m for m in opp)
@@ -336,6 +340,12 @@ def attack_step(own, opp, life, enemy_life, attacker, target, morphs=()):
         if lost:
             own = remove(own, attacker)
             gain -= combat_value(attacker)
+        # Wall of Illusion returns a surviving attacker after damage
+        # calculation even if the Wall itself was destroyed. It is not
+        # a FLIP effect and Waboku cannot prevent the return.
+        if target.card and target.card.code==13945283 and not target.disabled and any(m.slot==attacker.slot for m in own):
+            own=tuple(m for m in own if m.slot!=attacker.slot)
+            gain-=combat_value(attacker)*(.85 if attacker.card and attacker.card.level>4 else .6)
     if morphs:
         own=morph_adjust(own,False,morphs,old_life,old_enemy,life,enemy_life)
         opp=morph_adjust(opp,True,morphs,old_life,old_enemy,life,enemy_life)
@@ -401,7 +411,7 @@ def equal_trade_worthwhile(attacker,target,own,opp,step,result,life,enemy_life,p
 
 
 @lru_cache(maxsize=16384)
-def battle_rollout(own, opp, life, enemy_life, ready, morphs=(), deck=None, attack_cost=0, trade_policy=None):
+def battle_rollout(own, opp, life, enemy_life, ready, morphs=(), deck=None, attack_cost=0, trade_policy=None, protect_own=False):
     """Search attack order, target order and stopping, with each slot used once.
 
     Five monster zones bound the depth. Memoization merges equivalent attack
@@ -419,7 +429,7 @@ def battle_rollout(own, opp, life, enemy_life, ready, morphs=(), deck=None, atta
         for target in possible_targets(attacker, opp):
             if unknown_set(target) and stat(attacker,True)<=PROBE_THRESHOLD:
                 continue
-            step = attack_step(own, opp, life, enemy_life, attacker, target,morphs)
+            step = attack_step(own, opp, life, enemy_life, attacker, target,morphs,protect_own)
             if step.life <= 0:
                 continue
             if step.own == own and step.opp == opp and step.life == life and step.enemy_life == enemy_life:
@@ -430,7 +440,7 @@ def battle_rollout(own, opp, life, enemy_life, ready, morphs=(), deck=None, atta
                 result=step
             else:
                 rest = battle_rollout(step.own, step.opp, step.life, step.enemy_life,
-                                      tuple(i for i in ready if i != attacker.slot),morphs,left,attack_cost,trade_policy)
+                                      tuple(i for i in ready if i != attacker.slot),morphs,left,attack_cost,trade_policy,protect_own)
                 result = replace(rest, gain=step.gain+rest.gain, moves=step.moves+rest.moves)
             if trade_policy is not None and not equal_trade_worthwhile(attacker,target,own,opp,step,result,life,enemy_life,trade_policy):
                 continue
@@ -460,7 +470,7 @@ def projected_battle(s, rule_trades=False):
     if battle_restricted(s):
         return BattleResult(s.own,s.opp,s.life,s.enemy_life)
     policy = (s.temporary,s.types) if rule_trades else None
-    return battle_rollout(s.own,s.opp,s.life,s.enemy_life,ready_slots(s.own),morph_targets(s),s.deck,attack_cost(s),policy)
+    return battle_rollout(s.own,s.opp,s.life,s.enemy_life,ready_slots(s.own),morph_targets(s),s.deck,attack_cost(s),policy,s.own_battle_protected)
 
 def battle_gain(attackers, defenders, life, enemy_life):
     result = battle_rollout(attackers, defenders, life, enemy_life, ready_slots(attackers))
@@ -588,12 +598,12 @@ def battle_choice_values(view, choices, rule_trades=False):
             if unknown_set(target) and stat(attacker,True)<=PROBE_THRESHOLD:
                 scores.append(-1000.0)
                 continue
-            step=attack_step(s.own,s.opp,s.life,s.enemy_life,attacker,target,morph_targets(s))
+            step=attack_step(s.own,s.opp,s.life,s.enemy_life,attacker,target,morph_targets(s),s.own_battle_protected)
             if interrupts_battle(target):
                 result=step
             else:
                 rest=battle_rollout(step.own,step.opp,step.life,step.enemy_life,
-                                    tuple(i for i in ready if i!=attacker.slot),morph_targets(s),s.deck-paid,cost,trade_policy)
+                                    tuple(i for i in ready if i!=attacker.slot),morph_targets(s),s.deck-paid,cost,trade_policy,s.own_battle_protected)
                 result=replace(rest,gain=step.gain+rest.gain,moves=step.moves+rest.moves)
             if trade_policy is not None and not equal_trade_worthwhile(attacker,target,s.own,s.opp,step,result,s.life,s.enemy_life,trade_policy):
                 scores.append(-1000.0)

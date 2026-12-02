@@ -7,7 +7,7 @@ from ai.floodgates import from_view, card_activation_state, delayed_spell_value
 
 HANE_HANE = 7089711
 TRAP_MASTER = 46461247
-RULE_PILOTS = frozenset({"yugi_cpu01", "yugi_cpu02", "yugi_cpu03", "yugi_cpu04", "yugi_cpuj", "yugi_cpujj"})
+RULE_PILOTS = frozenset({"yugi_cpu01", "yugi_cpu02", "yugi_cpu03", "yugi_cpu04", "yugi_cpuj", "yugi_cpujj", "yugi_cpuk"})
 REAPER = 33066139
 BACKROW_FLIPS = frozenset({TRAP_MASTER, REAPER})
 KURIBOH = 40640057
@@ -16,6 +16,9 @@ SIMPLE_HEAL = {84257639:1000}
 SIMPLE_BURN = {73134081:600, 19523799:800, 46130346:500, 76103675:200}
 from ai.exodia import EXODIA
 MIRROR_FORCE = 44095762
+WALL_OF_ILLUSION = 13945283
+CARD_DESTRUCTION = 72892473
+WABOKU = 12607053
 FLIP_REMOVAL = {BUG, HANE_HANE, 93920745}
 RESET_FLIPS = {34124316, 79106360, 78706415}
 SIMPLE_FIELDS = {
@@ -31,7 +34,7 @@ DANGEROUS = {77585513, 84636823, 64631466, 81480460, 81480461,
 SPECIAL = 0x40 | 0x80 | 0x2000 | 0x800000 | 0x4000000 | 0x2000000
 VOLUNTARY = {"end_phase", "battle_phase", "main_phase_2", "pass_chain", "no", "cancel_selection"}
 SPELL_VALUES = {POT:100, CHARITY:95, REBORN:90, RAIGEKI:95, CHANGE:85, SWORDS:65, YAMI:35,
-                TRAP_HOLE:55, TWO_PRONGED:32, MIRROR_FORCE:80, SPELLBINDING:65, KURIBOH:55,
+                TRAP_HOLE:55, TWO_PRONGED:32, MIRROR_FORCE:80, SPELLBINDING:65, KURIBOH:55, WABOKU:65, CARD_DESTRUCTION:35,
                 **{code:45 for code in SIMPLE_HEAL}, **{code:45 for code in SIMPLE_BURN}}
 
 
@@ -178,6 +181,8 @@ def material_cost(m, v):
         return 25
     if v.exodia_possible and m.card.code in EXODIA:
         return 10000
+    if m.card.code == WALL_OF_ILLUSION and not m.disabled and not from_view(v).monster_negated:
+        return 65
     if is_flip(m.card, v) and m.face_up:
         return 0
     if is_flip(m.card, v) and not from_view(v).monster_negated:
