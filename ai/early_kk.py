@@ -86,8 +86,27 @@ def dark_hole_value(v):
         if m.card and is_flip(m.card,v) and m.face_up:
             return .7
         return combat_value(m)
+    # Unknown set cards cannot be counted as full-value threats merely
+    # because Dark Hole would destroy them. Preserve an effective wall
+    # when the known opposing row cannot overcome it or our other bodies.
+    valuable_losses=tuple(m for m in losses if own_value(m)>1.0)
+    known=tuple(m for m in v.opposing if m.face_up and m.card)
+    attackers=tuple(m for m in known if not m.cannot_attack and
+                    (m.in_attack or not m.cannot_change_position))
+    threat=max((m.card.attack for m in attackers),default=0)
+    def current_card(m):
+        return m.card if m.face_up else boosted(m.card,v)
+    walls=tuple(m for m in valuable_losses if m.card and not m.in_attack and
+                current_card(m).defense>=threat)
+    exposed=any(m.card and m.in_attack and m.card.attack<threat and not m.battle_protection
+                for m in v.own)
+    dangerous=any(m.card.code in DANGEROUS and not m.disabled and not from_view(v).monster_negated
+                  for m in known if m in victims)
+    if walls and not exposed and not dangerous:
+        return -10000
     cost=sum(own_value(m) for m in losses)
-    gain=sum(combat_value(m) for m in victims)
+    gain=sum(combat_value(m)*(.35 if valuable_losses and (not m.face_up or m.card is None) else 1.0)
+             for m in victims)
     if gain<=cost+1.25 or projected_incoming(after)>projected_incoming(v):
         return -10000
     if losses and offensive_upper_hand(v) and all(m.card and m.card.attack<1700 for m in victims):

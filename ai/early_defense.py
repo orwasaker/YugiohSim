@@ -178,6 +178,56 @@ def pending_removed(v,m):
                for enemy,_,_,code in v.chain_sources)
 
 
+def _pronged_board_value(m,v):
+    """Value the body that will actually be lost, not just its ATK."""
+    from ai.predictive import combat_value
+    if m.slot in v.stolen_slots:
+        return 0.0
+    if m.card and v.exodia_possible and m.card.code in EXODIA:
+        return 10000.0
+    if m.card and is_flip(m.card,v) and m.face_up:
+        return .7
+    value=combat_value(m if m.face_up or not m.card else replace(m,card=boosted(m.card,v)))
+    if m.card and m.card.code==WALL_OF_ILLUSION and not m.disabled and not from_view(v).monster_negated:
+        value+=.8
+    return value
+
+
+def _pronged_profitable(v,group,target,doomed,incoming,after):
+    """Require a worthwhile exchange even when no other out is available."""
+    from ai.predictive import combat_value
+    if not target.face_up or not target.card:
+        return False
+    dangerous=target.card.code in DANGEROUS and not target.disabled and not from_view(v).monster_negated
+    # A passive defender is not a reason to spend three cards. Live,
+    # dangerous effects are evaluated separately from battle position.
+    if not target.in_attack and not dangerous:
+        return False
+    active_attacker=(target.in_attack and not target.cannot_attack and
+                     not v.own_battle_protected and not v.opposing_attack_declarations_blocked)
+    if not active_attacker and not dangerous:
+        return False
+    material_values=[0.0 if m.slot in doomed else _pronged_board_value(m,v) for m in group]
+    cost=sum(material_values)+1.0  # also expend the Trap itself
+    gain=combat_value(target)+(.6 if target.card.level>4 else 0)+ (1.5 if dangerous else 0)
+    # Discount at most one body actually vulnerable to this attacker.
+    # This is a conservative allowance for a loss we would likely take
+    # anyway, not a claim that every exposed monster is doomed.
+    if active_attacker and (not v.opponent_turn or target.slot not in v.opposing_attacked_slots or
+                            target.slot==v.incoming_attacker_slot):
+        vulnerable=[]
+        for m,value in zip(group,material_values):
+            if not m.card or m.battle_protection or target.slot in m.protected_against:
+                continue
+            card=m.card if m.face_up else boosted(m.card,v)
+            stat=card.attack if m.in_attack else card.defense
+            if target.card.attack>stat:
+                vulnerable.append(value)
+        cost-=.65*max(vulnerable,default=0)
+    gain+=max(0,incoming-after)/max(1000,min(1800,v.life/2))
+    return gain>cost+.25
+
+
 def pronged_exchange(v):
     """Rank complete two-for-one exchanges. Unknown sets alone do not
     justify consuming an established wall; doomed materials are free."""
@@ -214,7 +264,7 @@ def pronged_exchange(v):
                     continue
                 if after>incoming or after>=v.life or defensive_out(v,target,exclude=(TWO_PRONGED,),include_delayed=True):
                     continue
-                if v.opponent_turn and not target.in_attack and not v.battle_active:
+                if not _pronged_profitable(v,group,target,doomed,incoming,after):
                     continue
             score=(100000 if free else 20000 if lethal else 10000 if emergency else 1000)-cost+ (target_stat(target) or 0)/100
             options.append((score,tuple(sorted(slots)),target))
