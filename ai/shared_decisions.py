@@ -260,6 +260,29 @@ def _prepare_attack_positions(v,result):
                               "prepare_profitable_attack_before_battle")
 
 
+def _retained_pronged_plan(v,result):
+    """Keep a single activation's choice consistent through native prompts.
+    Fall back to legal choices if the originally planned target is absent."""
+    if v.pronged_plan_enemy is None or len(v.pronged_plan_own)!=2:
+        return
+    wanted=set(v.pronged_plan_own)-set(v.pronged_selected_own)
+    target=v.pronged_plan_enemy
+    for i,item in enumerate(result):
+        c=item.choice
+        match=False
+        if c.action=="effect_group":
+            match=bool(wanted) and set(c.slots)==wanted
+        elif c.action in ("effect_target","select_toggle","select_card") and c.target_zone==4:
+            match=(c.opposing_target and c.slot==target and target not in v.pronged_selected_enemy or
+                   not c.opposing_target and c.slot in wanted)
+        elif c.action=="select_group":
+            # The engine has already translated the saved board slots
+            # into the native candidate indices for this group prompt.
+            match=bool(c.slots)
+        if match:
+            result[i]=_with_score(item,max(item.score,400000),"retain_pronged_activation_plan")
+
+
 def _pronged_exchange_guard(v,result):
     from ai.early_defense import pronged_exchange, pending_removed
     options=None
@@ -271,8 +294,19 @@ def _pronged_exchange_guard(v,result):
             if not options:
                 result[i]=_with_score(item,min(item.score,-10000),"avoid_unprofitable_two_for_one")
         elif v.effect_code==TWO_PRONGED and c.action in ("effect_target","select_toggle","effect_group"):
+            if v.pronged_plan_enemy is not None:
+                continue
             if options is None: options=pronged_exchange(v)
-            if not options: continue
+            if not options:
+                # A mandatory target prompt may arrive after CHAINING has
+                # replaced the original chain metadata. Prefer the actual
+                # strongest legal enemy rather than equal negative scores.
+                if c.opposing_target and c.target_zone==4:
+                    from ai.early_rules import removable,target_stat
+                    m=next((m for m in v.opposing if m.slot==c.slot),None)
+                    if m and removable(m) and m.slot not in v.pronged_reserved_enemy:
+                        result[i]=_with_score(item,1000+(target_stat(m) or 0)/100,"pronged_legal_target_fallback")
+                continue
             _,slots,target=options[0]
             if c.action=="effect_group" and set(c.slots)==set(slots) or (c.target_zone==4 and (
                     c.opposing_target and c.slot==target.slot or not c.opposing_target and c.slot in slots)):
@@ -396,4 +430,5 @@ def apply_shared_preferences(v,ranked):
     _prepare_normal_summons(v,result)
     _safer_unknown_probe(v,result)
     _kuriboh_policy(v,result)
+    _retained_pronged_plan(v,result)
     return result

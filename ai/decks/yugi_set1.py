@@ -149,7 +149,9 @@ def summon_policy(c, v, choices, base, battle, plan_intents):
             return -10000
         projected = replace(v, own=v.own + (Monster(slot,boosted(card,v),
                               a == "normal_summon",a == "normal_summon"),),normal_available=False)
-        if a == "normal_summon" and can_attack_now(v) and all(m.card for m in v.opposing) and projected_battle(initial(projected), rule_trades=True).enemy_life <= 0:
+        if (a == "normal_summon" and can_attack_now(v) and all(m.card for m in v.opposing)
+                and not clear_lethal(v,v.opposing)
+                and projected_battle(initial(projected), rule_trades=True).enemy_life <= 0):
             return 1050
         if a == "set_monster" and projected_incoming(v) >= v.life and projected_incoming(projected) < v.life:
             return 1

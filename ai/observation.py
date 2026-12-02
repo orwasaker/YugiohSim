@@ -105,6 +105,11 @@ class Observation:
     pronged_reserved_own: tuple[int, ...] = ()
     pronged_reserved_enemy: tuple[int, ...] = ()
     pronged_unconfirmed: bool = False
+    # Saved at activation, not recalculated against a changed chain.
+    pronged_plan_own: tuple[int, ...] = ()
+    pronged_plan_enemy: int | None = None
+    pronged_selected_own: tuple[int, ...] = ()
+    pronged_selected_enemy: tuple[int, ...] = ()
     # Only own information/publicly selected targets, never hidden identity.
     exodia_possible: bool = False
     reserved_removal_slots: tuple[int, ...] = ()

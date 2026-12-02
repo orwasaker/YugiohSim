@@ -12,6 +12,7 @@ from dataclasses import replace
 from ai.decks.early_era import score_choices as score_early, utility
 from ai.early_effects import hand_value
 from ai.early_rules import best_discards, RULE_PILOTS, TWO_PRONGED, FLIP_REMOVAL
+from ai.early_defense import pronged_exchange
 from ai.shared_decisions import apply_shared_preferences
 from ai.exodia import EXODIA, EXODIA_PROFILE, bias_exodia_order
 
@@ -297,6 +298,7 @@ class PlayableDuel:
         self.chain_origins = {}
         self.chain_visual_links = {}
         self.ai_pronged_commitments = {}
+        self.ai_pronged_plans = {}
         self.ai_pronged_selecting = None
         self.ai_removal_targets = set()
         # Known pieces taken out of an AI's own hand by control/exchange.
@@ -928,6 +930,7 @@ class PlayableDuel:
             self.chain_presented = False
             self.chain_visual_links.clear()
             self.ai_pronged_commitments.clear()
+            self.ai_pronged_plans.clear()
             self.ai_pronged_selecting = None
             self.ai_removal_targets.clear()
             self.crush_initial_links.clear()
@@ -1836,6 +1839,10 @@ class PlayableDuel:
                                if face and code in BACKROW_GATES and not (jinzo_live or decree_live and code!=ROYAL_DECREE))
                 commitments = [entry for key,entry in self.ai_pronged_commitments.items()
                                if key[0] == player and (kind in (CHAIN,IDLE,BATTLE) or key != self.ai_pronged_selecting)]
+                current_key=self.ai_pronged_selecting
+                active_plan=(current_key is not None and current_key[0]==player and kind not in (CHAIN,IDLE,BATTLE))
+                pronged_plan=self.ai_pronged_plans.get(current_key,((),None)) if active_plan else ((),None)
+                pronged_selected=self.ai_pronged_commitments.get(current_key,(set(),set())) if active_plan else (set(),set())
                 # Set #4 has exactly one of each piece and no own recovery
                 # from field/GY/banishment to hand. No hidden hand/deck peek.
                 lost_pieces = {c.code for c in self.state.graves[player]} | self.ai_exodia_transferred[player]
@@ -1850,6 +1857,10 @@ class PlayableDuel:
                                pronged_reserved_own=tuple(sorted({slot for entry in commitments for slot in entry[0]})),
                                pronged_reserved_enemy=tuple(sorted({slot for entry in commitments for slot in entry[1]})),
                                pronged_unconfirmed=any(len(entry[0]) != 2 or len(entry[1]) != 1 for entry in commitments),
+                               pronged_plan_own=pronged_plan[0],
+                               pronged_plan_enemy=pronged_plan[1],
+                               pronged_selected_own=tuple(sorted(pronged_selected[0])),
+                               pronged_selected_enemy=tuple(sorted(pronged_selected[1])),
                                active_own_backrow=active_backrows[0],active_opposing_backrow=active_backrows[1],
                                disabled_floodgates=disabled,
                                set_spell_codes=tuple(code for _,code in set_spells),
@@ -2018,6 +2029,14 @@ class PlayableDuel:
             else:
                 best = max(ranked, key=lambda option: (option.score, -(option.choice.slot or 0))).choice
             if self.is_ai(player):
+                raw_best=actions[best.index]
+                if best.action in ("activate","chain") and raw_best.code==TWO_PRONGED and raw_best.origin:
+                    options=pronged_exchange(view)
+                    key=(player,raw_best.origin[2])
+                    self.ai_pronged_plans.pop(key,None)
+                    if options:
+                        _,materials,target=options[0]
+                        self.ai_pronged_plans[key]=(materials,target.slot)
                 if repeat_signature is not None and best.action in ("activate","chain"):
                     self.ai_optional_repeats[repeat_signature,actions[best.index].response]+=1
                 if planning or (self.ai_policies[player] == "current" and profile in RULE_PILOTS and kind == IDLE):
@@ -2064,6 +2083,14 @@ class PlayableDuel:
                 card = grave[target_slot] if 0 <= target_slot < len(grave) else card
         if raw.label == "effect_group":
             slots = tuple(target[2] for target in raw.targets)
+        if raw.label == "select_group" and view.pronged_plan_enemy is not None and raw.targets and all(t[1]==LOCATION_MZONE for t in raw.targets):
+            wanted={(player,LOCATION_MZONE,slot) for slot in view.pronged_plan_own if slot not in view.pronged_selected_own}
+            if view.pronged_plan_enemy not in view.pronged_selected_enemy:
+                wanted.add((1-player,LOCATION_MZONE,view.pronged_plan_enemy))
+            matched=tuple(i for i,t in enumerate(raw.targets) if t in wanted)
+            lo,hi=raw.selection_bounds
+            if lo<=len(matched)<=hi:
+                slots=matched
         if raw.label == "discard_group":
             if self.ai_profiles[player] in RULE_PILOTS and self.ai_policies[player] == "current":
                 slots = best_discards(view, (target[2] for target in raw.targets), raw.selection_count)
@@ -2235,14 +2262,14 @@ class PlayableDuel:
         response = action_response(raw, choice.slots if self.is_ai(player) else slots)
         if choice.action in ("activate", "chain"):
             self.activating_code = raw.code
-            if raw.code == TWO_PRONGED and raw.origin and self.is_ai(player) and self.ai_profiles[player] in RULE_PILOTS:
+            if raw.code == TWO_PRONGED and raw.origin and self.is_ai(player):
                 key = (player, raw.origin[2])
                 self.ai_pronged_commitments[key] = (set(), set())
                 self.ai_pronged_selecting = key
             else:
                 self.ai_pronged_selecting = None
         elif self.ai_pronged_selecting is not None and self.ai_pronged_selecting[0] == player:
-            if choice.action in ("effect_target", "select_toggle", "effect_group", "select_group"):
+            if choice.action in ("effect_target", "select_card", "select_toggle", "effect_group", "select_group"):
                 targets = (tuple(raw.targets[i] for i in choice.slots) if choice.action == "select_group"
                            else raw.targets or ((raw.target,) if raw.target else ()))
                 entry = self.ai_pronged_commitments[self.ai_pronged_selecting]

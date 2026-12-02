@@ -199,17 +199,29 @@ def _pronged_profitable(v,group,target,doomed,incoming,after):
     if not target.face_up or not target.card:
         return False
     dangerous=target.card.code in DANGEROUS and not target.disabled and not from_view(v).monster_negated
-    # A passive defender is not a reason to spend three cards. Live,
-    # dangerous effects are evaluated separately from battle position.
-    if not target.in_attack and not dangerous:
+    # Ordinary exchanges must obey the explicit minimums. A defender
+    # requires three available bodies before paying the two-monster cost.
+    if target.in_attack:
+        if target.card.attack<1600:
+            return False
+    elif len(v.own)<3:
         return False
     active_attacker=(target.in_attack and not target.cannot_attack and
                      not v.own_battle_protected and not v.opposing_attack_declarations_blocked)
-    if not active_attacker and not dangerous:
+    if target.in_attack and not active_attacker and not dangerous:
         return False
     material_values=[0.0 if m.slot in doomed else _pronged_board_value(m,v) for m in group]
     cost=sum(material_values)+1.0  # also expend the Trap itself
     gain=combat_value(target)+(.6 if target.card.level>4 else 0)+ (1.5 if dangerous else 0)
+    if not target.in_attack and not dangerous:
+        # A known wall should be cleared only if we retain a useful
+        # attacker that could exploit the opening but cannot beat it.
+        survivors=tuple(m for m in v.own if m not in group and m.face_up and m.in_attack
+                        and m.card and not m.cannot_attack and m.slot not in v.stolen_slots)
+        if not survivors or any(m.card.attack>target.card.defense for m in survivors):
+            return False
+        if len(v.opposing)==1:
+            gain+=min(1.5,sum(m.card.attack for m in survivors)/1800)
     # Discount at most one body actually vulnerable to this attacker.
     # This is a conservative allowance for a loss we would likely take
     # anyway, not a claim that every exposed monster is doomed.
@@ -256,9 +268,13 @@ def pronged_exchange(v):
             if not free and not emergency and not lethal:
                 if target.card is None or not target.face_up:
                     continue
+                if target.in_attack and target.card.attack<1600:
+                    continue
+                if not target.in_attack and len(own)<3:
+                    continue
                 # Never consume a wall to remove an attacker it already
                 # holds back, even if other face-down monsters are present.
-                if any(m.card and not m.in_attack and
+                if target.in_attack and any(m.card and not m.in_attack and
                        (m.card if m.face_up else boosted(m.card,v)).defense>=target.card.attack
                        for m in group):
                     continue
@@ -267,6 +283,10 @@ def pronged_exchange(v):
                 if not _pronged_profitable(v,group,target,doomed,incoming,after):
                     continue
             score=(100000 if free else 20000 if lethal else 10000 if emergency else 1000)-cost+ (target_stat(target) or 0)/100
+            # Break truly equivalent target ties in favor of the attacker
+            # that has not yet attacked this turn.
+            if v.opponent_turn and target.slot not in v.opposing_attacked_slots:
+                score+=.001
             options.append((score,tuple(sorted(slots)),target))
     return tuple(sorted(options,key=lambda x:(-x[0],x[1],x[2].slot)))
 
