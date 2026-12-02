@@ -370,6 +370,19 @@ def _kk_preferences(v,result):
                 result[i]=_with_score(result[i],min(result[i].score,max(result[j].score for j in raigekis)-.01),"prefer_multi_target_wipe")
 
 
+def _kuriboh_policy(v,result):
+    from ai.early_defense import kuriboh_worth
+    for i,item in enumerate(result):
+        c=item.choice
+        code=c.card.code if c.card else c.source_code
+        if code!=KURIBOH:
+            continue
+        if c.action in ("normal_summon","set_monster"):
+            result[i]=_with_score(item,min(item.score,-10000000),"kuriboh_never_normal_summon_or_set")
+        elif c.action=="chain" and item.score>-100000000 and not card_activation_state(c,v):
+            result[i]=_with_score(item,1100 if kuriboh_worth(v) else -10000,"kuriboh_damage_at_least_1000")
+
+
 def apply_shared_preferences(v,ranked):
     result=list(ranked)
     _save_raigeki(v,result)
@@ -382,4 +395,5 @@ def apply_shared_preferences(v,ranked):
     _prepare_attack_positions(v,result)
     _prepare_normal_summons(v,result)
     _safer_unknown_probe(v,result)
+    _kuriboh_policy(v,result)
     return result

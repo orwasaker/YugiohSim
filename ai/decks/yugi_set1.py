@@ -155,17 +155,7 @@ def summon_policy(c, v, choices, base, battle, plan_intents):
             return 1
         return -10000
     if card.code == KURIBOH:
-        # A normal summon spends the normal placement, so it cannot be
-        # followed by an ordinary tribute summon this turn.
-        slot=free_slot(v)
-        if slot is None:
-            return -10000
-        board=replace(v,own=v.own+(Monster(slot,boosted(card,v),a=="normal_summon",a=="normal_summon"),),normal_available=False)
-        if a=="normal_summon" and can_attack_now(v) and all(m.card for m in v.opposing) and projected_battle(initial(board),rule_trades=True).enemy_life<=0:
-            return 1050
-        if a=="set_monster" and projected_incoming(v)>=v.life and projected_incoming(board)<v.life:
-            return 1
-        return -10000
+        return -10000  # Hand trap only; no voluntary Normal Summon or Set.
     if card.level > 4:
         groups = tribute_groups(card, v, defensive=a == "set_monster")
         if not groups or a == "normal_summon" and is_flip(card, v):

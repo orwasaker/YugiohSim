@@ -58,38 +58,10 @@ def incoming_damage(v):
 
 
 def kuriboh_worth(v):
-    """Use actual native damage when available; save for a worse later hit."""
-    damage = incoming_damage(v)
-    if damage <= 0:
+    """Use Kuriboh on the current hit of at least 1000 battle damage."""
+    if v.own_battle_protected or any(not enemy and code==KURIBOH for enemy,_,_,code in v.chain_sources):
         return False
-    if any(code==KURIBOH and not enemy for enemy,_,_,code in v.chain_sources):
-        return False
-    if damage >= v.life:
-        return True
-    # Project whether the current defender remains after damage; Kuriboh
-    # does not save it from destruction.
-    row = list(v.own)
-    attacker = next((m for m in v.opposing if m.slot==v.incoming_attacker_slot),None)
-    defender = next((m for m in row if m.slot==v.incoming_target_slot),None)
-    if attacker and attacker.card and defender and defender.card:
-        dcard = defender.card if defender.face_up else boosted(defender.card,v)
-        stat = dcard.attack if defender.in_attack else dcard.defense
-        destroyed = attacker.card.attack >= stat if defender.in_attack else attacker.card.attack > stat
-        if destroyed and not defender.battle_protection and attacker.slot not in defender.protected_against:
-            row.remove(defender)
-    future = remaining_enemy(v)
-    # Estimate the largest likely later hit against the surviving board,
-    # including a direct attack after the current defender is removed.
-    later = max((max(0,m.card.attack-min((n.card.attack for n in row if n.in_attack and n.card),default=m.card.attack))
-                 if row else m.card.attack for m in future),default=0)
-    # Multiple later attacks can open the field even when one blocker remains.
-    if future and len(future)>len(row) and row:
-        later = max(later,max(m.card.attack for m in future))
-    if later > damage and later >= v.life-damage:
-        return False  # keep the only damage prevention for the bigger hit
-    if later > damage:
-        return False
-    return damage >= 2000 or (damage >= 1000 and (v.life <= 4000 or damage*3 >= v.life))
+    return incoming_damage(v)>=1000
 
 
 def circle_targetable(m,v):
