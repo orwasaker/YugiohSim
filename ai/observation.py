@@ -112,6 +112,8 @@ class Observation:
     opposing_attacked_slots: tuple[int, ...] = ()
     ready_trap_codes: tuple[int, ...] = ()
     selection_hint: int | None = None
+    damage_step: bool = False
+    battle_damage_resolved: bool = False
 
 
 @dataclass(frozen=True)

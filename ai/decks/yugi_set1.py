@@ -6,6 +6,7 @@ from ai.early_rules import *
 from ai.early_fusion import POLY, fusion_options, fusion_intent, supplied_fusion
 from ai.early_defense import simple_lp_value, kuriboh_worth, circle_worth, circle_rank, defensive_out, pronged_exchange, card_destruction_value, waboku_worth, pending_removed
 from ai.predictive import initial, projected_battle, battle_restricted, battle_choice_values, harmful_borrowed_flip
+from ai.early_kk import dark_hole_value, fissure_value, reinforcement_worth, reinforcement_target_slot
 
 
 def free_slot(v):
@@ -44,7 +45,7 @@ def revive_rank(c, v):
     if v.exodia_possible and c.code in EXODIA:
         return -1
     card = boosted(c, v)
-    followup = tribute_followup(v, c)
+    followup = revival_tribute_followup(v, c)
     fusion = supplied_fusion(v,c) if v.extra_cards else ()
     if c.code == WALL_OF_ILLUSION and enemy_threat(v) and not wall_holds(v) and not from_view(v).monster_negated:
         return 145 + card.defense/100
@@ -297,6 +298,12 @@ def score_choices(v, choices, plan_intents=None):
                 score, reason = (880 if circle_worth(v) else -10000), "spellbinding_threat_lock"
             elif code == RAIGEKI:
                 score, reason = raigeki_worth(v), "raigeki_rule"
+            elif code == DARK_HOLE:
+                score, reason = dark_hole_value(v), "symmetric_wipe_exchange"
+            elif code == FISSURE:
+                score, reason = fissure_value(v), "lowest_attack_removal"
+            elif code == REINFORCEMENTS:
+                score, reason = (890 if reinforcement_worth(v) else -10000), "temporary_combat_boost"
             elif code == POLY:
                 options = fusion_options(v)
                 score, reason = (options[0][0] if options else -10000), "fusion_material_payoff"
@@ -340,8 +347,8 @@ def score_choices(v, choices, plan_intents=None):
                     score,reason=510,"anti_spell_lp_preparation"
                 else:
                     score, reason = ((500 if code in (POT, CHARITY) else 300) + delayed if delayed > 0 else -10000), "anti_spell_preparation"
-            elif code in (TRAP_HOLE, TWO_PRONGED, MIRROR_FORCE,SPELLBINDING,WABOKU):
-                score, reason = ({TRAP_HOLE:75,TWO_PRONGED:55,MIRROR_FORCE:85,SPELLBINDING:70,WABOKU:65}[code] if not from_view(v).trap_negated else -10000), "prepare_trap"
+            elif code in (TRAP_HOLE, TWO_PRONGED, MIRROR_FORCE,SPELLBINDING,WABOKU,REINFORCEMENTS):
+                score, reason = ({TRAP_HOLE:75,TWO_PRONGED:55,MIRROR_FORCE:85,SPELLBINDING:70,WABOKU:65,REINFORCEMENTS:65}[code] if not from_view(v).trap_negated else -10000), "prepare_trap"
             else:
                 score = -10000
         elif a in ("normal_summon", "set_monster") and card:
@@ -387,7 +394,9 @@ def score_choices(v, choices, plan_intents=None):
             score, reason = trap_master_target_rank(c,v), "trap_master_target"
         elif a in ("effect_target", "equip_target", "select_toggle") and c.target_zone == 4:
             target = next((m for m in (v.opposing if c.opposing_target else v.own) if m.slot == c.slot), None)
-            if v.effect_code == SPELLBINDING:
+            if v.effect_code == REINFORCEMENTS:
+                score, reason = (1000 if not c.opposing_target and c.slot==reinforcement_target_slot(v) else -10000), "boost_current_combatant"
+            elif v.effect_code == SPELLBINDING:
                 score, reason = (circle_rank(target,v) if target and c.opposing_target else -10000), "spellbinding_target"
             elif v.effect_code == CHANGE:
                 score, reason = (control_rank(target, v) if target and c.opposing_target else -10000), "control_target"

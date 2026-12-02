@@ -282,6 +282,94 @@ def _pronged_exchange_guard(v,result):
                 result[i]=_with_score(item,min(item.score,-10000),"avoid_redundant_attack_lock")
 
 
+def _prepare_normal_summons(v,result):
+    """Develop inexpensive attackers before battle while on the offensive.
+    Save costly tributes for MP2 when there is an unknown set to probe."""
+    from ai.early_rules import offensive_upper_hand
+    from ai.predictive import initial,battle_restricted,projected_battle
+    if v.opponent_turn or v.main_phase_2 or not v.battle_available or not offensive_upper_hand(v):
+        return
+    bp=[item.score for item in result if item.choice.action=="battle_phase"]
+    if not bp or max(bp)<=0 or battle_restricted(initial(v)):
+        return
+    if all(m.card is not None for m in v.opposing) and projected_battle(initial(v),rule_trades=True).enemy_life<=0:
+        return
+    threshold=max(bp)+1
+    candidates=[]
+    for i,item in enumerate(result):
+        c=item.choice
+        if c.action!="normal_summon" or not c.card or item.score<=0:
+            continue
+        card=boosted(c.card,v)
+        if c.card.level<=4 and card.attack>0 and not is_flip(c.card,v) and c.card.code!=KURIBOH and not(v.exodia_possible and c.card.code in EXODIA):
+            if card.attack<=600 and v.life<=2500:
+                continue
+            candidates.append((i,card))
+        elif c.card.level>4 and not v.stolen_slots and any(m.card is None and not m.face_up for m in v.opposing):
+            # Do not expose an expensive tribute to an unknown FLIP while
+            # the existing attack force can probe it first.
+            result[i]=_with_score(item,min(item.score,max(bp)-.01),"defer_expensive_tribute_until_main2")
+    for i,card in candidates:
+        priority=threshold+card.attack/1000+card.defense/100000
+        result[i]=_with_score(result[i],max(result[i].score,priority),"normal_summon_before_offensive_battle")
+
+
+def _safer_unknown_probe(v,result):
+    # Weakest adequate attacker, not the weakest possible attacker.
+    # Do not override known matchups or direct-attack effects.
+    if not v.opposing or not all(m.card is None and not m.face_up for m in v.opposing):
+        return
+    indices=[i for i,item in enumerate(result) if item.choice.action=="attack" and
+             item.choice.card and not item.choice.direct and item.score>0]
+    if len(indices)<2:
+        return
+    if not any(result[i].choice.card.attack>=1600 for i in indices):
+        return
+    def key(item):
+        atk=item.choice.card.attack
+        return (atk>=1600,-atk if atk>=1600 else atk,item.score)
+    _reorder(result,indices,key,"use_adequate_attacker_against_unknown_set")
+
+
+def _kk_preferences(v,result):
+    from ai.early_kk import (DARK_HOLE,FISSURE,REINFORCEMENTS,dark_hole_value,
+        fissure_value,reinforcement_worth,reinforcement_target_slot,reinforcement_attack_scores)
+    optional=any(item.choice.action in ("end_phase","battle_phase","main_phase_2","pass_chain","no","cancel_selection") for item in result)
+    boost_scores=reinforcement_attack_scores(v,tuple(item.choice for item in result))
+    for i,item in enumerate(result):
+        c=item.choice
+        code=c.card.code if c.card else c.source_code
+        if c.action in ("activate","chain") and optional and code in (DARK_HOLE,FISSURE,REINFORCEMENTS):
+            if card_activation_state(c,v) or item.score<=-100000000:
+                continue
+            value=dark_hole_value(v) if code==DARK_HOLE else fissure_value(v) if code==FISSURE else (890 if reinforcement_worth(v) else -10000)
+            result[i]=_with_score(item,value,"shared_kk_card_rule")
+        elif c.action=="set_spell_trap" and code==REINFORCEMENTS:
+            from ai.floodgates import from_view
+            r=from_view(v)
+            if not (r.trap_negated or r.trap_prohibited):
+                result[i]=_with_score(item,max(item.score,65),"prepare_combat_trap")
+        elif v.effect_code==REINFORCEMENTS and c.action in ("effect_target","select_toggle","select_card","equip_target") and c.target_zone==4:
+            if not c.opposing_target and c.slot==reinforcement_target_slot(v):
+                result[i]=_with_score(item,max(item.score,100000),"boost_current_combatant")
+        elif c.index in boost_scores:
+            score=boost_scores[c.index]
+            if c.action=="battle_phase":
+                score=110+min(35,score)
+            result[i]=_with_score(item,max(item.score,score),"plan_attack_with_reinforcements")
+    # Prefer the narrow spell on a single monster; do not spend Fissure
+    # before a worthwhile multi-target Raigeki.
+    fissures=[i for i,item in enumerate(result) if item.choice.action=="activate" and item.choice.card and item.choice.card.code==FISSURE and item.score>0]
+    raigekis=[i for i,item in enumerate(result) if item.choice.action=="activate" and item.choice.card and item.choice.card.code==RAIGEKI and item.score>0]
+    if fissures and raigekis:
+        if len(v.opposing)==1:
+            for i in fissures:
+                result[i]=_with_score(result[i],max(result[i].score,max(result[j].score for j in raigekis)+1),"prefer_single_target_spell")
+        elif sum(not m.effect_protection for m in v.opposing)>=2:
+            for i in fissures:
+                result[i]=_with_score(result[i],min(result[i].score,max(result[j].score for j in raigekis)-.01),"prefer_multi_target_wipe")
+
+
 def apply_shared_preferences(v,ranked):
     result=list(ranked)
     _save_raigeki(v,result)
@@ -290,5 +378,8 @@ def apply_shared_preferences(v,ranked):
     _prefer_unspent_targets(v,result)
     _defensive_sets(v,result)
     _limit_pronged_sets(v,result)
+    _kk_preferences(v,result)
     _prepare_attack_positions(v,result)
+    _prepare_normal_summons(v,result)
+    _safer_unknown_probe(v,result)
     return result

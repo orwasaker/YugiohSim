@@ -7,7 +7,7 @@ from ai.floodgates import from_view, card_activation_state, delayed_spell_value
 
 HANE_HANE = 7089711
 TRAP_MASTER = 46461247
-RULE_PILOTS = frozenset({"yugi_cpu01", "yugi_cpu02", "yugi_cpu03", "yugi_cpu04", "yugi_cpuj", "yugi_cpujj", "yugi_cpuk"})
+RULE_PILOTS = frozenset({"yugi_cpu01", "yugi_cpu02", "yugi_cpu03", "yugi_cpu04", "yugi_cpuj", "yugi_cpujj", "yugi_cpuk", "yugi_cpukk"})
 REAPER = 33066139
 BACKROW_FLIPS = frozenset({TRAP_MASTER, REAPER})
 KURIBOH = 40640057
@@ -19,6 +19,9 @@ MIRROR_FORCE = 44095762
 WALL_OF_ILLUSION = 13945283
 CARD_DESTRUCTION = 72892473
 WABOKU = 12607053
+DARK_HOLE = 53129443
+FISSURE = 66788016
+REINFORCEMENTS = 17814387
 FLIP_REMOVAL = {BUG, HANE_HANE, 93920745}
 RESET_FLIPS = {34124316, 79106360, 78706415}
 SIMPLE_FIELDS = {
@@ -34,7 +37,7 @@ DANGEROUS = {77585513, 84636823, 64631466, 81480460, 81480461,
 SPECIAL = 0x40 | 0x80 | 0x2000 | 0x800000 | 0x4000000 | 0x2000000
 VOLUNTARY = {"end_phase", "battle_phase", "main_phase_2", "pass_chain", "no", "cancel_selection"}
 SPELL_VALUES = {POT:100, CHARITY:95, REBORN:90, RAIGEKI:95, CHANGE:85, SWORDS:65, YAMI:35,
-                TRAP_HOLE:55, TWO_PRONGED:32, MIRROR_FORCE:80, SPELLBINDING:65, KURIBOH:55, WABOKU:65, CARD_DESTRUCTION:35,
+                TRAP_HOLE:55, TWO_PRONGED:32, MIRROR_FORCE:80, SPELLBINDING:65, KURIBOH:55, WABOKU:65, CARD_DESTRUCTION:35, DARK_HOLE:80, FISSURE:65, REINFORCEMENTS:55,
                 **{code:45 for code in SIMPLE_HEAL}, **{code:45 for code in SIMPLE_BURN}}
 
 
@@ -302,6 +305,15 @@ def has_out(v, target, include_delayed=True, exclude=()):
             return True
     if RAIGEKI not in exclude and removable(target, False) and spell_ready(RAIGEKI, v, v.opponent_turn):
         return True
+    if FISSURE not in exclude and target.face_up and target.card and removable(target,False) and spell_ready(FISSURE,v,v.opponent_turn):
+        # The lowest current ATK is constrained by the effect. Do not
+        # assume that Fissure will remove a stronger opposing monster.
+        visible=tuple(m for m in v.opposing if m.face_up and m.card)
+        if visible and all(m==target or m.card.attack>target.card.attack for m in visible):
+            return True
+    if DARK_HOLE not in exclude and removable(target,False) and spell_ready(DARK_HOLE,v,v.opponent_turn):
+        if not any(removable(m,False) and m.slot not in v.stolen_slots for m in v.own):
+            return True
     if CHANGE not in exclude and len(v.own) < 5 and spell_ready(CHANGE, v, v.opponent_turn):
         future = replace(v, normal_available=normal_available(v), opponent_turn=False,
                          opposing=tuple(m for m in v.opposing if m.slot != target.slot))
@@ -481,19 +493,66 @@ def doomed_pronged_slots(v):
     or a different resolution may save them. Destruction protection,
     existing reservations and temporary control are respected.
     """
-    if v.chain_is_own or v.chain_code not in (RAIGEKI,69162969):
+    if v.chain_code not in (RAIGEKI,69162969,DARK_HOLE):
         return ()
-    if not any(enemy and code==v.chain_code for enemy,_,_,code in v.chain_sources):
+    if v.chain_is_own and v.chain_code!=DARK_HOLE:
+        return ()
+    if not any((enemy or code==DARK_HOLE) and code==v.chain_code for enemy,_,_,code in v.chain_sources):
         return ()
     if from_view(v).spell_negated or v.pronged_unconfirmed:
         return ()
     return tuple(m.slot for m in v.own if not m.effect_protection
                  and m.slot not in v.pronged_reserved_own
-                 and (v.chain_code==RAIGEKI or m.face_up))
+                 and (v.chain_code in (RAIGEKI,DARK_HOLE) or m.face_up))
 
 
 def doomed_pronged_targets(v):
-    if len(doomed_pronged_slots(v))<2:
+    if len(doomed_pronged_slots(v))<2 or v.chain_code==DARK_HOLE:
         return ()
     return tuple(m for m in v.opposing if removable(m)
                  and m.slot not in v.reserved_removal_slots+v.pronged_reserved_enemy)
+
+
+def offensive_upper_hand(v):
+    """Known board advantage; unknown sets do not by themselves imply danger."""
+    strongest=max((m.card.attack for m in v.own if m.card and m.face_up and m.in_attack and not m.cannot_attack),default=0)
+    threat=max((target_stat(m) or 0 for m in v.opposing if m.face_up or m.card is not None),default=0)
+    return strongest>0 and strongest>threat
+
+
+def revival_tribute_followup(v,c):
+    """Revival is not a free tribute body: require a meaningful upgrade
+    over development without spending the revival spell."""
+    if c is None or not v.normal_available or v.opponent_turn or len(v.own)>=5:
+        return False
+    slot=next(i for i in range(5) if all(m.slot!=i for m in v.own))
+    body=Monster(slot,boosted(c,v),True,not is_flip(c,v))
+    future=replace(v,own=v.own+(body,))
+    upper=offensive_upper_hand(v)
+    normals=[boosted(h,v) for h in v.hand if normal_monster(h,v) and h.level<=4 and
+             not is_flip(h,v) and h.code!=KURIBOH and not(v.exodia_possible and h.code in EXODIA)]
+    low_atk=max((h.attack for h in normals),default=0)
+    low_def=max((h.defense for h in normals),default=0)
+    threat=enemy_threat(v)
+    for h in v.hand:
+        if not normal_monster(h,v) or h.level<=4 or is_flip(h,v):
+            continue
+        card=boosted(h,v)
+        if upper and card.attack<2000:
+            continue
+        for defensive in (False,True):
+            if tribute_groups(h,v,defensive=defensive):
+                continue  # the revival is not needed to obtain this summon
+            for group in tribute_groups(h,future,defensive=defensive):
+                if body not in group:
+                    continue
+                if defensive:
+                    if not upper and threat>0 and card.defense>=threat>low_def and not wall_holds(v):
+                        return True
+                    continue
+                spent=sum(m.card.attack for m in group if m!=body and m.card and m.in_attack and m.face_up and not m.cannot_attack)
+                added=card.attack-spent
+                breaks=any(beats(card.attack,t) and not battle_out(v,t,include_hand=True) for t in v.opposing)
+                if breaks or (card.attack>=2000 and added>=max(1800,low_atk+300) and (upper or not v.opposing or card.attack>=threat)):
+                    return True
+    return False

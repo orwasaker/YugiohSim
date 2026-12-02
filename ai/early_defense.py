@@ -6,7 +6,7 @@ from ai.early_rules import (KURIBOH, SPELLBINDING, SIMPLE_HEAL, SIMPLE_BURN, SWO
     is_flip, flip_removable, FLIP_REMOVAL, target_stat, normal_available, normal_monster,
     tribute_groups, EXODIA, WALL_OF_ILLUSION, WABOKU, CARD_DESTRUCTION,
     POT, CHARITY, REBORN, RAIGEKI, CHANGE, TWO_PRONGED, MIRROR_FORCE, TRAP_HOLE,
-    material_cost, removable, hand_card_value, doomed_pronged_slots, doomed_pronged_targets, spell_ready)
+    material_cost, removable, hand_card_value, doomed_pronged_slots, doomed_pronged_targets, spell_ready, DARK_HOLE)
 from itertools import combinations
 
 # Only visible, active continuous conversion effects are considered.
@@ -200,8 +200,9 @@ def pending_removed(v,m):
     """Public chain commitments, never infer hidden targets."""
     if m.slot in v.reserved_removal_slots+v.pronged_reserved_enemy:
         return True
-    return any(not enemy and ((code==RAIGEKI and not m.effect_protection) or
-               (code==MIRROR_FORCE and m.face_up and m.in_attack and not m.effect_protection))
+    return any((code==DARK_HOLE and not m.effect_protection and not from_view(v).spell_negated) or
+               (not enemy and ((code==RAIGEKI and not m.effect_protection) or
+               (code==MIRROR_FORCE and m.face_up and m.in_attack and not m.effect_protection)))
                for enemy,_,_,code in v.chain_sources)
 
 

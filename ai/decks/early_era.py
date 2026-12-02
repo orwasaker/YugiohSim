@@ -200,11 +200,8 @@ def revival_value(card,v):
         return 12000
     if card.attack>=1500 or card.defense>=1800 or (threat>0 and card.attack>threat):
         return 65+max(card.attack,card.defense*.85)/100
-    if v.normal_available and any(h.level>4 and h.attack>max(threat,card.attack)
-                                  and dict(v.card_types).get(h.code,0)&1
-                                  and not dict(v.card_types).get(h.code,0)&(0x40|0x80|0x2000|0x800000|0x4000000|0x2000000)
-                                  and len(v.own)+1 >= (2 if h.level>=7 else 1)
-                                  for h in v.hand):
+    from ai.early_rules import revival_tribute_followup
+    if revival_tribute_followup(v,card):
         return 55
     if not v.own and v.opposing and attack_power(v.opposing)>=v.life:
         return 48

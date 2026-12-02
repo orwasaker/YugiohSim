@@ -1901,6 +1901,8 @@ class PlayableDuel:
                                known_opposing_hand=tuple(self.state.cards[code] for code in self.state.known_hand[player].values() if code in self.state.cards),
                                battle_active=self.phase[0] == 'battle',
                                selection_hint=hint,
+                               damage_step=self.in_damage_step,
+                               battle_damage_resolved=self.after_battle_damage,
                                pending_battle_damage=self.pending_battle_damage.get(player),
                                opposing_attacked_slots=tuple(sorted(slot for seat,slot in self.attacked_slots if seat!=player)),
                                ready_trap_codes=tuple(code for slot,(code,face) in self.spells[player].items()
