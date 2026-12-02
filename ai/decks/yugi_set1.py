@@ -4,6 +4,7 @@ from ai.observation import Monster
 from ai.decks.beatdown import score_choices as combat_scores, ScoredChoice
 from ai.early_rules import *
 from ai.early_fusion import POLY, fusion_options, fusion_intent, supplied_fusion
+from ai.early_defense import simple_lp_value, kuriboh_worth, circle_worth, circle_rank, defensive_out
 from ai.predictive import initial, projected_battle, battle_restricted, battle_choice_values, harmful_borrowed_flip
 
 
@@ -45,7 +46,7 @@ def revive_rank(c, v):
     card = boosted(c, v)
     followup = tribute_followup(v, c)
     fusion = supplied_fusion(v,c) if v.extra_cards else ()
-    if is_flip(c, v):
+    if is_flip(c, v) or c.code == KURIBOH:
         return 500 if fusion else 110 if followup else -1
     if fusion:
         return 910 if fusion[0][0] >= 1000 else 480
@@ -140,7 +141,12 @@ def pronged_targets(v):
             continue
         after = projected_incoming(reduced, excluded=(m.slot,))
         emergency = v.opponent_turn and incoming >= v.life and after < v.life
-        if emergency or (not has_out(v, m, True, (TWO_PRONGED,)) and not (incoming < v.life <= after)):
+        # An attack lock is a defensive alternative, not a way to clear
+        # an obstructing monster for a real lethal attack.
+        lethal_clear = (not v.opponent_turn and clear_lethal(reduced,tuple(t for t in v.opposing if t!=m))
+                        and not clear_lethal(v,v.opposing))
+        if emergency or lethal_clear or (not defensive_out(v,m,exclude=(TWO_PRONGED,),include_delayed=True)
+                and not (incoming < v.life <= after)):
             result.append(m)
     return tuple(result)
 
@@ -161,6 +167,18 @@ def summon_policy(c, v, choices, base, battle, plan_intents):
         if a == "set_monster" and projected_incoming(v) >= v.life and projected_incoming(projected) < v.life:
             return 1
         return -10000
+    if card.code == KURIBOH:
+        # A normal summon spends the normal placement, so it cannot be
+        # followed by an ordinary tribute summon this turn.
+        slot=free_slot(v)
+        if slot is None:
+            return -10000
+        board=replace(v,own=v.own+(Monster(slot,boosted(card,v),a=="normal_summon",a=="normal_summon"),),normal_available=False)
+        if a=="normal_summon" and can_attack_now(v) and all(m.card for m in v.opposing) and projected_battle(initial(board),rule_trades=True).enemy_life<=0:
+            return 1050
+        if a=="set_monster" and projected_incoming(v)>=v.life and projected_incoming(board)<v.life:
+            return 1
+        return -10000
     if card.level > 4:
         groups = tribute_groups(card, v, defensive=a == "set_monster")
         if not groups or a == "normal_summon" and is_flip(card, v):
@@ -169,6 +187,12 @@ def summon_policy(c, v, choices, base, battle, plan_intents):
         if v.exodia_possible and any(m.card and m.card.code in EXODIA and m.slot not in v.stolen_slots for m in group):
             return -10000
         stolen = any(m.slot in v.stolen_slots for m in group)
+        if card.code == REAPER and a == "set_monster" and not stolen:
+            threat=enemy_threat(v)
+            wall=threat>0 and boosted(card,v).defense>=threat and all(
+                m.card is None or m.card.defense<boosted(card,v).defense for m in group)
+            if not wall and any(other.action=="set_monster" and other.card and other.card.code==TRAP_MASTER for other in choices):
+                return -10000
         if stolen and can_attack_now(v) and not any(m.card is None for m in v.opposing) and any(
                 other.action == "battle_phase" and battle.get(other.index, -1) > 0 for other in choices):
             result = projected_battle(initial(v), rule_trades=True)
@@ -209,12 +233,11 @@ def summon_policy(c, v, choices, base, battle, plan_intents):
                           for other in choices)
         if from_view(v).monster_negated:
             return 90 + card.defense / 100
-        if card.code == TRAP_MASTER:
+        if card.code in BACKROW_FLIPS:
             targets = trap_master_targets(v)
             if not targets:
                 return 45 + card.defense/100
-            dangerous = any(face and code in {61740673,51452091,18807108,18807109,58921041,88279736}
-                            for _,code,face in targets)
+            dangerous = any(face and code in IMPORTANT_TRAPS for _,code,face in targets)
             return 245 if dangerous else 170 if any(face for _,_,face in targets) else 145
         targets = tuple(m for m in v.opposing if flip_removable(card.code,m,v))
         worthwhile = bool(targets)
@@ -249,6 +272,10 @@ def summon_policy(c, v, choices, base, battle, plan_intents):
         projected = replace(v, own=v.own + (Monster(free_slot(v), card, True, True),), normal_available=False)
         if projected_battle(initial(projected), rule_trades=True).enemy_life <= 0:
             return 1050
+    if card.attack<=600 and v.life<=2500:
+        # At low LP avoid voluntarily exposing tiny attackers, unless
+        # the lethal line above applies. Defense sets remain available.
+        return -10000
     if not viable and threat > card.attack:
         return 40 + card.attack / 150 + card.defense / 10000
     if viable and card.attack > threat:
@@ -270,6 +297,12 @@ def score_choices(v, choices, plan_intents=None):
         if a in ("activate", "chain"):
             if code in (POT, CHARITY):
                 score, reason = ((1200 if code == POT else 1190) if v.deck_count >= (2 if code == POT else 3) else -10000), "draw_first"
+            elif code in SIMPLE_HEAL or code in SIMPLE_BURN:
+                score, reason = simple_lp_value(code,v), "immediate_lp_effect"
+            elif code == KURIBOH:
+                score, reason = (1100 if kuriboh_worth(v) else -10000), "kuriboh_damage_timing"
+            elif code == SPELLBINDING:
+                score, reason = (880 if circle_worth(v) else -10000), "spellbinding_threat_lock"
             elif code == RAIGEKI:
                 score, reason = raigeki_worth(v), "raigeki_rule"
             elif code == POLY:
@@ -298,7 +331,7 @@ def score_choices(v, choices, plan_intents=None):
                 score, reason = (1000 if mirror_force_worth(v) else -10000), "mirror_force_full_board"
             elif code == TWO_PRONGED:
                 score, reason = (850 if len(v.own) >= 2 and pronged_targets(v) else -10000), "two_pronged_only_without_out"
-            elif code == TRAP_MASTER:
+            elif code in BACKROW_FLIPS:
                 score, reason = (900 if mandatory or trap_master_targets(v) else -10000), "resolve_trap_master"
             elif is_flip(card, v) or code in FLIP_REMOVAL | RESET_FLIPS:
                 score, reason = (900 if mandatory or v.opposing else -10000), "resolve_flip"
@@ -310,9 +343,13 @@ def score_choices(v, choices, plan_intents=None):
         elif a == "set_spell_trap" and card:
             delayed = delayed_spell_value(card, v)
             if delayed is not None:
-                score, reason = ((500 if code in (POT, CHARITY) else 300) + delayed if delayed > 0 else -10000), "anti_spell_preparation"
-            elif code in (TRAP_HOLE, TWO_PRONGED, MIRROR_FORCE):
-                score, reason = ({TRAP_HOLE:75,TWO_PRONGED:55,MIRROR_FORCE:85}[code] if not from_view(v).trap_negated else -10000), "prepare_trap"
+                r=from_view(v)
+                if (code in SIMPLE_HEAL or code in SIMPLE_BURN) and r.spell_delayed and not (r.spell_prohibited or r.spell_negated) and len(v.own_backrow)<5 and code not in v.set_spell_codes and simple_lp_value(code,v)>0:
+                    score,reason=510,"anti_spell_lp_preparation"
+                else:
+                    score, reason = ((500 if code in (POT, CHARITY) else 300) + delayed if delayed > 0 else -10000), "anti_spell_preparation"
+            elif code in (TRAP_HOLE, TWO_PRONGED, MIRROR_FORCE,SPELLBINDING):
+                score, reason = ({TRAP_HOLE:75,TWO_PRONGED:55,MIRROR_FORCE:85,SPELLBINDING:70}[code] if not from_view(v).trap_negated else -10000), "prepare_trap"
             else:
                 score = -10000
         elif a in ("normal_summon", "set_monster") and card:
@@ -340,7 +377,7 @@ def score_choices(v, choices, plan_intents=None):
                     card, v.opposing, len(v.hand), v.opposing_hand_count):
                 score, reason = -10000, "avoid_harmful_borrowed_flip"
             elif m and not m.face_up and is_flip(card, v):
-                useful = (bool(trap_master_targets(v)) if card.code == TRAP_MASTER else
+                useful = (bool(trap_master_targets(v)) if card.code in BACKROW_FLIPS else
                           any(flip_removable(card.code,t,v) for t in v.opposing))
                 useful = useful and not from_view(v).monster_negated and not m.disabled
                 score, reason = (550 if useful else -10000), "flip_only_with_opposing_target"
@@ -349,14 +386,16 @@ def score_choices(v, choices, plan_intents=None):
         elif a == "grave_target" and card and v.effect_code == REBORN:
             score, reason = revive_rank(card, v), "revival_target"
         elif a in ("summon_attack", "summon_defense") and card and v.effect_code == REBORN:
-            prefer_defense = is_flip(card, v) or (enemy_threat(v) > boosted(card, v).attack and
+            prefer_defense = is_flip(card, v) or card.code == KURIBOH or (enemy_threat(v) > boosted(card, v).attack and
                 boosted(card, v).defense >= enemy_threat(v) and not any(beats(boosted(card, v).attack, t) for t in v.opposing))
             score, reason = (100 if (a == "summon_defense") == prefer_defense else 0), "revival_position"
-        elif a in ("effect_target", "select_toggle") and c.target_zone in (8,256) and v.effect_code == TRAP_MASTER:
+        elif a in ("effect_target", "select_toggle") and c.target_zone in (8,256) and v.effect_code in BACKROW_FLIPS:
             score, reason = trap_master_target_rank(c,v), "trap_master_target"
         elif a in ("effect_target", "equip_target", "select_toggle") and c.target_zone == 4:
             target = next((m for m in (v.opposing if c.opposing_target else v.own) if m.slot == c.slot), None)
-            if v.effect_code == CHANGE:
+            if v.effect_code == SPELLBINDING:
+                score, reason = (circle_rank(target,v) if target and c.opposing_target else -10000), "spellbinding_target"
+            elif v.effect_code == CHANGE:
                 score, reason = (control_rank(target, v) if target and c.opposing_target else -10000), "control_target"
             elif v.effect_code == TWO_PRONGED:
                 good = target in pronged_targets(v)

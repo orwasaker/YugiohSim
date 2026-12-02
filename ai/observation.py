@@ -108,6 +108,9 @@ class Observation:
     # Only own information/publicly selected targets, never hidden identity.
     exodia_possible: bool = False
     reserved_removal_slots: tuple[int, ...] = ()
+    pending_battle_damage: int | None = None
+    opposing_attacked_slots: tuple[int, ...] = ()
+    ready_trap_codes: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)

@@ -1899,6 +1899,12 @@ class PlayableDuel:
                                main_phase_2=self.phase[0] == "main2",
                                known_opposing_hand=tuple(self.state.cards[code] for code in self.state.known_hand[player].values() if code in self.state.cards),
                                battle_active=self.phase[0] == 'battle',
+                               pending_battle_damage=self.pending_battle_damage.get(player),
+                               opposing_attacked_slots=tuple(sorted(slot for seat,slot in self.attacked_slots if seat!=player)),
+                               ready_trap_codes=tuple(code for slot,(code,face) in self.spells[player].items()
+                                   if not face and self.resources.cards.get(code) is not None
+                                   and self.resources.cards[code].type&4
+                                   and self.backrow_set_turn.get((player,slot),-1)<self.state.turn),
                                incoming_attacker_slot=self.battle_source[1] if self.battle_source and self.battle_source[0]!=player else None,
                                incoming_target_slot=self.battle_target[1] if self.battle_target and self.battle_target[0]==player else None,
                                own_attacker_slot=self.battle_source[1] if self.battle_source and self.battle_source[0]==player else None,

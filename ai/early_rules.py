@@ -7,7 +7,13 @@ from ai.floodgates import from_view, card_activation_state, delayed_spell_value
 
 HANE_HANE = 7089711
 TRAP_MASTER = 46461247
-RULE_PILOTS = frozenset({"yugi_cpu01", "yugi_cpu02", "yugi_cpu03", "yugi_cpu04"})
+RULE_PILOTS = frozenset({"yugi_cpu01", "yugi_cpu02", "yugi_cpu03", "yugi_cpu04", "yugi_cpuj"})
+REAPER = 33066139
+BACKROW_FLIPS = frozenset({TRAP_MASTER, REAPER})
+KURIBOH = 40640057
+SPELLBINDING = 18807108
+SIMPLE_HEAL = {84257639:1000}
+SIMPLE_BURN = {73134081:600, 19523799:800, 46130346:500, 76103675:200}
 from ai.exodia import EXODIA
 MIRROR_FORCE = 44095762
 FLIP_REMOVAL = {BUG, HANE_HANE, 93920745}
@@ -25,7 +31,8 @@ DANGEROUS = {77585513, 84636823, 64631466, 81480460, 81480461,
 SPECIAL = 0x40 | 0x80 | 0x2000 | 0x800000 | 0x4000000 | 0x2000000
 VOLUNTARY = {"end_phase", "battle_phase", "main_phase_2", "pass_chain", "no", "cancel_selection"}
 SPELL_VALUES = {POT:100, CHARITY:95, REBORN:90, RAIGEKI:95, CHANGE:85, SWORDS:65, YAMI:35,
-                TRAP_HOLE:55, TWO_PRONGED:32, MIRROR_FORCE:80}
+                TRAP_HOLE:55, TWO_PRONGED:32, MIRROR_FORCE:80, SPELLBINDING:65, KURIBOH:55,
+                **{code:45 for code in SIMPLE_HEAL}, **{code:45 for code in SIMPLE_BURN}}
 
 
 def is_monster(c, v):
@@ -33,7 +40,7 @@ def is_monster(c, v):
 
 
 def is_flip(c, v):
-    return c is not None and (c.code in FLIP_REMOVAL | RESET_FLIPS | {TRAP_MASTER} or bool(dict(v.card_types).get(c.code, 0) & 0x200000))
+    return c is not None and (c.code in FLIP_REMOVAL | RESET_FLIPS | BACKROW_FLIPS or bool(dict(v.card_types).get(c.code, 0) & 0x200000))
 
 
 def normal_monster(c, v):
@@ -69,18 +76,32 @@ def simple_field_worthwhile(code, v):
     own, enemy = field_codes(v)
     if code not in SIMPLE_FIELDS or code in own + enemy:
         return False
-    affected = []
-    for m in v.own:
-        if m.card is None:
-            continue
-        change = field_delta(code, m.card, v) - sum(field_delta(old, m.card, v) for old in own + enemy)
-        if change:
-            affected.append((m.card.attack if m.in_attack and m.face_up else m.card.defense, change))
-    if affected:
-        strongest = max(x[0] for x in affected)
-        if sum(delta for value, delta in affected if value == strongest) < 0:
+    def changes(row):
+        result = []
+        for m in row:
+            if m.card is None:
+                continue
+            delta = field_delta(code,m.card,v) - sum(field_delta(old,m.card,v) for old in own + enemy)
+            if delta:
+                # A fixed base stat makes comparison independent of the
+                # currently active field and avoids replacement ping-pong.
+                base = (dict(v.original_attacks).get(m.card.code,m.card.attack) if m.in_attack else
+                        dict(v.original_defenses).get(m.card.code,m.card.defense))
+                result.append((base,delta))
+        return result
+    ours, theirs = changes(v.own), changes(v.opposing)
+    if ours:
+        strongest = max(value for value,_ in ours)
+        if sum(delta for value,delta in ours if value == strongest) < 0:
             return False
-    return any(field_delta(code, m.card, v) > 0 for m in v.own if m.card) or bool(enemy)
+    if own:
+        # Never replace an unrelated Field Spell with an unmodelled effect.
+        if any(old not in SIMPLE_FIELDS for old in own):
+            return False
+        return sum(delta for _,delta in ours) - sum(delta for _,delta in theirs) > 0
+    # Keep the agreed historical rule for taking away an enemy field, and
+    # do not activate for a monster merely waiting in the hand.
+    return any(field_delta(code,m.card,v)>0 for m in v.own if m.card) or bool(enemy)
 
 
 def enemy_threat(v):
@@ -117,6 +138,9 @@ def bounce_priority(target, v):
     return 40 if flags & SPECIAL else 25 if target.card.level > 4 else 0
 
 
+IMPORTANT_TRAPS = frozenset({61740673,51452091,18807108,18807109,58921041,88279736,82732705})
+
+
 def trap_master_targets(v):
     """Public enemy targets: face-up traps and unknown sets, never peek."""
     types = dict(v.card_types)
@@ -136,7 +160,7 @@ def trap_master_target_rank(c, v):
     if c.opposing_target:
         if face and typ&4:
             from ai.floodgates import BACKROW_GATES
-            return 500 if code in BACKROW_GATES or code in {18807108,18807109,58921041,88279736} else 350
+            return 500 if code in BACKROW_GATES or code in IMPORTANT_TRAPS else 350
         return 200 if not face else -10000
     if not face and typ&2:
         return 100  # reveal our own known Spell without losing it
@@ -175,11 +199,15 @@ def tribute_groups(c, v, row=None, defensive=False):
     for group in combinations(row, needed):
         own = [m for m in group if m.slot not in v.stolen_slots]
         if defensive:
-            if threat <= 0 or summoned.defense < threat or summoned.defense <= summoned.attack:
-                continue
-            if any(m.card and m.card.defense >= summoned.defense for m in own):
-                continue
-            if any(m.card and m.card.defense >= threat for m in row if m not in group and not m.in_attack):
+            # Backrow removal on a tribute FLIP is an exception to the
+            # usual defensive-wall test, especially for borrowed material.
+            reaper_removal = c.code == REAPER and not from_view(v).monster_negated and any(
+                face and code in IMPORTANT_TRAPS for _,code,face in trap_master_targets(v))
+            borrowed = c.code == REAPER and any(m.slot in v.stolen_slots for m in group)
+            wall = (threat > 0 and summoned.defense >= threat and summoned.defense > summoned.attack
+                    and not any(m.card and m.card.defense >= summoned.defense for m in own)
+                    and not any(m.card and m.card.defense >= threat for m in row if m not in group and not m.in_attack))
+            if not (wall or reaper_removal or borrowed):
                 continue
         else:
             if any(m.card and m.card.attack >= summoned.attack for m in own):
@@ -201,7 +229,7 @@ def possible_normals(v):
         return ()
     result = []
     for c in v.hand:
-        if not normal_monster(c, v) or is_flip(c, v) or (v.exodia_possible and c.code in EXODIA):
+        if not normal_monster(c, v) or is_flip(c, v) or c.code == KURIBOH or (v.exodia_possible and c.code in EXODIA):
             continue
         if c.level <= 4 and len(v.own) < 5:
             result.append((boosted(c, v), ()))
@@ -236,7 +264,7 @@ def battle_out(v, target, include_hand=True):
             continue
         if is_flip(m.card, v) and not m.face_up:
             continue
-        if beats(m.card.attack, target, m.slot):
+        if beats((m.card if m.face_up else boosted(m.card,v)).attack, target, m.slot):
             return True
     return include_hand and any(beats(c.attack, target) for c, _ in possible_normals(v))
 
@@ -315,7 +343,8 @@ def on_defensive(v, exclude=()):
         return False
     threats = tuple(m for m in v.opposing if m.face_up and m.card and not m.cannot_attack
                     and (m.in_attack or not m.cannot_change_position))
-    return any(not has_out(v, t, include_delayed=False, exclude=exclude) for t in threats) and (
+    from ai.early_defense import defensive_out
+    return any(not defensive_out(v, t, exclude=exclude, include_delayed=False) for t in threats) and (
         threat > max((m.card.attack for m in v.own if m.card and m.face_up and not m.cannot_attack), default=0)
         or projected_incoming(v) > 0)
 
