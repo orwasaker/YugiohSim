@@ -26,19 +26,21 @@ def clear_lethal(v, remaining):
     if not can_attack_now(v) or any(m.card is None for m in remaining):
         return False
     board = replace(v, opposing=tuple(remaining))
-    if projected_battle(initial(board)).enemy_life <= 0:
+    if projected_battle(initial(board), rule_trades=True).enemy_life <= 0:
         return True
     for card, group in possible_normals(board):
         row = tuple(m for m in board.own if m not in group)
         slot = next((i for i in range(5) if all(m.slot != i for m in row)), None)
         if slot is not None and projected_battle(initial(replace(board, own=row + (
-                Monster(slot, card, True, True),), normal_available=False))).enemy_life <= 0:
+                Monster(slot, card, True, True),), normal_available=False)), rule_trades=True).enemy_life <= 0:
             return True
     return False
 
 
 def revive_rank(c, v):
     if c is None or len(v.own) >= 5:
+        return -1
+    if v.exodia_possible and c.code in EXODIA:
         return -1
     card = boosted(c, v)
     followup = tribute_followup(v, c)
@@ -94,8 +96,8 @@ def control_rank(m, v):
                     n.card and max(n.card.attack, n.card.defense) >= known.attack for n in v.own)):
             return 130 + direct_power(board) / 100
     if can_attack_now(v) and rest:
-        before = projected_battle(initial(v))
-        after = projected_battle(initial(board))
+        before = projected_battle(initial(v), rule_trades=True)
+        after = projected_battle(initial(board), rule_trades=True)
         if len(after.opp) < len(rest) and len(before.opp) == len(v.opposing):
             return 140
     return -1
@@ -145,15 +147,31 @@ def pronged_targets(v):
 
 def summon_policy(c, v, choices, base, battle, plan_intents):
     card, a = c.card, c.action
+    if v.exodia_possible and card.code in EXODIA:
+        # Never deploy a piece during normal development. Only an immediate
+        # win or a last available blocker that actually prevents lethal is
+        # worth sacrificing the alternate win condition.
+        slot = free_slot(v)
+        if slot is None:
+            return -10000
+        projected = replace(v, own=v.own + (Monster(slot,boosted(card,v),
+                              a == "normal_summon",a == "normal_summon"),),normal_available=False)
+        if a == "normal_summon" and can_attack_now(v) and all(m.card for m in v.opposing) and projected_battle(initial(projected), rule_trades=True).enemy_life <= 0:
+            return 1050
+        if a == "set_monster" and projected_incoming(v) >= v.life and projected_incoming(projected) < v.life:
+            return 1
+        return -10000
     if card.level > 4:
         groups = tribute_groups(card, v, defensive=a == "set_monster")
         if not groups or a == "normal_summon" and is_flip(card, v):
             return -10000
         group = groups[0]
+        if v.exodia_possible and any(m.card and m.card.code in EXODIA and m.slot not in v.stolen_slots for m in group):
+            return -10000
         stolen = any(m.slot in v.stolen_slots for m in group)
         if stolen and can_attack_now(v) and not any(m.card is None for m in v.opposing) and any(
                 other.action == "battle_phase" and battle.get(other.index, -1) > 0 for other in choices):
-            result = projected_battle(initial(v))
+            result = projected_battle(initial(v), rule_trades=True)
             if result.moves and (result.enemy_life <= 0 or (
                     result.life >= v.life and all(any(n.slot == m.slot for n in result.own) for m in group)
                     and (result.enemy_life < v.opposing_life or len(result.opp) < len(v.opposing)))):
@@ -169,7 +187,7 @@ def summon_policy(c, v, choices, base, battle, plan_intents):
             row = tuple(m for m in v.own if m not in group)
             slot = next(i for i in range(5) if all(m.slot != i for m in row))
             projected = replace(v, own=row + (Monster(slot, new_card, True, True),), normal_available=False)
-            if can_attack_now(v) and not any(m.card is None for m in v.opposing) and projected_battle(initial(projected)).enemy_life <= 0:
+            if can_attack_now(v) and not any(m.card is None for m in v.opposing) and projected_battle(initial(projected), rule_trades=True).enemy_life <= 0:
                 return 1050
             if any(beats(new_card.attack, t) and not battle_out(v, t, include_hand=False) for t in v.opposing):
                 return 260 + gain / 100
@@ -204,6 +222,16 @@ def summon_policy(c, v, choices, base, battle, plan_intents):
         if threat and normal_wall:
             return 105
         priority = 160 if no_battle_out else 100 if worthwhile else 85
+        if card.code == BUG:
+            waiting = sum(m.card and m.card.code == BUG and not m.face_up and not m.disabled for m in v.own if m.card)
+            unanswered = sum(not battle_out(v,m) for m in targets)
+            if waiting and unanswered <= waiting:
+                useful_attacker = any(other.action == "normal_summon" and other.card and other.card.level <= 4
+                    and not is_flip(other.card,v) and not (v.exodia_possible and other.card.code in EXODIA)
+                    and (not v.opposing or any(beats(boosted(other.card,v).attack,t) for t in v.opposing))
+                    and boosted(other.card,v).attack >= enemy_threat(v) for other in choices)
+                if useful_attacker:
+                    priority = min(priority,70)
         if card.code == HANE_HANE and targets:
             bonus = max(bounce_priority(m,v) for m in targets)
             priority += 12 if bonus else -8
@@ -219,19 +247,21 @@ def summon_policy(c, v, choices, base, battle, plan_intents):
     viable = not v.opposing or any(beats(card.attack, t) for t in v.opposing)
     if can_attack_now(v) and not any(m.card is None for m in v.opposing) and free_slot(v) is not None:
         projected = replace(v, own=v.own + (Monster(free_slot(v), card, True, True),), normal_available=False)
-        if projected_battle(initial(projected)).enemy_life <= 0:
+        if projected_battle(initial(projected), rule_trades=True).enemy_life <= 0:
             return 1050
     if not viable and threat > card.attack:
-        return 40 + max(-20, min(20, base))
+        return 40 + card.attack / 150 + card.defense / 10000
     if viable and card.attack > threat:
-        return 205 + card.attack / 100
-    return 125 + max(-20, min(35, base)) + card.attack / 150
+        return 205 + card.attack / 100 + card.defense / 10000
+    # Use actual attack first, DEF to resolve ties rather than a legacy
+    # generic score which can prefer a strictly inferior Normal Monster.
+    return 125 + card.attack / 150 + card.defense / 10000
 
 
 def score_choices(v, choices, plan_intents=None):
     base = {s.choice.index: s.score for s in combat_scores(v, choices)}
     mandatory = not any(c.action in VOLUNTARY for c in choices)
-    battle = battle_choice_values(v, choices) if any(c.action in ("attack", "attack_target", "battle_phase") for c in choices) else {}
+    battle = battle_choice_values(v, choices, rule_trades=True) if any(c.action in ("attack", "attack_target", "battle_phase") for c in choices) else {}
     result = []
     for c in choices:
         a, card = c.action, c.card
@@ -262,7 +292,10 @@ def score_choices(v, choices, plan_intents=None):
                 target = next((m for m in v.opposing if m.slot == v.opposing_normal_summon_slot), None)
                 duplicate = any(source == TRAP_HOLE for _, _, _, source in v.chain_sources)
                 clear = any(source == RAIGEKI for enemy, _, _, source in v.chain_sources if not enemy)
-                score, reason = (1000 if not duplicate and not clear and (target is None or removable(target)) else -10000), "trap_hole_use_legal_summon"
+                reserved = target is not None and target.slot in v.reserved_removal_slots + v.pronged_reserved_enemy
+                score, reason = (1000 if not duplicate and not clear and not reserved and (target is None or removable(target)) else -10000), "trap_hole_use_legal_summon"
+            elif code == MIRROR_FORCE:
+                score, reason = (1000 if mirror_force_worth(v) else -10000), "mirror_force_full_board"
             elif code == TWO_PRONGED:
                 score, reason = (850 if len(v.own) >= 2 and pronged_targets(v) else -10000), "two_pronged_only_without_out"
             elif code == TRAP_MASTER:
@@ -278,12 +311,23 @@ def score_choices(v, choices, plan_intents=None):
             delayed = delayed_spell_value(card, v)
             if delayed is not None:
                 score, reason = ((500 if code in (POT, CHARITY) else 300) + delayed if delayed > 0 else -10000), "anti_spell_preparation"
-            elif code in (TRAP_HOLE, TWO_PRONGED):
-                score, reason = ((75 if code == TRAP_HOLE else 55) if not from_view(v).trap_negated else -10000), "prepare_trap"
+            elif code in (TRAP_HOLE, TWO_PRONGED, MIRROR_FORCE):
+                score, reason = ({TRAP_HOLE:75,TWO_PRONGED:55,MIRROR_FORCE:85}[code] if not from_view(v).trap_negated else -10000), "prepare_trap"
             else:
                 score = -10000
         elif a in ("normal_summon", "set_monster") and card:
             score, reason = summon_policy(c, v, choices, score, battle, plan_intents), "monster_development"
+            if v.exodia_possible and card.code not in EXODIA and 0 < score < 1000:
+                pieces = len({h.code for h in v.hand if h.code in EXODIA})
+                if pieces >= 3 and v.opposing:
+                    # Modest protection, not an alternative stall-only pilot.
+                    if a == "set_monster" and (is_flip(card,v) or boosted(card,v).defense >= enemy_threat(v) > 0):
+                        score += 12 if pieces == 3 else 28
+                    elif card.level > 4 and a == "normal_summon" and any(
+                            m.card and not m.in_attack and m.card.defense >= enemy_threat(v) > 0
+                            and m.slot in (plan_intents or {}).get(c.index,{}).get("slots",()) for m in v.own
+                        ) and not any(beats(boosted(card,v).attack,t) and not battle_out(v,t,False) for t in v.opposing):
+                        score -= 30
             if v.stolen_slots and can_attack_now(v) and card.level <= 4 and any(
                     other.action in ("normal_summon", "set_monster") and other.card and other.card.level > 4
                     and any(any(m.slot in v.stolen_slots for m in g)
@@ -326,6 +370,10 @@ def score_choices(v, choices, plan_intents=None):
                                  + (bounce_priority(target,v) if v.effect_code == HANE_HANE else 0)
                                  if target and c.opposing_target and flip_removable(v.effect_code,target,v) else
                                  -material_cost(target, v) if target and not c.opposing_target else -10000), "remove_opponent_not_self"
+                if c.opposing_target and c.slot in v.reserved_removal_slots and score > 0:
+                    # Prefer a distinct target, but a mandatory effect must
+                    # still pick the opponent rather than destroy our own.
+                    score -= 700
         elif a == "tribute" and not c.opposing_target:
             m = next((m for m in v.own if m.slot == c.slot), None)
             score, reason = (-material_cost(m, v) if m else -1000), "tribute_material"
@@ -340,7 +388,7 @@ def score_choices(v, choices, plan_intents=None):
         elif a in ("attack", "attack_target", "battle_phase") and c.index in battle:
             value = battle[c.index]
             if a == "battle_phase" and value > 0:
-                lethal = not any(m.card is None for m in v.opposing) and projected_battle(initial(v)).enemy_life <= 0
+                lethal = not any(m.card is None for m in v.opposing) and projected_battle(initial(v), rule_trades=True).enemy_life <= 0
                 score = 1050 if lethal else 110 + min(35, value)
             else:
                 score = value

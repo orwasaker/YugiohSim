@@ -7,7 +7,9 @@ from ai.floodgates import from_view, card_activation_state, delayed_spell_value
 
 HANE_HANE = 7089711
 TRAP_MASTER = 46461247
-RULE_PILOTS = frozenset({"yugi_cpu01", "yugi_cpu02"})
+RULE_PILOTS = frozenset({"yugi_cpu01", "yugi_cpu02", "yugi_cpu03", "yugi_cpu04"})
+from ai.exodia import EXODIA
+MIRROR_FORCE = 44095762
 FLIP_REMOVAL = {BUG, HANE_HANE, 93920745}
 RESET_FLIPS = {34124316, 79106360, 78706415}
 SIMPLE_FIELDS = {
@@ -23,7 +25,7 @@ DANGEROUS = {77585513, 84636823, 64631466, 81480460, 81480461,
 SPECIAL = 0x40 | 0x80 | 0x2000 | 0x800000 | 0x4000000 | 0x2000000
 VOLUNTARY = {"end_phase", "battle_phase", "main_phase_2", "pass_chain", "no", "cancel_selection"}
 SPELL_VALUES = {POT:100, CHARITY:95, REBORN:90, RAIGEKI:95, CHANGE:85, SWORDS:65, YAMI:35,
-                TRAP_HOLE:55, TWO_PRONGED:32}
+                TRAP_HOLE:55, TWO_PRONGED:32, MIRROR_FORCE:80}
 
 
 def is_monster(c, v):
@@ -150,13 +152,15 @@ def material_cost(m, v):
         return -10000
     if m.card is None:
         return 25
+    if v.exodia_possible and m.card.code in EXODIA:
+        return 10000
     if is_flip(m.card, v) and m.face_up:
         return 0
     if is_flip(m.card, v) and not from_view(v).monster_negated:
         return 65
     if m.cannot_attack:
         return 5 + m.card.defense / 250
-    return 10 + max(m.card.attack, m.card.defense * .8) / 100
+    return 10 + max(m.card.attack, m.card.defense * .8) / 100 + m.card.defense / 10000
 
 
 def tribute_groups(c, v, row=None, defensive=False):
@@ -197,7 +201,7 @@ def possible_normals(v):
         return ()
     result = []
     for c in v.hand:
-        if not normal_monster(c, v) or is_flip(c, v):
+        if not normal_monster(c, v) or is_flip(c, v) or (v.exodia_possible and c.code in EXODIA):
             continue
         if c.level <= 4 and len(v.own) < 5:
             result.append((boosted(c, v), ()))
@@ -244,7 +248,7 @@ def tribute_followup(v, c, borrowed=False):
     body = Monster(slot, c if borrowed else boosted(c, v), c is not None, c is not None and not is_flip(c, v))
     future = replace(v, own=v.own + (body,), stolen_slots=v.stolen_slots + ((slot,) if borrowed else ()))
     for h in v.hand:
-        if not normal_monster(h, v) or h.level <= 4:
+        if not normal_monster(h, v) or h.level <= 4 or (v.exodia_possible and h.code in EXODIA):
             continue
         for defense in (False, True):
             groups = tribute_groups(h, future, defensive=defense)
@@ -317,6 +321,8 @@ def on_defensive(v, exclude=()):
 
 
 def hand_card_value(c, v):
+    if c.code in EXODIA:
+        return 10000 if v.exodia_possible else 8
     if c.code in SPELL_VALUES:
         return SPELL_VALUES[c.code]
     if v.extra_cards:
@@ -349,8 +355,9 @@ def discard_cost(indices, v):
     for c in lost:
         if any(k.code == c.code for k in kept):
             cost -= 8
-    if any(normal_monster(c, v) and c.level <= 4 for c in v.hand) and not any(
-            normal_monster(c, v) and c.level <= 4 for c in kept):
+    def usable_normal(c):
+        return normal_monster(c,v) and c.level <= 4 and not (v.exodia_possible and c.code in EXODIA)
+    if any(usable_normal(c) for c in v.hand) and not any(usable_normal(c) for c in kept):
         cost += 75
     if (any(c.code == REBORN for c in kept) or any(c.code == REBORN for c in v.ready_set_spells)) and not from_view(v).spell_negated:
         strongest_grave = max((c.attack for c in grave_monsters(v)), default=0)
@@ -366,3 +373,53 @@ def discard_cost(indices, v):
 
 def best_discards(v, candidates, count):
     return min(combinations(tuple(candidates), count), key=lambda group: (discard_cost(group, v), group))
+
+
+def mirror_force_worth(v):
+    """Evaluate the entire visible attacking row, then the current attack.
+
+    A single attack into a stronger wall or live removal FLIP is not a
+    reason to spend Mirror Force. Multiple destructible attackers take
+    precedence over the identity of the current attacker.
+    """
+    if any(code == MIRROR_FORCE for enemy,_,_,code in v.chain_sources if not enemy):
+        return False
+    reserved = set(v.reserved_removal_slots) | set(v.pronged_reserved_enemy)
+    attackers = tuple(m for m in v.opposing if m.face_up and m.in_attack and not m.effect_protection and m.slot not in reserved)
+    if len(attackers) >= 2:
+        return True
+    if not attackers:
+        return False
+    target = attackers[0]
+    attacker = next((m for m in v.opposing if m.slot == v.incoming_attacker_slot), None)
+    defender = next((m for m in v.own if m.slot == v.incoming_target_slot), None)
+    # A different (already-attacked) enemy may still be worth clearing,
+    # but a lone harmless attacking monster should not consume this Trap.
+    if attacker is None or attacker.card is None:
+        return False
+    if target.slot == attacker.slot:
+        damage = attacker.card.attack if defender is None else (
+            max(0, attacker.card.attack - defender.card.attack) if defender.in_attack and defender.card else 0)
+        if damage >= v.life and not v.own_battle_protected:
+            return True
+        if defender and defender.card:
+            defense = defender.card.defense if defender.face_up else boosted(defender.card,v).defense
+            if not defender.in_attack and defense >= attacker.card.attack:
+                return False
+            if (not defender.face_up and not defender.disabled and not from_view(v).monster_negated
+                    and defender.card.code in FLIP_REMOVAL and flip_removable(defender.card.code,attacker,v)):
+                return False
+            stat = defender.card.attack if defender.in_attack else defense
+            if attacker.card.attack >= stat and (defender.in_attack or attacker.card.attack > stat):
+                if not defender.battle_protection and attacker.slot not in defender.protected_against:
+                    if max(defender.card.attack,defender.card.defense) >= 1800 or defender.card.attack >= 1500:
+                        return True
+    # A single large enemy can be worth removing even if another enemy
+    # declared the attack. Do not confuse a wall with a lack of answers.
+    if target.card is None:
+        return False
+    if wall_holds(replace(v,opposing=(target,))) and target.slot == attacker.slot:
+        return False
+    if not has_out(v,target,include_delayed=False,exclude=(MIRROR_FORCE,)):
+        return True
+    return False

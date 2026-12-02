@@ -372,8 +372,36 @@ class PredictionBudget:
 active_budget=ContextVar("active_prediction_budget",default=None)
 
 
+def equal_trade_worthwhile(attacker,target,own,opp,step,result,life,enemy_life,policy):
+    """Opt-in: avoid a neutral mutual destruction unless it has a payoff."""
+    if (target is None or target.card is None or not target.in_attack or
+            stat(attacker,True) != stat(target,True) or
+            any(m.slot == attacker.slot for m in step.own) or
+            any(m.slot == target.slot for m in step.opp)):
+        return True
+    stolen, types = policy
+    flags = dict(types)
+    if attacker.slot in stolen or requires_flip_resolution(attacker.card,flags):
+        return True
+    if (flags.get(target.card.code,0)&0x20 and not target.disabled
+            and not flags.get(attacker.card.code,0)&0x20):
+        return True
+    if result.enemy_life <= 0 or any(victim is None for _,victim in result.moves):
+        return True
+    # Emergency: a known next-turn lethal line disappears by trading.
+    # This reply is not itself constrained by our voluntary trade policy.
+    if sum(m.card.attack for m in opp if m.card and m.face_up) >= life:
+        def reply(enemies,defenders):
+            enemies=tuple(replace(m,in_attack=True) if not m.cannot_change_position else m
+                          for m in enemies if m.card and m.face_up)
+            return battle_rollout(enemies,defenders,enemy_life,life,ready_slots(enemies)).enemy_life
+        if reply(opp,own) <= 0 and reply(step.opp,step.own) > 0:
+            return True
+    return False
+
+
 @lru_cache(maxsize=16384)
-def battle_rollout(own, opp, life, enemy_life, ready, morphs=(), deck=None, attack_cost=0):
+def battle_rollout(own, opp, life, enemy_life, ready, morphs=(), deck=None, attack_cost=0, trade_policy=None):
     """Search attack order, target order and stopping, with each slot used once.
 
     Five monster zones bound the depth. Memoization merges equivalent attack
@@ -402,8 +430,10 @@ def battle_rollout(own, opp, life, enemy_life, ready, morphs=(), deck=None, atta
                 result=step
             else:
                 rest = battle_rollout(step.own, step.opp, step.life, step.enemy_life,
-                                      tuple(i for i in ready if i != attacker.slot),morphs,left,attack_cost)
+                                      tuple(i for i in ready if i != attacker.slot),morphs,left,attack_cost,trade_policy)
                 result = replace(rest, gain=step.gain+rest.gain, moves=step.moves+rest.moves)
+            if trade_policy is not None and not equal_trade_worthwhile(attacker,target,own,opp,step,result,life,enemy_life,trade_policy):
+                continue
             # Milling ordinary cards is not itself a reason to avoid attacking.
             # Spending the final card without winning is a major liability.
             result=replace(result,milled=result.milled+attack_cost,
@@ -426,10 +456,11 @@ def battle_restricted(s):
     return s.attack_declarations_blocked or s.opposing_battle_protected or (SWORDS in s.other_back and not state_restrictions(s).spell_negated)
 
 
-def projected_battle(s):
+def projected_battle(s, rule_trades=False):
     if battle_restricted(s):
         return BattleResult(s.own,s.opp,s.life,s.enemy_life)
-    return battle_rollout(s.own,s.opp,s.life,s.enemy_life,ready_slots(s.own),morph_targets(s),s.deck,attack_cost(s))
+    policy = (s.temporary,s.types) if rule_trades else None
+    return battle_rollout(s.own,s.opp,s.life,s.enemy_life,ready_slots(s.own),morph_targets(s),s.deck,attack_cost(s),policy)
 
 def battle_gain(attackers, defenders, life, enemy_life):
     result = battle_rollout(attackers, defenders, life, enemy_life, ready_slots(attackers))
@@ -492,10 +523,11 @@ def outcome_value(s, result):
     return .85*battle_reward(result,s.life,s.enemy_life)-.9*opponent_reply(after_battle(s,result),result.opp)
 
 
-def battle_choice_values(view, choices):
+def battle_choice_values(view, choices, rule_trades=False):
     """Execute the same rollout at real attack/target prompts, using legal
     remaining attackers (the engine's attack flags alone do not track usage)."""
     s = initial(view)
+    trade_policy = (view.stolen_slots,view.card_types) if rule_trades else None
     ready = view.battle_ready_slots
     if ready is None:
         ready = ready_slots(s.own)
@@ -517,7 +549,7 @@ def battle_choice_values(view, choices):
         return values
     for c in choices:
         if c.action == "battle_phase":
-            result = projected_battle(s)
+            result = projected_battle(s,rule_trades=rule_trades)
             value=(outcome_value(s,result)-passing)*20 if result.moves else -.5
             if (not cost or s.deck>cost) and any(stat(m,True)>PROBE_THRESHOLD and
                    any(unknown_set(target) for target in possible_targets(m,s.opp))
@@ -561,8 +593,11 @@ def battle_choice_values(view, choices):
                 result=step
             else:
                 rest=battle_rollout(step.own,step.opp,step.life,step.enemy_life,
-                                    tuple(i for i in ready if i!=attacker.slot),morph_targets(s),s.deck-paid,cost)
+                                    tuple(i for i in ready if i!=attacker.slot),morph_targets(s),s.deck-paid,cost,trade_policy)
                 result=replace(rest,gain=step.gain+rest.gain,moves=step.moves+rest.moves)
+            if trade_policy is not None and not equal_trade_worthwhile(attacker,target,s.own,s.opp,step,result,s.life,s.enemy_life,trade_policy):
+                scores.append(-1000.0)
+                continue
             result=replace(result,milled=result.milled+paid,
                            gain=result.gain-(95 if paid and s.deck==paid and result.enemy_life>0 else 0))
             value=(outcome_value(s,result)-passing)*20

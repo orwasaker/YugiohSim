@@ -140,3 +140,15 @@ From the main deck-selection menu, open **Card Artwork**, search for a card, pre
 ### Deck folders
 
 The main menu reads the recursive `decks/` library. Shipped Kaiba, Yugi and diagnostic decks are ordinary JSON files in `decks/Kaiba/`, `decks/Yugi/` and `decks/Test/`. Move a file to any nested folder, then click Refresh Decks, return to the deck menu, or restart to see the new location. The three generated training fixtures remain under Training. Each file has a stable ID, display name, description, kind, and Main/Extra/Side passcode lists. The deck ID is not derived from its path. New YDKE imports are individual JSON files at the root of `decks/` and may be moved manually. Old imported_decks.json libraries are migrated once without deleting the original backup. The eight Yugi YDC files were converted using the chaos-rift Konami ID/passcode mapping; Dian Keto uses its printed passcode 84257639. No cards were substituted. The headless simulator lists folder paths alongside flat deck IDs and supports all these decks.
+
+
+### Yugi rule-driven pilots
+
+Yugi Sets #1–#4 share the opt-in rule-driven early-era pilot instead of
+the generic multi-action planner. Set #4 normally plays for battle victory
+while retaining its Exodia pieces. In single-player with the current AI,
+the Set #4 CPU has a seeded, intentionally biased initial deck shuffle:
+75% of seeds place one randomly selected piece in each of the top-first
+draw ranges 1–5, 6–8, 9–11, 12–14 and 15–18. The other 25% use the normal
+shuffle. No cards are added and mid-duel draws/shuffles are unchanged.
+Human decks and headless self-play benchmarks use the ordinary shuffle.

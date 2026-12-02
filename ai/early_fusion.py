@@ -19,7 +19,7 @@ def fusion_options(v, next_turn=False, require_spell=True, extra_body_slot=None)
     if require_spell and not spell_ready(POLY, v, next_turn):
         return ()
     s = initial(v)
-    before = projected_battle(s) if v.battle_available and not battle_restricted(s) else None
+    before = projected_battle(s, rule_trades=True) if v.battle_available and not battle_restricted(s) else None
     options = []
     for fusion in v.extra_cards:
         recipe = FUSIONS.get(fusion.code)
@@ -42,7 +42,7 @@ def fusion_options(v, next_turn=False, require_spell=True, extra_body_slot=None)
                 extra_cards=tuple(extra),
                 stolen_slots=tuple(i for i in v.stolen_slots if i not in slots),
                 position_locks=tuple(i for i in v.position_locks if i not in slots))
-            after = projected_battle(initial(projected)) if before is not None else None
+            after = projected_battle(initial(projected), rule_trades=True) if before is not None else None
             # A hypothetical lethal line must not rely on guessing a set card.
             lethal = after is not None and all(m.card is not None for m in v.opposing) and after.enemy_life <= 0
             already_lethal = before is not None and before.enemy_life <= 0

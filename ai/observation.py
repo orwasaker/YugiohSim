@@ -105,6 +105,9 @@ class Observation:
     pronged_reserved_own: tuple[int, ...] = ()
     pronged_reserved_enemy: tuple[int, ...] = ()
     pronged_unconfirmed: bool = False
+    # Only own information/publicly selected targets, never hidden identity.
+    exodia_possible: bool = False
+    reserved_removal_slots: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)

@@ -11,7 +11,8 @@ from ai.decision_log import DecisionLog
 from dataclasses import replace
 from ai.decks.early_era import score_choices as score_early, utility
 from ai.early_effects import hand_value
-from ai.early_rules import best_discards, RULE_PILOTS, TWO_PRONGED
+from ai.early_rules import best_discards, RULE_PILOTS, TWO_PRONGED, FLIP_REMOVAL
+from ai.exodia import EXODIA, EXODIA_PROFILE, bias_exodia_order
 
 from .beatdown_match import (
     BIG_EYE, DECK_LISTS, DRAW, FACE_UP, FLIP_SUMMONING, HINT, IN_ATTACK, MOVE, POS_CHANGE, SHUFFLE_HAND, NormalMonsterState,
@@ -215,6 +216,10 @@ class PlayableDuel:
         self.ai_relinquished_used = set()
         self.forced_prompt_counts = Counter()
         orders, extra_decks, cards = make_decks(decks, resources, Random(seed))
+        # Single-player Set #4 CPU only. Keep ordinary human shuffles and
+        # self-play benchmarks unbiased. Use a separate deterministic RNG.
+        if not self_play and opposing_deck == EXODIA_PROFILE and self.ai_policies[1] == "current":
+            orders[1] = bias_exodia_order(orders[1], Random(seed ^ 0x45584F444941))
         self.deck_orders = tuple(tuple(order) for order in orders)
         self.initial_extra_decks = tuple(tuple(order) for order in extra_decks)
         self.state = NormalMonsterState(cards)
@@ -292,6 +297,9 @@ class PlayableDuel:
         self.chain_visual_links = {}
         self.ai_pronged_commitments = {}
         self.ai_pronged_selecting = None
+        self.ai_removal_targets = set()
+        # Known pieces taken out of an AI's own hand by control/exchange.
+        self.ai_exodia_transferred = (set(),set())
         self.chain_presented = False
         self.resolving_origin = None
         self.resolving_code = None
@@ -920,6 +928,7 @@ class PlayableDuel:
             self.chain_visual_links.clear()
             self.ai_pronged_commitments.clear()
             self.ai_pronged_selecting = None
+            self.ai_removal_targets.clear()
             self.crush_initial_links.clear()
             self.resolving_chain = False
             self.effect_resolution += 1
@@ -994,6 +1003,11 @@ class PlayableDuel:
                 self.record_position(player, slot, pos, "flip_summon", opening_stats=True)
         elif kind == MOVE:
             code, old_player, old_location, slot, previous, player, location, new_slot, pos, reason = move
+            if code in EXODIA and old_player != player and old_location in (LOCATION_HAND,LOCATION_MZONE,LOCATION_DECK):
+                if self.ai_profiles[old_player] == EXODIA_PROFILE:
+                    self.ai_exodia_transferred[old_player].add(code)
+                if self.ai_profiles[player] == EXODIA_PROFILE and location in (LOCATION_HAND,LOCATION_DECK):
+                    self.ai_exodia_transferred[player].discard(code)
             cyber_departure = self.resolving_code == 34124316 and old_location == LOCATION_DECK and location in (LOCATION_MZONE, LOCATION_HAND, LOCATION_GRAVE)
             if cyber_departure:
                 self.reveal_cyber_card(old_player, code)
@@ -1065,6 +1079,7 @@ class PlayableDuel:
                 if (old_player, old_location, slot) != (player, location, new_slot):
                     self.ai_stolen_slots.discard((old_player, slot))
                     self.ai_equipped_control_slots.discard((old_player, slot))
+                    self.ai_removal_targets.discard((1-old_player, slot))
                     self.revived_slots.discard((old_player, slot))
                     attacked = (old_player, slot) in self.attacked_slots
                     locked = (old_player, slot) in self.position_locks
@@ -1820,7 +1835,17 @@ class PlayableDuel:
                                if face and code in BACKROW_GATES and not (jinzo_live or decree_live and code!=ROYAL_DECREE))
                 commitments = [entry for key,entry in self.ai_pronged_commitments.items()
                                if key[0] == player and (kind in (CHAIN,IDLE,BATTLE) or key != self.ai_pronged_selecting)]
+                # Set #4 has exactly one of each piece and no own recovery
+                # from field/GY/banishment to hand. No hidden hand/deck peek.
+                lost_pieces = {c.code for c in self.state.graves[player]} | self.ai_exodia_transferred[player]
+                lost_pieces.update(code for code,_ in self.banished[player])
+                lost_pieces.update(m.card.code for m in view.own if m.card and m.slot not in
+                    {slot for seat,slot in self.ai_stolen_slots | self.ai_equipped_control_slots if seat == player})
+                # A piece returned to hand is again obtainable.
+                lost_pieces.difference_update(c.code for c in view.hand)
                 view = replace(view,
+                               exodia_possible=self.ai_profiles[player] == EXODIA_PROFILE and not bool(EXODIA & lost_pieces),
+                               reserved_removal_slots=tuple(sorted(slot for seat,slot in self.ai_removal_targets if seat == player)),
                                pronged_reserved_own=tuple(sorted({slot for entry in commitments for slot in entry[0]})),
                                pronged_reserved_enemy=tuple(sorted({slot for entry in commitments for slot in entry[1]})),
                                pronged_unconfirmed=any(len(entry[0]) != 2 or len(entry[1]) != 1 for entry in commitments),
@@ -2225,6 +2250,11 @@ class PlayableDuel:
             self.coin_calls[player] = int(choice.action == "coin_heads")
         if choice.action in TARGET_ACTIONS or (choice.action == "select_toggle" and not self.fusion_material_prompt):
             locations = raw.targets or (raw.target,)
+            if self.is_ai(player) and self.ai_profiles[player] in RULE_PILOTS and (
+                    self.resolving_code or self.activating_code) in FLIP_REMOVAL | {TWO_PRONGED}:
+                for location in locations:
+                    if location and location[:2] == (1-player, LOCATION_MZONE):
+                        self.ai_removal_targets.add((player,location[2]))
             self.confirmed_targets.update(locations)
             on_board = [target for target in locations if player != 0 or target[1] != LOCATION_GRAVE]
             if on_board:
