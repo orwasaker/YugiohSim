@@ -161,6 +161,105 @@ def _save_raigeki(v,result):
                 result[i]=_with_score(item,max(item.score,850),"raigeki_prevents_known_lethal")
 
 
+def _attack_position_candidates(v,result):
+    """Use only the core's legal reposition commands, not imagined flips."""
+    from ai.predictive import requires_flip_resolution
+    flags=dict(v.card_types)
+    row={m.slot:m for m in v.own}
+    for i,item in enumerate(result):
+        c=item.choice
+        if c.action!="reposition" or c.opposing_target or c.slot not in row:
+            continue
+        m=row[c.slot]
+        if (m.card is None or m.in_attack or m.cannot_change_position
+                or m.slot in v.position_locks or item.score<=-100000000):
+            continue
+        # A face-down effect monster may have a mandatory resolution.
+        # Let the card-specific pilot decide it, rather than assuming
+        # that it simply becomes an attacker.
+        if not m.face_up and (requires_flip_resolution(m.card,flags)
+                or is_flip(m.card,v) or not flags.get(m.card.code,0x11)&0x10):
+            continue
+        yield i,m
+
+
+def _prepare_attack_positions(v,result):
+    """Compare actual public-board battle lines before committing to BP.
+
+    A position change must add a worthwhile attack, not merely reveal a
+    monster. Re-evaluate the board after each native position change.
+    """
+    if v.opponent_turn or v.battle_active:
+        return
+    candidates=list(_attack_position_candidates(v,result))
+    if not candidates:
+        return
+    if v.main_phase_2:
+        # Without another battle there is no payoff from exposing a
+        # normal defender. Keep defensive position changes, FLIP effects,
+        # and effect-specific decisions outside this veto. Normal monsters
+        # can already be tributed or used for the supported hand/field
+        # Fusion recipes while face-down; flipping is not a prerequisite.
+        threat=enemy_threat(v)
+        types=dict(v.card_types)
+        for i,m in candidates:
+            if not types.get(m.card.code,0x11)&0x10:
+                continue
+            card=m.card if m.face_up else boosted(m.card,v)
+            # Exception: a known opponent could destroy this monster in
+            # defense but not in attack. Do not prohibit a useful stance.
+            defensive_benefit=card.defense<threat<card.attack
+            if not defensive_benefit:
+                result[i]=_with_score(result[i],min(result[i].score,-10000),
+                                      "no_offensive_position_change_after_battle")
+        return
+    bp=[item.score for item in result if item.choice.action=="battle_phase"]
+    if not v.battle_available or not bp:
+        return
+    from ai.predictive import initial, projected_battle, battle_restricted, outcome_value
+    state=initial(v)
+    if battle_restricted(state):
+        return
+    baseline=projected_battle(state,rule_trades=True)
+    if baseline.enemy_life<=0 and all(m.card is not None for m in v.opposing):
+        return  # already winning: no unnecessary additional exposure
+    base_value=outcome_value(state,baseline)
+    gains=[]
+    for i,m in candidates:
+        if m.cannot_attack:
+            continue
+        card=m.card if m.face_up else boosted(m.card,v)
+        changed=replace(m,card=card,face_up=True,in_attack=True)
+        child=replace(state,own=tuple(changed if n.slot==m.slot else n for n in state.own),
+                      position_locks=tuple(sorted(set(state.position_locks)|{m.slot})))
+        battle=projected_battle(child,rule_trades=True)
+        # Only promote a preparation actually used in the improved line.
+        if not any(attacker==m.slot for attacker,_ in battle.moves):
+            continue
+        if battle.life<=0 or not (battle.enemy_life<baseline.enemy_life or len(battle.opp)<len(baseline.opp)):
+            continue
+        lethal=battle.enemy_life<=0 and all(n.card is not None for n in v.opposing)
+        if card.attack<=600 and v.life<=2500 and not lethal:
+            continue
+        # Don't label a guessed face-down matchup as guaranteed lethal.
+        if battle.enemy_life<=0 and not lethal:
+            continue
+        gain=outcome_value(child,battle)-base_value
+        if gain>1e-8:
+            gains.append((i,gain,lethal))
+    if not gains:
+        return
+    # Beat entering battle now (or passing if no current attackers).
+    # Leave unrelated spell, summon and combo priorities intact.
+    threshold=max(bp+[item.score for item in result if item.choice.action=="end_phase"])+1
+    for i,gain,lethal in gains:
+        priority=threshold+min(5.0,gain*.1)
+        if lethal:
+            priority=max(priority,1050)
+        result[i]=_with_score(result[i],max(result[i].score,priority),
+                              "prepare_profitable_attack_before_battle")
+
+
 def apply_shared_preferences(v,ranked):
     result=list(ranked)
     _save_raigeki(v,result)
@@ -168,4 +267,5 @@ def apply_shared_preferences(v,ranked):
     _prefer_unspent_targets(v,result)
     _defensive_sets(v,result)
     _limit_pronged_sets(v,result)
+    _prepare_attack_positions(v,result)
     return result
