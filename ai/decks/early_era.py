@@ -397,7 +397,10 @@ def conserve_single_defender_wipe(c,v):
     if not v.main_phase_2 or c.action!="activate" or len(v.opposing)!=1:
         return False
     code=c.card.code if c.card else c.source_code
-    if code not in {12580477,53129443,69162969,14532163}:return False
+    if code==12580477:
+        from ai.early_rules import conserve_raigeki_mp2
+        return conserve_raigeki_mp2(v)
+    if code not in {53129443,69162969,14532163}:return False
     # Lightning Storm has a separate backrow-removal mode.
     if code==14532163 and v.opposing_backrow:return False
     target=v.opposing[0]

@@ -452,3 +452,43 @@ def mirror_force_worth(v):
     if not has_out(v,target,include_delayed=False,exclude=(MIRROR_FORCE,)):
         return True
     return False
+
+
+def conserve_raigeki_mp2(v):
+    """Save a one-target Raigeki for MP1 unless the known board is lethal.
+
+    No guesses about future draws or hidden enemy cards. Compare the
+    opponent's next attack against the actual surviving defense.
+    """
+    if not v.main_phase_2 or len(v.opposing)!=1:
+        return False
+    target=v.opposing[0]
+    if not removable(target,False):
+        return True
+    return not (projected_incoming(v)>=v.life and
+                projected_incoming(v,excluded=(target.slot,))<v.life)
+
+
+def doomed_pronged_slots(v):
+    """Own monsters already due to die to an opposing one-sided wipe.
+
+    Only the latest opposing chain link is projected: a later negation
+    or a different resolution may save them. Destruction protection,
+    existing reservations and temporary control are respected.
+    """
+    if v.chain_is_own or v.chain_code not in (RAIGEKI,69162969):
+        return ()
+    if not any(enemy and code==v.chain_code for enemy,_,_,code in v.chain_sources):
+        return ()
+    if from_view(v).spell_negated or v.pronged_unconfirmed:
+        return ()
+    return tuple(m.slot for m in v.own if not m.effect_protection
+                 and m.slot not in v.pronged_reserved_own
+                 and (v.chain_code==RAIGEKI or m.face_up))
+
+
+def doomed_pronged_targets(v):
+    if len(doomed_pronged_slots(v))<2:
+        return ()
+    return tuple(m for m in v.opposing if removable(m)
+                 and m.slot not in v.reserved_removal_slots+v.pronged_reserved_enemy)

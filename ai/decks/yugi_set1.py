@@ -57,7 +57,10 @@ def revive_rank(c, v):
     similar = any(n.attack >= card.attack and n.defense >= card.defense * .75
                   and not group for n, group in possible_normals(v))
     if strong_targets and can_attack_now(v) and not similar:
-        return 300 + max((target_stat(t) or 0) for t in strong_targets) / 100
+        # Clearing the same threat is not the same board payoff. Break
+        # ties using actual boosted ATK, then DEF, and favor broader outs.
+        return (300 + max((target_stat(t) or 0) for t in strong_targets) / 100
+                + card.attack/1000 + card.defense/100000 + len(strong_targets)*.1)
     if followup:
         return 110 + card.attack / 100
     if card.attack >= max(1500, enemy_threat(v)) and not similar:
@@ -105,13 +108,18 @@ def control_rank(m, v):
 
 
 def raigeki_worth(v):
+    if conserve_raigeki_mp2(v):
+        return -10000
     targets = tuple(m for m in v.opposing if removable(m, False))
     if not targets:
         return -1
     survivors = tuple(m for m in v.opposing if m not in targets)
     if clear_lethal(v, survivors):
         return 950
-    if len(v.opposing) >= 2:
+    if len(targets) >= 2:
+        return 850
+    if v.main_phase_2 and len(v.opposing)==1:
+        # The shared timing check admitted only a known lethal emergency.
         return 850
     target = targets[0]
     if target.card and target.card.code in DANGEROUS | FLIP_REMOVAL and not target.disabled and not from_view(v).monster_negated:
@@ -126,6 +134,9 @@ def raigeki_worth(v):
 def pronged_targets(v):
     if v.pronged_unconfirmed:
         return ()
+    doomed=doomed_pronged_targets(v)
+    if doomed:
+        return doomed
     v = replace(v, own=tuple(m for m in v.own if m.slot not in v.pronged_reserved_own),
                 opposing=tuple(m for m in v.opposing if m.slot not in v.pronged_reserved_enemy))
     if len(v.own) < 2:
@@ -402,6 +413,8 @@ def score_choices(v, choices, plan_intents=None):
                 score, reason = ((1000 if good else 0) + (target_stat(target) or 0) / 100 if target and c.opposing_target else -10000), "pronged_target"
                 if not c.opposing_target and target:
                     score = -material_cost(target,v)
+                    if c.slot in doomed_pronged_slots(v):
+                        score += 100000
                 if c.slot in (v.pronged_reserved_enemy if c.opposing_target else v.pronged_reserved_own):
                     score = -100000
             elif v.effect_code in FLIP_REMOVAL | {TRAP_HOLE}:
@@ -418,8 +431,10 @@ def score_choices(v, choices, plan_intents=None):
             score, reason = (-material_cost(m, v) if m else -1000), "tribute_material"
         elif a in ("tribute_group", "effect_group"):
             score, reason = -sum(material_cost(m, v) for m in v.own if m.slot in c.slots), "least_cost_materials"
-            if v.effect_code == TWO_PRONGED and a == "effect_group" and set(c.slots).intersection(v.pronged_reserved_own):
-                score, reason = -100000, "avoid_already_targeted_materials"
+            if v.effect_code == TWO_PRONGED and a == "effect_group":
+                score += 100000*len(set(c.slots).intersection(doomed_pronged_slots(v)))
+                if set(c.slots).intersection(v.pronged_reserved_own):
+                    score, reason = -100000, "avoid_already_targeted_materials"
         elif a == "discard_group":
             score, reason = -discard_cost(c.slots, v), "preserve_hand_resources"
         elif a == "discard" and c.slot is not None:

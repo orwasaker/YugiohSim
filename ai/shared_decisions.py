@@ -5,7 +5,9 @@ strategic priority over other actions. The native engine remains authoritative.
 """
 from dataclasses import replace
 from ai.early_rules import (BUG, HANE_HANE, TWO_PRONGED, boosted, beats, is_flip,
-                            enemy_threat, EXODIA, KURIBOH, normal_monster)
+                            enemy_threat, EXODIA, KURIBOH, normal_monster, RAIGEKI,
+                            conserve_raigeki_mp2, doomed_pronged_slots, doomed_pronged_targets)
+from ai.floodgates import card_activation_state
 
 # Explicit single-monster destruction/bounce effects. No generic equip,
 # tribute, search, or attack-target selection is affected.
@@ -125,8 +127,44 @@ def _limit_pronged_sets(v,result):
             result[i]=_with_score(item,min(item.score,-10000),"retain_redundant_two_pronged")
 
 
+def _chain_doomed_materials(v,result):
+    # All pilots may exploit the free exchange, but never override a
+    # floodgate or the native repeated-activation guard.
+    targets=doomed_pronged_targets(v)
+    slots=set(doomed_pronged_slots(v))
+    if not targets:
+        return
+    for i,item in enumerate(result):
+        c=item.choice
+        code=c.card.code if c.card else c.source_code
+        if c.action=="chain" and code==TWO_PRONGED and not card_activation_state(c,v) and item.score>-100000000:
+            result[i]=_with_score(item,max(item.score,1100),"consume_doomed_monsters")
+        elif v.effect_code==TWO_PRONGED:
+            if c.action=="effect_group" and set(c.slots)<=slots and len(c.slots)==2:
+                result[i]=_with_score(item,max(item.score,100000),"consume_doomed_materials")
+            elif c.action in ("effect_target","select_toggle") and c.target_zone==4:
+                if not c.opposing_target and c.slot in slots:
+                    result[i]=_with_score(item,max(item.score,100000),"consume_doomed_materials")
+
+
+def _save_raigeki(v,result):
+    if not v.main_phase_2 or len(v.opposing)!=1:
+        return
+    save=conserve_raigeki_mp2(v)
+    for i,item in enumerate(result):
+        c=item.choice
+        code=c.card.code if c.card else c.source_code
+        if c.action=="activate" and code==RAIGEKI:
+            if save:
+                result[i]=_with_score(item,min(item.score,-10000),"save_raigeki_for_main1")
+            elif not card_activation_state(c,v) and item.score>-100000000:
+                result[i]=_with_score(item,max(item.score,850),"raigeki_prevents_known_lethal")
+
+
 def apply_shared_preferences(v,ranked):
     result=list(ranked)
+    _save_raigeki(v,result)
+    _chain_doomed_materials(v,result)
     _prefer_unspent_targets(v,result)
     _defensive_sets(v,result)
     _limit_pronged_sets(v,result)
