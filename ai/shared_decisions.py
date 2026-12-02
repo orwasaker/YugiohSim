@@ -260,6 +260,79 @@ def _prepare_attack_positions(v,result):
                               "prepare_profitable_attack_before_battle")
 
 
+def _prefer_cheaper_lethal_removal(v,result):
+    """Prefer a ready, cheaper removal effect if it produces the same win.
+
+    Work from native legal choices, not merely a set FLIP monster that
+    might have been placed this turn or be unable to flip. Unknown
+    opposing identities remain unknown.
+    """
+    if v.opponent_turn or v.main_phase_2 or not v.battle_available:
+        return
+    from ai.early_defense import pronged_exchange
+    from ai.early_rules import FLIP_REMOVAL, flip_removable, DARK_HOLE, FISSURE, removable
+    from ai.early_kk import fissure_targets
+    from ai.floodgates import from_view
+    from ai.decks.yugi_set1 import clear_lethal
+    expensive=[i for i,item in enumerate(result)
+               if item.choice.action in ("activate","chain") and
+               (item.choice.card.code if item.choice.card else item.choice.source_code) in (TWO_PRONGED,DARK_HOLE)
+               and item.score>0]
+    if not expensive or clear_lethal(v,v.opposing):
+        return
+    options=None
+    costly=[]
+    for i in expensive:
+        c=result[i].choice
+        code=c.card.code if c.card else c.source_code
+        if code==TWO_PRONGED:
+            if options is None:
+                options=pronged_exchange(v)
+            if options:
+                _,slots,target=options[0]
+                reduced=replace(v,own=tuple(m for m in v.own if m.slot not in slots))
+                if clear_lethal(reduced,tuple(t for t in v.opposing if t.slot!=target.slot)):
+                    costly.append(i)
+        elif code==DARK_HOLE:
+            own=tuple(m for m in v.own if not removable(m,False))
+            enemy=tuple(m for m in v.opposing if not removable(m,False))
+            if len(own)<len(v.own) and clear_lethal(replace(v,own=own),enemy):
+                costly.append(i)
+    if not costly:
+        return
+    for i,item in enumerate(result):
+        c=item.choice
+        if item.score<=0 or not c.card:
+            continue
+        board=v
+        targets=()
+        if c.action=="reposition" and c.card.code in FLIP_REMOVAL and not from_view(v).monster_negated:
+            m=next((m for m in v.own if m.slot==c.slot and not m.face_up and
+                    not m.disabled and m.slot not in v.stolen_slots),None)
+            if not m:
+                continue
+            targets=tuple(t for t in v.opposing if flip_removable(c.card.code,t,v))
+            board=replace(v,own=tuple(replace(n,card=boosted(n.card,v),face_up=True,in_attack=True)
+                                      if n.slot==m.slot else n for n in v.own))
+        elif c.action=="activate" and not card_activation_state(c,v):
+            if c.card.code==FISSURE:
+                targets=fissure_targets(v)
+                if not all(removable(t,False) for t in targets):
+                    continue
+            elif c.card.code==RAIGEKI:
+                # A one-sided wipe always preserves our own field.
+                if clear_lethal(v,tuple(t for t in v.opposing if not removable(t,False))):
+                    result[i]=_with_score(item,max(item.score,max(result[j].score for j in costly)+1),
+                                          "prefer_cheaper_lethal_removal")
+                continue
+        # Be conservative about mandatory target selection: every legal
+        # enemy target must leave lethal available, not only our favorite.
+        if targets and all(clear_lethal(board,tuple(t for t in v.opposing if t.slot!=target.slot))
+                           for target in targets):
+            result[i]=_with_score(item,max(item.score,max(result[j].score for j in costly)+1),
+                                  "prefer_cheaper_lethal_removal")
+
+
 def _retained_pronged_plan(v,result):
     """Keep a single activation's choice consistent through native prompts.
     Fall back to legal choices if the originally planned target is absent."""
@@ -430,5 +503,6 @@ def apply_shared_preferences(v,ranked):
     _prepare_normal_summons(v,result)
     _safer_unknown_probe(v,result)
     _kuriboh_policy(v,result)
+    _prefer_cheaper_lethal_removal(v,result)
     _retained_pronged_plan(v,result)
     return result

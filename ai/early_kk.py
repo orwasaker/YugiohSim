@@ -104,6 +104,27 @@ def dark_hole_value(v):
                   for m in known if m in victims)
     if walls and not exposed and not dangerous:
         return -10000
+    # A dominant attacker can clear weaker monsters over successive
+    # battles. Do not trade it away merely because there are two or
+    # more enemies. Compare their current battle stats and potential
+    # attack position, not just their number or printed ATK.
+    dominant=any(m.card and m.face_up and m.in_attack and not m.cannot_attack
+                 and all(t.face_up and t.card and
+                         not t.battle_target_restricted and
+                         beats(m.card.attack,t,m.slot) and
+                         (t.cannot_attack or t.card.attack<m.card.attack)
+                         for t in v.opposing)
+                 for m in valuable_losses)
+    if dominant and not exposed and not dangerous:
+        return -10000
+    # Several retained attackers may also clear the whole known row
+    # safely in the current Battle Phase.
+    if valuable_losses and v.battle_available and not dangerous and all(t.face_up and t.card for t in v.opposing):
+        from ai.predictive import initial, projected_battle
+        result=projected_battle(initial(v),rule_trades=True)
+        if not result.opp and result.life>=v.life and all(
+                any(n.slot==m.slot for n in result.own) for m in valuable_losses):
+            return -10000
     cost=sum(own_value(m) for m in losses)
     gain=sum(combat_value(m)*(.35 if valuable_losses and (not m.face_up or m.card is None) else 1.0)
              for m in victims)
