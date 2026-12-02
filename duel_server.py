@@ -41,6 +41,7 @@ def serve(stream, core, resources, token, test_seed):
     write(stream, {"type": "menu", "decks": deck_menu()})
     duel = None
     previous_decks = None
+    previous_classic_field_spells = True
     starts = 0
     try:
         while (request := read(stream)) is not None:
@@ -53,11 +54,15 @@ def serve(stream, core, resources, token, test_seed):
                     if not decks:
                         raise ValueError("Choose decks before starting the duel.")
                     seed = secrets.randbits(64) if test_seed is None else test_seed + starts
-                    fresh = PlayableDuel(core, resources, decks, seed)
+                    classic_field_spells = request.get("classic_field_spells", previous_classic_field_spells if command == "rematch" else True)
+                    if not isinstance(classic_field_spells, bool):
+                        raise ValueError("Field Spell rule must be a boolean.")
+                    fresh = PlayableDuel(core, resources, decks, seed, classic_field_spells=classic_field_spells)
                     if duel:
                         duel.close()
                     duel = fresh
                     previous_decks = decks
+                    previous_classic_field_spells = classic_field_spells
                     starts += 1
                     response = duel.snapshot()
                 elif command == "import_ydke" and duel is None:

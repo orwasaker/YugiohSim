@@ -192,7 +192,7 @@ def deck_view(resources, key):
 
 
 class PlayableDuel:
-    def __init__(self, core, resources, decks, seed, *, self_play=False, log_dir=None, detailed=True, policies=None):
+    def __init__(self, core, resources, decks, seed, *, self_play=False, log_dir=None, detailed=True, policies=None, classic_field_spells=True):
         player_deck, opposing_deck = decks
         if any(key not in DECK_INFO and key not in IMPORTED for key in decks):
             raise ValueError("Choose an available deck for each side.")
@@ -201,6 +201,7 @@ class PlayableDuel:
         self.deck_labels = [IMPORTED[key]['name'] if key in IMPORTED else DECK_INFO[key][0] for key in decks]
         self.opponent_deck = opposing_deck
         self.self_play = self_play
+        self.classic_field_spells = bool(classic_field_spells)
         self.ai_profiles = tuple(decks)
         self.ai_policies = tuple(policies or ("current", "current"))
         if any(policy not in ("current", "beatdown") for policy in self.ai_policies):
@@ -230,7 +231,8 @@ class PlayableDuel:
         self.field_asset_queue = [resources.field_asset_card(code) for code in sorted(cards)
                                   if resources.cards[code].type & TYPE_FIELD]
         engine_rng = Random(seed)
-        self.duel = Duel(core, resources, tuple(engine_rng.getrandbits(64) for _ in range(4)))
+        self.duel = Duel(core, resources, tuple(engine_rng.getrandbits(64) for _ in range(4)),
+                         classic_field_spells=self.classic_field_spells)
         self.turn_player = 0
         self.phase = ("", "Duel in progress")
         self.announced_phase = None
@@ -1861,6 +1863,7 @@ class PlayableDuel:
                                pronged_plan_enemy=pronged_plan[1],
                                pronged_selected_own=tuple(sorted(pronged_selected[0])),
                                pronged_selected_enemy=tuple(sorted(pronged_selected[1])),
+                               classic_field_spells=self.classic_field_spells,
                                active_own_backrow=active_backrows[0],active_opposing_backrow=active_backrows[1],
                                disabled_floodgates=disabled,
                                set_spell_codes=tuple(code for _,code in set_spells),
@@ -2614,5 +2617,6 @@ class PlayableDuel:
                 "ai_log_error": self.decision_log.error, "ai_decisions": self.decision_log.drain(),
                 "prompt": prompt, "result": self.result, "debug_mode": self.debug_mode,
                 "native_debug_mode": self.native_debug_mode,
+                "classic_field_spells": self.classic_field_spells,
                 "in_damage_step": self.in_damage_step,
                 "normal_placement_used": 0 in self.normal_placements}

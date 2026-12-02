@@ -504,5 +504,8 @@ def apply_shared_preferences(v,ranked):
     _safer_unknown_probe(v,result)
     _kuriboh_policy(v,result)
     _prefer_cheaper_lethal_removal(v,result)
+    from ai.attack_lock_policy import defense_preferences
+    for i,(score,reason) in defense_preferences(v,result).items():
+        result[i]=_with_score(result[i],score,reason)
     _retained_pronged_plan(v,result)
     return result

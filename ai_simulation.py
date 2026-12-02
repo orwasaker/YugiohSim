@@ -100,7 +100,7 @@ def run_worker(job_file):
         IMPORTED.update(job["imported"])
         duel = PlayableDuel(core, resources, tuple(job["decks"]), job["seed"],
                             self_play=True, log_dir=folder, detailed=job["detailed"],
-                            policies=job["policies"])
+                            policies=job["policies"], classic_field_spells=job.get("classic_field_spells", True))
         result["deck_orders"] = duel.deck_orders
         result["extra_decks"] = duel.initial_extra_decks
         # Persist the actual deck orders before play so a native crash is reproducible.
@@ -274,6 +274,7 @@ def main():
     parser.add_argument("--policy2",choices=("current","beatdown"),default="current")
     parser.add_argument("--timeout",type=int,default=180)
     parser.add_argument("--max-turns",type=int,default=150)
+    parser.add_argument("--modern-field-spells",action="store_true",help="allow one face-up Field Spell per player in new batches")
     parser.add_argument("--output",type=Path,default=ROOT/"logs"/"ai-simulation")
     parser.add_argument("--jobs",type=Path,help="reuse an earlier batch ZIP or jobs.json")
     parser.add_argument("--recover",type=Path,help="archive a stopped batch directory without replaying duels")
@@ -316,6 +317,9 @@ def main():
     if args.jobs:
         manifest = load_manifest(args.jobs)
         jobs = manifest["jobs"]
+        # Older manifests were recorded under the previous MR5 default.
+        for job in jobs:
+            job.setdefault("classic_field_spells",False)
         seed = manifest["seed"]
         imported = manifest.get("imported",{})
         IMPORTED.update(imported)
@@ -325,6 +329,8 @@ def main():
             raise SystemExit("Invalid deck ID or number of duels.")
         jobs = make_jobs(args.duels,seed,args.player1,args.player2,sorted(DECK_INFO),
                          True,(args.policy1,args.policy2))
+        for job in jobs:
+            job["classic_field_spells"]=not args.modern_field_spells
         used = {deck for job in jobs for deck in job["decks"]}
         imported = {deck:IMPORTED[deck] for deck in used if deck in IMPORTED}
     batch = args.output.resolve()/("batch_"+datetime.now().strftime("%Y%m%d-%H%M%S")+"_"+secrets.token_hex(3))

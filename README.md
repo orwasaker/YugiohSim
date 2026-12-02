@@ -46,6 +46,10 @@ This opens the real Godot window with its output muted, drives the in-game contr
 
 Use `/specialcheck` in place of `/check` to run the shorter muted Vanguard fixture. It checks Megacyber’s four-option right-click cycle, the Special Summon sound cue, and the animation into face-up Defense Position.
 
+### Field Spell rules
+
+In **Options → Field Spell rules (next duel)**, Classic (default) permits only one active Field Spell across both players. Activating a replacement uses the native engine's historical single-field flag. Modern permits one Field Spell per player. This setting is saved and takes effect at the next duel or rematch; the AI observes the same rule as the core. Other duel flags are unchanged. New AI simulation batches also default to Classic; use `--modern-field-spells` for the previous two-field behavior. Archived pre-option batches retain their historical rules when replayed.
+
 ### Field Spell graphics
 
 Vanguard includes one Geartown and one A Legendary Ocean. Existing artwork pairs such as Yami load from `.reference/k/duel/field`. The simulator prepares missing pairs in the background at duel setup. Each missing background or title is resolved separately in this order: original, custom, saved generated asset. The game continues on its normal board if a background is unavailable.

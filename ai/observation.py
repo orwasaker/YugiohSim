@@ -119,6 +119,7 @@ class Observation:
     selection_hint: int | None = None
     damage_step: bool = False
     battle_damage_resolved: bool = False
+    classic_field_spells: bool = True
 
 
 @dataclass(frozen=True)

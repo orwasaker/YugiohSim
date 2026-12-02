@@ -80,14 +80,16 @@ def boosted(c, v):
 
 def simple_field_worthwhile(code, v):
     own, enemy = field_codes(v)
-    if code not in SIMPLE_FIELDS or code in own + enemy:
+    if code not in SIMPLE_FIELDS or code in own or (v.classic_field_spells and code in enemy):
         return False
+    # In modern rules the opposing Field Spell remains active.
+    replaced=own+enemy if v.classic_field_spells else own
     def changes(row):
         result = []
         for m in row:
             if m.card is None:
                 continue
-            delta = field_delta(code,m.card,v) - sum(field_delta(old,m.card,v) for old in own + enemy)
+            delta = field_delta(code,m.card,v) - sum(field_delta(old,m.card,v) for old in replaced)
             if delta:
                 # A fixed base stat makes comparison independent of the
                 # currently active field and avoids replacement ping-pong.
@@ -107,7 +109,7 @@ def simple_field_worthwhile(code, v):
         return sum(delta for _,delta in ours) - sum(delta for _,delta in theirs) > 0
     # Keep the agreed historical rule for taking away an enemy field, and
     # do not activate for a monster merely waiting in the hand.
-    return any(field_delta(code,m.card,v)>0 for m in v.own if m.card) or bool(enemy)
+    return any(field_delta(code,m.card,v)>0 for m in v.own if m.card) or bool(enemy and v.classic_field_spells)
 
 
 def enemy_threat(v):

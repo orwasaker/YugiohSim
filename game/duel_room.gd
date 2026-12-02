@@ -187,6 +187,7 @@ var hovered_tile: Button
 var hovered_location: Array = []
 var hovered_choice := 0
 var automatic_placement := true
+var classic_field_spells := true
 var attack_ready := {}
 var damage_cost_landed_at := -1
 var selected_attacker := -1
@@ -248,6 +249,7 @@ func _ready() -> void:
 		var settings := ConfigFile.new()
 		if settings.load(SETTINGS_PATH) == OK:
 			automatic_placement = bool(settings.get_value("duel", "automatic_placement", true))
+			classic_field_spells = bool(settings.get_value("duel", "classic_field_spells", true))
 			effects.sword_speed = clampf(float(settings.get_value("duel", "sword_speed", 1.0)), 0.5, 1.5)
 			effects.hand_speed = clampf(float(settings.get_value("duel", "hand_speed", DuelEffects.DEFAULT_HAND_SPEED)), 0.5, 1.5)
 			effects.phase_speed = snappedf(clampf(float(settings.get_value("duel", "phase_speed", 1.0)), 1.0, 2.0), 0.5)
@@ -3340,6 +3342,17 @@ func show_options() -> void:
 	picker.select(0 if automatic_placement else 1)
 	content.add_child(picker)
 	picker.item_selected.connect(func(mode: int): set_automatic_placement(mode == 0))
+	label_item(content, "Field Spell rules (next duel)", 15, GOLD)
+	var field_rules := OptionButton.new()
+	field_rules.name = "FieldSpellRules"
+	style_button(field_rules)
+	field_rules.add_item("Classic — one active Field Spell total")
+	field_rules.add_item("Modern — one per player")
+	field_rules.select(0 if classic_field_spells else 1)
+	content.add_child(field_rules)
+	field_rules.item_selected.connect(func(mode: int):
+		classic_field_spells = mode == 0
+		save_settings())
 	add_animation_slider(content, "Sword animation speed", "SwordSpeed", effects.sword_speed, func(multiplier: float):
 		effects.sword_speed = multiplier)
 	add_animation_slider(content, "Hand movement speed", "HandSpeed", effects.hand_speed, func(multiplier: float):
@@ -3349,7 +3362,7 @@ func show_options() -> void:
 		func(multiplier: float): effects.phase_speed = multiplier,
 		Vector3(1.0, 2.0, 0.5), func(multiplier: float): return phase_labels[multiplier])
 	button_item(content, "Done", dialog.hide, true)
-	dialog.popup_centered(Vector2i(370, 446))
+	dialog.popup_centered(Vector2i(410, 520))
 
 
 func add_animation_slider(content: Control, caption: String, control_name: String, initial: float, apply: Callable,
@@ -3401,6 +3414,7 @@ func save_settings() -> void:
 		var settings := ConfigFile.new()
 		settings.load(SETTINGS_PATH)
 		settings.set_value("duel", "automatic_placement", automatic_placement)
+		settings.set_value("duel", "classic_field_spells", classic_field_spells)
 		settings.set_value("duel", "sword_speed", effects.sword_speed)
 		settings.set_value("duel", "hand_speed", effects.hand_speed)
 		settings.set_value("duel", "phase_speed", effects.phase_speed)
@@ -3580,7 +3594,7 @@ func render_menu() -> void:
 		selected_card = null
 		selected_location = []
 		send({"command": "start", "deck": deck_options[deck_indices[0]].id,
-			"opponent": deck_options[deck_indices[1]].id}), true)
+			"opponent": deck_options[deck_indices[1]].id, "classic_field_spells": classic_field_spells}), true)
 	launch.custom_minimum_size = Vector2(172, 48)
 	ui_buttons["start"] = launch
 
@@ -5814,7 +5828,7 @@ func show_result() -> void:
 	ui_buttons["rematch"] = button_item(buttons, "Rematch", func():
 		selected_card = null
 		selected_location = []
-		send({"command": "rematch"}), true)
+		send({"command": "rematch", "classic_field_spells": classic_field_spells}), true)
 	ui_buttons["result_menu"] = button_item(buttons, "Deck Menu", func(): send({"command": "menu"}))
 
 

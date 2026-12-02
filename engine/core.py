@@ -30,6 +30,11 @@ LOCATION_EXTRA = 0x40
 FACEDOWN_DEFENSE = 8
 MR5_FLAGS = 0x2E800
 FIRST_TURN_DRAW = 0x200  # DUEL_1ST_TURN_DRAW in the pinned core header.
+ONE_FACEUP_FIELD = 0x400  # DUEL_1_FACEUP_FIELD / DUEL_1_FIELD.
+
+
+def duel_flags(classic_field_spells=True):
+    return MR5_FLAGS | FIRST_TURN_DRAW | (ONE_FACEUP_FIELD if classic_field_spells else 0)
 QUERY_ATTACK, QUERY_DEFENSE, QUERY_OWNER, QUERY_END = 0x100, 0x200, 0x40000, 0x80000000
 QUERY_EQUIP_CARD, QUERY_TARGET_CARD = 0x4000, 0x8000
 QUERY_CODE, QUERY_POSITION = 0x1, 0x2
@@ -125,7 +130,7 @@ class Core:
 
 
 class Duel:
-    def __init__(self, core, resources, seed):
+    def __init__(self, core, resources, seed, *, classic_field_spells=True):
         self.core = core
         self.resources = resources
         self.handle = C.c_void_p()
@@ -135,7 +140,7 @@ class Duel:
         self.loaded_scripts = set()
         self.missing_scripts = set()
         self.options = DuelOptions(
-            (C.c_uint64 * 4)(*seed), MR5_FLAGS | FIRST_TURN_DRAW, Player(8000, 5, 1), Player(8000, 5, 1),
+            (C.c_uint64 * 4)(*seed), duel_flags(classic_field_spells), Player(8000, 5, 1), Player(8000, 5, 1),
             CardReader(self.read_card), None, ScriptReader(self.read_script), None,
             LogHandler(self.log), None, CardReaderDone(), None, 0,
         )
