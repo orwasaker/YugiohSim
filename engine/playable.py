@@ -185,6 +185,7 @@ class PlayableDuel:
         self.pending_tribute = False
         self.activating_code = None
         self.deferred_tribute = None
+        self.deferred_native_prompt = None
         self.special_summon_pending = False
         self.summon_tribute_picks = []
         self.identifier = 0
@@ -192,6 +193,7 @@ class PlayableDuel:
         self.waiting = None
         self.result = None
         self.debug_mode = False
+        self.native_debug_mode = False
         self.events = deque(maxlen=30)
         self.visual_events = []
         self.spells = ({}, {})
@@ -881,6 +883,9 @@ class PlayableDuel:
             self.visual_events.extend(self.chain_equips)
             self.chain_equips.clear()
             self.confirmed_targets.clear()
+            # Keep the field scene in native event order, before a later phase event.
+            if self.new_field is not None:
+                self.publish_field_scene()
         elif kind == EQUIP:
             player, location, slot, _, target_player, target, target_slot, _ = unpack("<BBIIBBII", body)
             if location == LOCATION_SZONE and target == LOCATION_MZONE:
@@ -1449,13 +1454,28 @@ class PlayableDuel:
         if self.frames_processed == 0:
             self.visual_events.append({"type": "duel_start", "player": self.turn_player})
         while self.frames_processed < 12000:
-            self.frames_processed += 1
-            status, data = self.duel.process()
-            batch = list(messages(data))
-            for kind, body in batch:
-                self.record(kind, body)
-                if self.result:
-                    return self.snapshot()
+            if self.deferred_native_prompt is not None:
+                # The core is still waiting for this exact prompt. Do not process
+                # it again or record its messages twice after the visual barrier.
+                batch = [self.deferred_native_prompt]
+                self.deferred_native_prompt = None
+                status = AWAITING
+            else:
+                self.frames_processed += 1
+                status, data = self.duel.process()
+                batch = list(messages(data))
+                for kind, body in batch:
+                    self.record(kind, body)
+                    if self.result:
+                        return self.snapshot()
+                if not self.resolving_chain and self.new_field is not None:
+                    self.publish_field_scene()
+                if not self.self_play and any(event["type"] == "field_scene" for event in self.visual_events):
+                    if status == AWAITING and batch:
+                        self.deferred_native_prompt = batch[-1]
+                        return self.snapshot()
+                    if status == CONTINUE:
+                        return self.snapshot()
             if status == CONTINUE and any(event["type"] == "turn" for event in self.visual_events):
                 # Publish the completed End Phase resets before the next turn's actions.
                 return self.snapshot()
@@ -1473,6 +1493,16 @@ class PlayableDuel:
                 raise RuntimeError("The engine requested a response without a prompt.")
             kind, body = batch[-1]
             player, actions = decode_prompt(kind, body, include_cancel=True)
+            if kind in (IDLE, BATTLE) and not self.is_ai(player) and self.debug_mode != self.native_debug_mode:
+                # A UI request may arrive during a chain or the opponent's turn.
+                # Apply the native rule change at the first legal command, never
+                # inject a response into an unrelated selection prompt.
+                label = "debug_enable" if self.debug_mode else "debug_disable"
+                toggle = next((action for action in actions if action.label == label), None)
+                if toggle is not None:
+                    self.core.respond(self.duel.handle, toggle.response, len(toggle.response))
+                    self.native_debug_mode = self.debug_mode
+                    continue
             if kind == SORT_CHAIN:
                 # The engine requires rank bytes for simultaneous effects.
                 # Preserve native order for both seats.
@@ -1623,7 +1653,7 @@ class PlayableDuel:
             if not self.is_ai(player) and kind != CHAIN:
                 available = [self.present(choice, actions[choice.index], hint) for choice in choices
                              if choice.action in PRESENT_ACTIONS
-                             and (not actions[choice.index].debug_reposition or self.debug_mode)]
+                             and (not actions[choice.index].debug_reposition or self.native_debug_mode)]
                 if not available:
                     raise RuntimeError(f"This build cannot present engine prompt {kind}.")
                 self.identifier += 1
@@ -2124,6 +2154,7 @@ class PlayableDuel:
             self.visual_events.append({"type": "hand_selection", "player": player, "locations": locations})
         if choice.action in ("debug_enable", "debug_disable"):
             self.debug_mode = choice.action == "debug_enable"
+            self.native_debug_mode = self.debug_mode
         if choice.action == "attack":
             self.state.attacker = (player, choice.slot)
             self.attack_cost_source = (player, choice.slot)
@@ -2151,6 +2182,26 @@ class PlayableDuel:
         self.respond(0, choice, actions[index], slots)
         self.waiting = None
         return self.advance()
+
+    def debug_hand(self):
+        return ({slot: self.describe_owned_card(card, 1, LOCATION_HAND, slot)
+                 for slot, card in enumerate(self.state.hands[1])}
+                if self.debug_mode else self.revealed_hands[1].copy())
+
+    def set_debug_mode(self, enabled):
+        """Change inspection immediately; change native rules only at a legal prompt."""
+        if type(enabled) is not bool or self.result is not None or self.self_play:
+            raise ValueError("Debug Mode requires an active interactive duel.")
+        self.debug_mode = enabled
+        if self.native_debug_mode != enabled and self.waiting is not None:
+            kind, _, _, available = self.waiting
+            label = "debug_enable" if enabled else "debug_disable"
+            toggle = next((item for item in available if item["action"] == label), None)
+            if kind in (IDLE, BATTLE) and toggle is not None:
+                return self.act(self.identifier, toggle["id"])
+        return {"type": "debug_state", "debug_mode": self.debug_mode,
+                "native_debug_mode": self.native_debug_mode,
+                "revealed_opposing_hand": self.debug_hand()}
 
     def surrender(self):
         if self.debug_mode:
@@ -2382,9 +2433,7 @@ class PlayableDuel:
                 "hand": [self.describe_owned_card(view.hand[slot], 0, LOCATION_HAND, slot)
                          for slot in self.human_hand_order.native_slots_in_display_order()],
                 "opposing_hand": view.opposing_hand_count, "board": board,
-                "revealed_opposing_hand": ({slot: self.describe_owned_card(card, 1, LOCATION_HAND, slot)
-                                           for slot, card in enumerate(self.state.hands[1])}
-                                          if self.debug_mode else self.revealed_hands[1].copy()),
+                "revealed_opposing_hand": self.debug_hand(),
                 "card_links": public_links,
                 "equip_preview": ({**self.equip_preview, "slot": HumanHandOrder.location((self.equip_preview["player"], self.equip_preview["location"], self.equip_preview["slot"]), hand_order, self.equip_preview.get("_human_hand_token"))[2]} if self.equip_preview is not None else None),
                 "spells": [[{"slot": slot, "face_up": face_up,
@@ -2409,5 +2458,6 @@ class PlayableDuel:
                 "ai_log_id": self.decision_log.id, "ai_log_path": str(self.decision_log.path),
                 "ai_log_error": self.decision_log.error, "ai_decisions": self.decision_log.drain(),
                 "prompt": prompt, "result": self.result, "debug_mode": self.debug_mode,
+                "native_debug_mode": self.native_debug_mode,
                 "in_damage_step": self.in_damage_step,
                 "normal_placement_used": 0 in self.normal_placements}

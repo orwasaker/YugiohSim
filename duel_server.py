@@ -88,6 +88,8 @@ def serve(stream, core, resources, token, test_seed):
                     response = {"type": "menu", "decks": deck_menu()}
                 elif duel and command == "act":
                     response = duel.act(request.get("prompt"), request.get("action"), request.get("slots"))
+                elif duel and command == "set_debug_mode":
+                    response = duel.set_debug_mode(request.get("enabled"))
                 elif duel and command == "step":
                     response = duel.advance()
                 elif duel and command == "surrender":

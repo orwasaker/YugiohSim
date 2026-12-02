@@ -202,6 +202,7 @@ var displayed_field_code := -1
 var displayed_field: Texture2D
 var phase_rail: DuelPhaseRail
 var playing_animation := false
+var requested_debug_mode: Variant = null
 var lp_meters := {}
 var displayed_lp := [8000, 8000]
 var last_strike_points := {}
@@ -289,9 +290,9 @@ func _ready() -> void:
 	back_button = button_item(control_buttons, "Deck Menu", func(): send({"command": "menu"}))
 	back_button.hide()
 	options_button = button_item(control_buttons, "Options", show_options)
-	debug_button = button_item(control_buttons, "Debug Mode", func():
-		act(find_action("debug_disable" if bool(snapshot.debug_mode) else "debug_enable")))
+	debug_button = button_item(control_buttons, "Debug Mode", request_debug_toggle)
 	debug_button.toggle_mode = true
+	debug_button.process_mode = Node.PROCESS_MODE_ALWAYS
 	debug_button.hide()
 	chain_button = button_item(control_buttons, "Chain: Normal", cycle_chain_priority)
 	chain_button.hide()
@@ -514,7 +515,65 @@ func inspect_while_paused() -> void:
 		update_live_card_inspection()
 
 
+func request_debug_toggle() -> void:
+	if snapshot.is_empty() or snapshot.result != null:
+		return
+	requested_debug_mode = debug_button.button_pressed
+	refresh_debug_button()
+	flush_debug_request()
+
+
+func refresh_debug_button() -> void:
+	if snapshot.is_empty():
+		return
+	var desired: bool = bool(snapshot.debug_mode) if requested_debug_mode == null else bool(requested_debug_mode)
+	debug_button.set_pressed_no_signal(desired)
+	debug_button.disabled = snapshot.result != null
+	debug_button.tooltip_text = "Debug Mode"
+	if desired != bool(snapshot.get("native_debug_mode", snapshot.debug_mode)):
+		debug_button.tooltip_text = "Debug rules will apply at the next legal native command."
+
+
+func flush_debug_request() -> void:
+	if requested_debug_mode == null or duel_paused or pending or playing_animation:
+		return
+	if snapshot.is_empty() or snapshot.result != null or not connection.running:
+		requested_debug_mode = null
+		return
+	var desired: bool = bool(requested_debug_mode)
+	requested_debug_mode = null
+	if desired == bool(snapshot.debug_mode):
+		refresh_debug_button()
+		return
+	# Do not dismiss an existing prompt or rebuild a partially animated board.
+	pending = true
+	sent_at = Time.get_ticks_msec()
+	connection.send({"command": "set_debug_mode", "enabled": desired})
+
+
+func apply_debug_state(message: Dictionary) -> void:
+	pending = false
+	snapshot.debug_mode = message.debug_mode
+	snapshot["native_debug_mode"] = message.native_debug_mode
+	snapshot["revealed_opposing_hand"] = message.revealed_opposing_hand
+	if not bool(message.debug_mode):
+		selected_card = null
+	if is_instance_valid(opposing_hand_strip):
+		for index in range(opposing_hand_strip.get_child_count()):
+			var tile := opposing_hand_strip.get_child(index) as Control
+			var card = message.revealed_opposing_hand.get(str(index))
+			tile.set_meta("PassiveInspectCard", card)
+			var art := tile.find_child("CardArt", true, false) as TextureRect
+			if art != null:
+				art.texture = card_texture(card) if card != null else card_back
+	refresh_debug_button()
+	update_inspector()
+	if snapshot.prompt == null and snapshot.result == null:
+		schedule_duel_step()
+
+
 func _process(_delta: float) -> void:
+	flush_debug_request()
 	refresh_chain_button()
 	update_list_background_hover()
 	update_live_card_inspection()
@@ -559,6 +618,9 @@ func send(request: Dictionary) -> void:
 
 
 func receive(message: Dictionary) -> void:
+	if str(message.get("type", "")) == "debug_state":
+		apply_debug_state(message)
+		return
 	if str(message.get("type", "")).begins_with("artwork_"):
 		pending = false
 		receive_artwork(message)
@@ -651,6 +713,7 @@ func receive(message: Dictionary) -> void:
 						deck_indices[0] = index
 						break
 			snapshot = {}
+			requested_debug_mode = null
 			displayed_grave_tops.clear()
 			effects.clear_chain_links()
 			attack_ready.clear()
@@ -723,7 +786,9 @@ func schedule_duel_step() -> void:
 	get_tree().create_timer(delay, false).timeout.connect(func():
 		if (step_schedule == scheduled and frame_number == expected_frame and not surrender_requested
 				and not is_instance_valid(prompt_window)):
-			send({"command": "step"}))
+			flush_debug_request()
+			if not pending and not playing_animation:
+				send({"command": "step"}))
 
 
 func connection_failed(message: String) -> void:
@@ -3795,8 +3860,7 @@ func render_duel() -> void:
 	pause_button.show()
 	ai_log_button.show()
 	refresh_chain_button()
-	debug_button.set_pressed_no_signal(bool(snapshot.debug_mode))
-	debug_button.disabled = find_action("debug_disable" if bool(snapshot.debug_mode) else "debug_enable").is_empty()
+	refresh_debug_button()
 	for slot in reserved_button_slots:
 		slot.show()
 	# Keep the same arena rectangle while fitting the inspector and sockets into the left lane.
