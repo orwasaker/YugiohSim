@@ -32,6 +32,34 @@ def cheaper_survival_set(v):
             return True
     return False
 
+def cheaper_equip_out(v, fusion_attack, materials):
+    """Prefer one useful equip over turning a permanent body into Horseman.
+
+    Compare the current board's actual known attackers. This is intentionally
+    narrow: no veto of new lethal, temporary-material conversion or stronger
+    boss development, and no hypothetical future equip draws.
+    """
+    from ai.kaiba_equip import usable_equips, best_combo
+    from ai.predictive import equip_transition, battle_reward
+    codes=usable_equips(v)
+    if not codes or not v.battle_available or battle_restricted(initial(v)):
+        return False
+    targets=tuple(t for t in v.opposing if t.face_up and t.card and
+                  beats(fusion_attack,t) and not battle_out(v,t,include_hand=False))
+    if not targets:return False
+    state=initial(v)
+    for m in v.own:
+        if not m.card or not m.face_up or not m.in_attack or m.cannot_attack or m.effect_target_restricted or m.slot in v.stolen_slots:
+            continue
+        existing=tuple(k for _,enemy,slot,k in v.equip_links if not enemy and slot==m.slot)
+        for code in set(codes):
+            atk,group=best_combo(v,m.card,codes=(code,),existing=existing,disabled=m.disabled)
+            if not group or atk<fusion_attack or not all(beats(atk,t,m.slot) for t in targets):
+                continue
+            return True
+    return False
+
+
 def fusion_options(v, next_turn=False, require_spell=True, extra_body_slot=None):
     """Return (priority, fusion card, exact materials, projected observation).
     Positive priorities require a real improvement, not merely a legal recipe.
@@ -136,6 +164,9 @@ def fusion_options(v, next_turn=False, require_spell=True, extra_body_slot=None)
             if saves_lethal and not (lethal or breaks_wall or battle_gain) and card.attack<enemy_threat(v) and cheaper_survival_set(v):
                 continue
             if card.attack<enemy_threat(v) and not (lethal or breaks_wall or saves_lethal or battle_gain):
+                continue
+            if (fusion.code==94905343 and permanent_field_count and not stolen and not lethal and not saves_lethal
+                    and cheaper_equip_out(v,card.attack,group)):
                 continue
             if lethal and not already_lethal:
                 rank = 1080

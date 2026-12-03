@@ -34,6 +34,12 @@ def hand_disruption_value(v,code,available=()):
     if v.opponent_turn or not disruption_allowed(initial(v),code):
         return -10000
     n=v.opposing_hand_count
+    # When LP are scarce and a clear direct attack can remove the hand
+    # for free, save paid disruption. No assumptions about hidden cards.
+    if code in (DELINQUENT_DUO,CONFISCATION) and v.life<=3000 and not v.opposing and not v.opposing_backrow and v.battle_available:
+        opportunities=attack_opportunities(v)
+        capacity=sum(live_robbins(v)+int(hat_live(v,m)) for m in opportunities)
+        if capacity>=n:return -10000
     # With enough cards, maximize Duo's two-card advantage before paying
     # for targeted selection. If only one card is left, use free Sentry.
     if code==DELINQUENT_DUO:
@@ -172,20 +178,10 @@ def hat_line(v,card,*,existing=(),disabled=False,slot=None):
     return atk,group
 
 def search_bonus(v,card):
-    if not card:return 0
+    # No special search premium for White Magical Hat. Only the existing
+    # genuine fusion-material search bonus remains for this deck.
     from ai.kaiba_fusion import search_bonus as fusion_bonus
-    if card.code!=HAT or not v.opposing_hand_count or from_view(v).monster_negated:
-        return fusion_bonus(v,card)
-    if any(c.code==HAT for c in v.hand):return 0
-    line=hat_line(v,boosted(card,v))
-    if line is None:return 0
-    atk,group=line
-    # Do not hunt a weak monster against an established superior board.
-    if enemy_threat(v)>atk:return 0
-    if group and len(group)>1:return 15
-    if usable_equips(v) or live_robbins(v) or ready_robbins(v) or ROBBIN in [c.code for c in v.hand]:
-        return 65 if not v.opposing else 55
-    return 45 if not v.opposing else 25
+    return fusion_bonus(v,card) if card else 0
 
 def hat_equip_rank(v,m,code):
     if not hat_live(v,m) or not v.opposing_hand_count or m.cannot_attack or not m.face_up or not m.in_attack or m.effect_target_restricted:
