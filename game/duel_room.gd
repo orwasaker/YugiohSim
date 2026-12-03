@@ -163,6 +163,7 @@ var previewed_discards: Array[int] = []
 var placement_tributes: Array = []
 var selected_card = null
 var deck_indices := [1, 2]
+var deck_folders: Array[String] = ["Training", "Training"]
 var pending := false
 var sent_at := 0
 var frame_number := 0
@@ -250,6 +251,11 @@ func _ready() -> void:
 	if not smoke_mode:
 		var settings := ConfigFile.new()
 		if settings.load(SETTINGS_PATH) == OK:
+			var saved_folders = settings.get_value("deck_menu", "folders", [])
+			if saved_folders is Array and saved_folders.size() == deck_folders.size():
+				for seat in range(deck_folders.size()):
+					if saved_folders[seat] is String:
+						deck_folders[seat] = saved_folders[seat]
 			automatic_placement = bool(settings.get_value("duel", "automatic_placement", true))
 			classic_field_spells = bool(settings.get_value("duel", "classic_field_spells", true))
 			effects.sword_speed = clampf(float(settings.get_value("duel", "sword_speed", 1.0)), 0.5, 1.5)
@@ -741,6 +747,8 @@ func receive(message: Dictionary) -> void:
 				for index in range(deck_options.size()):
 					if deck_options[index].id == message.imported_id:
 						deck_indices[0] = index
+						deck_folders[0] = deck_folder(deck_options[index])
+						save_settings()
 						break
 			snapshot = {}
 			requested_debug_mode = null
@@ -3442,6 +3450,7 @@ func save_settings() -> void:
 		settings.set_value("duel", "phase_speed", effects.phase_speed)
 		settings.set_value("duel", "game_speed", effects.game_speed)
 		settings.set_value("duel", "music_volume", effects.sfx.music_volume)
+		settings.set_value("deck_menu", "folders", deck_folders)
 		if settings.save(SETTINGS_PATH) != OK:
 			push_warning("Could not save the duel settings.")
 
@@ -3581,32 +3590,7 @@ func render_menu() -> void:
 		seat.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var section := padded_column(seat, 19, 18, 12)
 		label_item(section, "YOUR DECK" if index == 0 else "OPPONENT DECK", 13, GOLD)
-		var picker := MenuButton.new()
-		style_button(picker)
-		picker.custom_minimum_size = Vector2(285, 46)
-		picker.clip_text = true
-		picker.text = str(deck_options[deck_indices[index]].name) + "  ▾"
-		section.add_child(picker)
-		ui_buttons["deck:%d" % index] = picker
-		var summary := label_item(section, str(deck_options[deck_indices[index]].description), 16, IVORY)
-		summary.custom_minimum_size = Vector2(285, 47)
-		summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		var count_label := label_item(section, deck_count_text(deck_options[deck_indices[index]]), 14, MUTED)
-		var root_popup := picker.get_popup()
-		var choose := func(deck_index: int):
-			if deck_index < 0 or deck_index >= deck_options.size():
-				return
-			deck_indices[index] = deck_index
-			picker.text = str(deck_options[deck_index].name) + "  ▾"
-			summary.text = str(deck_options[deck_index].description)
-			count_label.text = deck_count_text(deck_options[deck_index])
-			root_popup.hide()
-		var available: Array = []
-		for deck_index in range(deck_options.size()):
-			if index == 0 or bool(deck_options[deck_index].opponent_allowed):
-				available.append(deck_index)
-		fill_deck_popup(root_popup, available, 0, choose)
-		button_item(section, "View Deck", func(): request_deck_view(str(deck_options[deck_indices[index]].id)))
+		add_menu_deck_selectors(section, index)
 
 	var footer := row(content, 16)
 	button_item(footer, "Import Deck (YDKE)", show_ydke_import)
@@ -3620,6 +3604,81 @@ func render_menu() -> void:
 			"opponent": deck_options[deck_indices[1]].id, "classic_field_spells": classic_field_spells}), true)
 	launch.custom_minimum_size = Vector2(172, 48)
 	ui_buttons["start"] = launch
+
+
+func deck_folder(deck: Dictionary) -> String:
+	return "/".join(deck.get("folder", []))
+
+
+func add_menu_deck_selectors(section: VBoxContainer, seat: int) -> void:
+	var groups := {}
+	for index in range(deck_options.size()):
+		var deck: Dictionary = deck_options[index]
+		if seat == 1 and not bool(deck.opponent_allowed):
+			continue
+		var folder := deck_folder(deck)
+		if not groups.has(folder):
+			groups[folder] = []
+		groups[folder].append(index)
+	var folders := groups.keys()
+	folders.sort()
+	if not groups.has(deck_folders[seat]):
+		var previous_folder := deck_folder(deck_options[deck_indices[seat]])
+		deck_folders[seat] = previous_folder if groups.has(previous_folder) else folders[0]
+
+	var selectors := GridContainer.new()
+	selectors.columns = 2
+	selectors.add_theme_constant_override("h_separation", 12)
+	selectors.add_theme_constant_override("v_separation", 8)
+	section.add_child(selectors)
+	var folder_picker := add_deck_menu_picker(selectors, "Folder")
+	var deck_picker := add_deck_menu_picker(selectors, "Deck")
+	ui_buttons["folder:%d" % seat] = folder_picker
+	ui_buttons["deck:%d" % seat] = deck_picker
+	for folder: String in folders:
+		var label := "Decks root" if folder.is_empty() else folder.replace("/", " / ")
+		folder_picker.add_item(label)
+
+	var summary := label_item(section, "", 16, IVORY)
+	summary.custom_minimum_size = Vector2(285, 47)
+	summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	var count_label := label_item(section, "", 14, MUTED)
+	var show_deck := func(deck_index: int):
+		var deck: Dictionary = deck_options[deck_index]
+		deck_indices[seat] = deck_index
+		deck_picker.tooltip_text = str(deck.name)
+		summary.text = str(deck.description)
+		count_label.text = deck_count_text(deck)
+	var show_folder := func(folder_index: int):
+		deck_folders[seat] = folders[folder_index]
+		folder_picker.tooltip_text = folder_picker.get_item_text(folder_index)
+		var indices: Array = groups[deck_folders[seat]]
+		deck_picker.clear()
+		for deck_index: int in indices:
+			deck_picker.add_item(str(deck_options[deck_index].name), deck_index)
+		var current := maxi(0, indices.find(deck_indices[seat]))
+		deck_picker.select(current)
+		show_deck.call(indices[current])
+
+	folder_picker.select(folders.find(deck_folders[seat]))
+	show_folder.call(folder_picker.selected)
+	folder_picker.item_selected.connect(func(folder_index: int):
+		show_folder.call(folder_index)
+		save_settings())
+	deck_picker.item_selected.connect(func(item: int): show_deck.call(deck_picker.get_item_id(item)))
+	button_item(section, "View Deck", func(): request_deck_view(str(deck_options[deck_indices[seat]].id)))
+
+
+func add_deck_menu_picker(parent: Control, caption: String) -> OptionButton:
+	label_item(parent, caption, 15, MUTED)
+	var picker := OptionButton.new()
+	style_button(picker)
+	picker.fit_to_longest_item = false
+	picker.clip_text = true
+	picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	picker.custom_minimum_size = Vector2(220, 42)
+	parent.add_child(picker)
+	return picker
 
 
 func request_deck_view(id: String) -> void:
