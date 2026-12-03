@@ -325,6 +325,7 @@ class PlayableDuel:
         self.returning_spell_sources = set()
         self.revealed_hands = ({}, {})
         self.deck_sizes = [len(deck) for deck in orders]
+        self.ai_deck_counts = [Counter(deck) for deck in orders]
         self.banished = ([], [])
         self.descriptions = {}
         self.fusion = None
@@ -645,6 +646,7 @@ class PlayableDuel:
             if count:
                 self.deck_sizes[player] -= count
                 hand = state.hands[player]
+                self.ai_deck_counts[player].subtract(c.code for c in hand[-count:])
                 if player in self.crush_watches:
                     self.crush_draws[player] = {"slots": {i: hand[i].code for i in range(len(hand)-count, len(hand))}, "shown": True}
                     watch = self.crush_watches[player]
@@ -1032,8 +1034,10 @@ class PlayableDuel:
                                    and self.visible_deck_cards[old_player].get(0) == code)
             if old_location == LOCATION_DECK:
                 self.deck_sizes[old_player] -= 1
+                self.ai_deck_counts[old_player][code] -= 1
             if location == LOCATION_DECK:
                 self.deck_sizes[player] += 1
+                self.ai_deck_counts[player][code] += 1
             if old_location == LOCATION_HAND and location != LOCATION_HAND:
                 if location == LOCATION_DECK:
                     revealed = self.revealed_hands[old_player]
@@ -1910,6 +1914,7 @@ class PlayableDuel:
                                    and all(self.spells[source//16].get(source%16)==(SWORDS_OF_REVEALING_LIGHT,True)
                                            for victim,source in self.ai_attack_locks if victim==player*16+m.slot)),
                                deck_count=self.deck_sizes[player],
+                               own_deck_counts=tuple(sorted((code,n) for code,n in self.ai_deck_counts[player].items() if n>0)),
                                races=tuple((code, self.resources.cards[code].race) for code in self.state.cards),
                                stolen_slots=tuple(m.slot for m in view.own if
                                    ((player,m.slot) in self.ai_stolen_slots or self.ai_capabilities.get(player*16+m.slot, 0) & 256)
@@ -2111,14 +2116,21 @@ class PlayableDuel:
             if lo<=len(matched)<=hi:
                 slots=matched
         if raw.label == "select_group" and (self.resolving_code or self.activating_code) in (83011278,95178994,26202165,78010363) and raw.targets and all(t[:2]==(player,LOCATION_DECK) for t in raw.targets):
-            from ai.kaiba_blueeyes import recruiter_rank, search_rank
+            from ai.kaiba_blueeyes import recruiter_rank
+            from ai.search_policy import search_rank
             source=self.resolving_code or self.activating_code
             lo,hi=raw.selection_bounds
             candidates=[i for i,code in enumerate(raw.candidate_codes) if code in self.state.cards]
             if len(candidates)>=lo:
-                order=sorted(candidates,key=lambda i:recruiter_rank(self.state.cards[raw.candidate_codes[i]],view,source) if source in (83011278,95178994) else search_rank(self.state.cards[raw.candidate_codes[i]],view),reverse=True)
+                available=tuple(self.state.cards[raw.candidate_codes[i]] for i in candidates)
+                order=sorted(candidates,key=lambda i:recruiter_rank(self.state.cards[raw.candidate_codes[i]],view,source) if source in (83011278,95178994) else search_rank(self.state.cards[raw.candidate_codes[i]],view,self.ai_profiles[player],source,available),reverse=True)
                 count=max(lo,min(hi,5-len(view.own))) if source==95178994 else max(lo,min(1,hi))
                 slots=tuple(order[:count])
+        if raw.label == "select_group" and (self.resolving_code or self.activating_code)==31786629 and raw.targets and all(t[:2]==(player,LOCATION_DECK) for t in raw.targets):
+            lo,hi=raw.selection_bounds
+            candidates=tuple(i for i,code in enumerate(raw.candidate_codes) if code==31786629)
+            if len(candidates)>=lo:
+                slots=candidates[:min(hi,2)]
         if raw.label == "select_group" and (self.resolving_code or self.activating_code) in view.crush_card_codes and raw.targets and all(t[:2]==(player,LOCATION_MZONE) for t in raw.targets):
             # Some core/script versions use a group prompt for a single
             # tribute cost. Rank the actual legal candidates, not deck IDs.

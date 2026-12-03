@@ -441,6 +441,9 @@ def preparation_priority(item,outcomes,predictions,view,battle_score):
 
 
 def score_choices(view,choices,profile,planning=False,diagnostics=None,plan_intents=None):
+    if profile == "kaiba_fusion":
+        from ai.kaiba_fusion import score_choices as fusion
+        return fusion(view,choices,plan_intents)
     if profile == "kaiba_equip":
         from ai.kaiba_equip import score_choices as equip
         return equip(view,choices,plan_intents)

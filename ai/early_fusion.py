@@ -5,9 +5,9 @@ recipes and visible cards are projected, with no hidden opponent information.
 """
 from dataclasses import replace
 from ai.observation import Monster
-from ai.predictive import FUSIONS, material_sets, initial, projected_battle, battle_restricted
+from ai.predictive import FUSIONS, material_sets, initial, projected_battle, battle_restricted, remove_field
 from ai.early_rules import (boosted, beats, battle_out, enemy_threat, material_cost,
-                            projected_incoming, spell_ready, removable, REBORN, CHANGE)
+                            projected_incoming, spell_ready, removable, REBORN, CHANGE, target_stat)
 
 POLY = 24094653
 
@@ -37,8 +37,15 @@ def fusion_options(v, next_turn=False, require_spell=True, extra_body_slot=None)
             card = boosted(fusion, v)
             extra = list(v.extra_cards)
             extra.remove(fusion)
+            # The used Polymerization and equipment attached to materials
+            # are gone; do not apply their bonuses to a reused zone.
+            hand=list(c for i,c in enumerate(v.hand) if i not in hand_slots)
+            poly=next((c for c in hand if c.code==POLY),None)
+            if poly is not None:hand.remove(poly)
+            cleaned=remove_field(s,slots)
             projected = replace(v, own=row + (Monster(slot, card, True, True),),
-                hand=tuple(c for i,c in enumerate(v.hand) if i not in hand_slots),
+                hand=tuple(hand),equip_links=cleaned.equips,own_backrow=cleaned.back,
+                opposing_backrow=cleaned.other_back,
                 extra_cards=tuple(extra),
                 stolen_slots=tuple(i for i in v.stolen_slots if i not in slots),
                 position_locks=tuple(i for i in v.position_locks if i not in slots))
@@ -59,18 +66,37 @@ def fusion_options(v, next_turn=False, require_spell=True, extra_body_slot=None)
                              if m.card and m.face_up and m.in_attack and not m.cannot_attack)
             battle_gain = after is not None and (len(after.opp) < len(before.opp) or
                 before.enemy_life - after.enemy_life >= 1000) and after.life >= before.life
+            # Only commit a fusion that can actually compete. An existing
+            # stronger attacker is not a reason to turn hand cards into a
+            # vulnerable new body, unless the fusion provides a concrete out.
+            blockers=tuple(t for t in v.opposing if t.face_up and t.card and
+                           (target_stat(t) or 0)>=card.attack and not battle_out(v,t,include_hand=False))
+            equip_plan=()
+            if blockers and not (lethal or breaks_wall or saves_lethal or battle_gain):
+                from ai.kaiba_equip import best_combo
+                atk,equip_plan=best_combo(projected,card)
+                if equip_plan and any(beats(atk,t) for t in blockers) and all(
+                        beats(atk,t) or battle_out(v,t,include_hand=False) for t in blockers):
+                    # An actual usable combination, including floodgate checks.
+                    breaks_wall=True
+                else:
+                    continue
+            if card.attack<enemy_threat(v) and not (lethal or breaks_wall or saves_lethal or battle_gain):
+                continue
             if lethal and not already_lethal:
                 rank = 1080
             elif already_lethal or incoming < v.life <= new_incoming:
                 continue
             elif permanent_field_count == 0:
-                rank = 825 if card.attack >= enemy_threat(v) or saves_lethal else 680
+                rank = 825 if card.attack >= enemy_threat(v) or saves_lethal or breaks_wall else 680
             elif fusion.code==23995348 and permanent_field_count>=2 and not (breaks_wall or saves_lethal):
                 continue  # preserve multiple independent Blue-Eyes attackers
             elif stolen:
                 rank = 845 if breaks_wall or permanent_field_count <= 1 else 700
             elif permanent_field_count == 1:
                 old = own_materials[0]
+                if fusion.code==94905343 and not (breaks_wall or saves_lethal or battle_gain):
+                    continue
                 old_attack = old.card.attack if old.card else 0
                 # A hand material is often stranded as an expensive tribute.
                 # 300+ ATK or a real defensive/battle advantage is sufficient.
@@ -90,7 +116,7 @@ def fusion_options(v, next_turn=False, require_spell=True, extra_body_slot=None)
                 rank = 800 if breaks_wall or saves_lethal else 690
             # Prefer fewer permanent field materials and expendable borrowed
             # monsters when multiple exact groups give the same payoff.
-            options.append((rank - cost*.05 + stolen*2, fusion, group, projected))
+            options.append((rank - cost*.05 + stolen*2 - 15*len(equip_plan), fusion, group, projected))
     return tuple(sorted(options, key=lambda x: x[0], reverse=True))
 
 

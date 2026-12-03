@@ -122,6 +122,8 @@ class Observation:
     classic_field_spells: bool = True
     crush_card_codes: tuple[int, ...] = (57728570,)
     card_attributes: tuple[tuple[int,int], ...] = ()
+    # Known composition of our own remaining Main Deck, never its order.
+    own_deck_counts: tuple[tuple[int,int], ...] = ()
 
 
 @dataclass(frozen=True)

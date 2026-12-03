@@ -89,7 +89,7 @@ def can_answer(v,card):
     attack,_=best_combo(v,boosted(card,v))
     return any(beats(attack,m) for m in targets)
 
-def witch_rank(v,card):
+def witch_rank(v,card,available=()):
     codes=usable_equips(v)
     targets=hard_targets(v)
     hand_candidates=tuple(c for c in v.hand if c.level<=4 and normal_monster(c,v)
@@ -101,17 +101,21 @@ def witch_rank(v,card):
                       and any(not m.effect_target_restricted for m in targets)))
     maha=Card(MAHA,1550,1400,4)
     vorse=Card(VORSE,1900,1200,4)
+    maha_available=not available or any(c.code==MAHA for c in available)
+    vorse_available=not available or any(c.code==VORSE for c in available)
+    maha_out=maha_available and bool(codes) and can_answer(v,maha)
+    vorse_out=vorse_available and can_answer(v,vorse)
+    base=search_rank(card,v)
     if targets and not current_out:
         # If neither searchable attacker can answer the board, a reset
         # is preferable to a combo that cannot actually beat the threat.
-        if not (codes and can_answer(v,maha)) and not can_answer(v,vorse):
-            if card.code==JAR and jar_on(v):
-                return 3000
+        if not maha_out and not vorse_out and card.code==JAR and jar_on(v):
+            return base+500
     if card.code==MAHA:
-        return 2200 if codes and (current_out or not targets or can_answer(v,card)) else 100
+        return base+(300 if codes and (current_out or not targets or can_answer(v,card)) else 0)
     if card.code==VORSE:
-        return 2300 if (not codes or targets and not current_out and not can_answer(v,maha)) else 1800
-    return search_rank(card,v)
+        return base+(300 if (not codes or targets and not current_out and not maha_out) else 100)
+    return base
 
 def combo_preferences(v,m,code):
     if not m or not m.card or not m.face_up or not m.in_attack or m.cannot_attack or m.effect_target_restricted:
@@ -211,9 +215,7 @@ def shared_equip_preferences(v,result,profile=None):
         value=None
         if item.score<=-100000000:
             continue
-        if profile=="kaiba_equip" and v.effect_code==WITCH and a in TARGETS and c.card and not c.opposing_target and c.target_zone==1:
-            value=witch_rank(v,c.card)
-        elif a=="activate" and code in EQUIPS and voluntary and not v.opponent_turn and not card_activation_state(c,v) and (code!=MEGA or v.life<v.opposing_life):
+        if a=="activate" and code in EQUIPS and voluntary and not v.opponent_turn and not card_activation_state(c,v) and (code!=MEGA or v.life<v.opposing_life):
             val=max((combo_preferences(v,m,code) for m in v.own),default=-10000)
             if val>0:value=max(item.score,val)
         elif a in TARGETS and v.effect_code in EQUIPS and c.target_zone==4 and not c.opposing_target and (v.effect_code!=MEGA or v.life<v.opposing_life):
