@@ -85,72 +85,148 @@ PREMATURE=70828912
 HEAVY_STORM=19613556
 DUSTERS={18144506,18144507}
 
-def critical_sweep_value(code,v,choice=None):
-    """Value the actual public board swing of destroying live equipment.
+# Public continuous attack taxes and protection equips. A face-down
+# card's possible identity is never used to justify these exceptions.
+TOLL=82003859
+ATTACK_TAXES={TOLL,16762927}
+BATTLE_SHIELDS={21175632,64801562}
 
-    None means use the ordinary sweep heuristic. Costs include our own
-    backrow and our own control/revival equips, not just card counts.
+def sweep_counts(v,code,choice=None):
+    """Count actual other cards destroyed, excluding the resolving spell."""
+    own=enemy=0
+    skipped=False
+    for opposing,slot,k,face in records(v):
+        if face and spent_chain_card(k,opposing,slot,v):
+            continue
+        if opposing:
+            enemy+=1
+        else:
+            if choice is not None:
+                if choice.origin_zone in (SZONE,FZONE) and choice.origin_slot==slot:
+                    continue
+            elif not skipped and k==code and not face and not any(c.code==code for c in v.hand):
+                skipped=True
+                continue
+            own+=1
+    return own,enemy
+
+def own_live_snatch(v):
+    # The equip link, not an assumed future steal, protects this card.
+    return any(not source and not target and k==SNATCH
+               for source,target,_,k in v.equip_links)
+
+def critical_sweep_value(code,v,choice=None):
+    """Net S/T advantage, with specific public tactical exceptions.
+
+    Heavy Storm normally needs two more opposing cards than own cards
+    (the spell itself costs one). Never destroy our live Snatch just for
+    card count. A real attack lock/tax or decisive opposing equip can
+    justify the exception. Duster remains a one-sided wipe.
     """
     if code not in DUSTERS|{HEAVY_STORM}:
         return None
     r=from_view(v)
     if r.spell_negated or r.spell_prohibited:
-        return None
+        return -10000
     from ai.predictive import EQUIPS
-    own_cost=0
-    benefit=0
-    critical=False
-    row=records(v)
-    for enemy,slot,k,face in row:
-        if enemy:
-            if not (face and spent_chain_card(k,True,slot,v)):
-                benefit+=1
-        elif code==HEAVY_STORM:
-            if choice is not None and choice.origin_zone in (SZONE,FZONE) and choice.origin_slot==slot:
-                continue
-            if choice is None and k==code and not face:
-                continue
-            own_cost+=1.2
-    for source_enemy,target_enemy,slot,k in v.equip_links:
-        m=next((m for m in (v.opposing if target_enemy else v.own) if m.slot==slot),None)
-        if not m or not m.card:
-            continue
-        atk=m.card.attack
-        # Removing an enemy Snatch controlling our monster is a two-body
-        # swing. Premature Burial's destruction also removes its target.
-        if source_enemy and target_enemy and k in (SNATCH,PREMATURE):
-            critical=True
-            benefit+=(4.5 if k==SNATCH and len(v.own)<5 else 2.8)+min(3,atk/1000)
-        elif not source_enemy and not target_enemy and k in (SNATCH,PREMATURE) and code==HEAVY_STORM:
-            own_cost+=(4.5 if k==SNATCH else 2.8)+min(3,atk/1000)
-        elif k in EQUIPS or k in (68540058,68540059):
+    from ai.early_rules import boosted, normal_monster, is_flip, KURIBOH, EXODIA, beats
+    from ai.attack_lock_policy import public_locks, applies
+    storm=code==HEAVY_STORM
+    own,enemy=sweep_counts(v,code,choice)
+    if not enemy:return -10000
+    protected=storm and own_live_snatch(v)
+    # Prefer the one-sided removal if already usable. Respect Anti-Spell
+    # and actual ready-set status, not merely a copy somewhere in deck.
+    if storm and own and not r.spell_delayed and any(c.code in DUSTERS for c in v.hand):
+        return -10000
+    if storm and own and any(c.code in DUSTERS for c in v.ready_set_spells):
+        return -10000
+    active=v.opposing_backrow if v.active_opposing_backrow is None else v.active_opposing_backrow
+    active=set(k for k in active if k is not None and k not in v.disabled_floodgates)
+    types=dict(v.card_types)
+    def live(k):
+        return k in active and not (types.get(k,0)&4 and r.trap_negated or types.get(k,0)&2 and r.spell_negated)
+    def delta(m,enemy_side,links):
+        total=0
+        mega=False
+        for source,target,slot,k in links:
+            if target!=enemy_side or slot!=m.slot:continue
+            if k not in EQUIPS and k not in (68540058,68540059):continue
+            if k in (68540058,68540059) and r.trap_negated:continue
             if k==22046459:
-                # The equip can currently be a debuff. Do not treat it
-                # as a positive boost unless the LP relation supports it.
-                positive=(v.opposing_life<v.life) if target_enemy else (v.life<v.opposing_life)
-                boost=dict(v.original_attacks).get(m.card.code,m.card.attack//2) if positive else 0
+                if not mega:
+                    original=dict(v.original_attacks).get(m.card.code,m.card.attack)
+                    low=(v.opposing_life<v.life) if enemy_side else (v.life<v.opposing_life)
+                    high=(v.opposing_life>v.life) if enemy_side else (v.life>v.opposing_life)
+                    total+=original if low else -(original-original//2) if high else 0
+                    mega=True
             else:
-                boost=EQUIPS.get(k,300)
+                total+=EQUIPS.get(k,300)
             if m.card.code==93013676 and not m.disabled and not r.monster_negated:
-                boost+=500
-            if source_enemy and target_enemy and boost>0:
-                # Only a genuinely changed public matchup warrants
-                # spending a mass-removal spell on a single ordinary equip.
-                if any(a.card and a.face_up and a.in_attack and not a.cannot_attack and
-                       atk>=a.card.attack>atk-boost for a in v.own if m.in_attack and not m.battle_protection):
-                    benefit+=2+boost/1000
-                    critical=True
-            elif not target_enemy and code==HEAVY_STORM:
-                own_cost+=boost/700
-    if not critical:
-        return None
-    # Prefer the one-sided wipe when both spells can resolve. If the
-    # collateral damage is greater than the gain, retain Heavy Storm.
-    if code==HEAVY_STORM and own_cost and not r.spell_delayed and any(c.code in DUSTERS for c in v.hand):
-        return -10000
-    if benefit<=own_cost+0.5:
-        return -10000
-    return 1020+min(160,(benefit-own_cost)*15)
+                total+=500
+        return total
+    links=tuple(v.equip_links)
+    cleared=tuple(x for x in links if x[0] or storm)
+    lost={slot for source,target,slot,k in cleared if not source and not target and k in (SNATCH,PREMATURE)}
+    attackers=tuple(m for m in v.own if m.card and m.face_up and m.in_attack and m.slot not in lost)
+    available_cards=tuple(m.card for m in attackers)
+    if v.normal_available and len(v.own)<5:
+        available_cards+=tuple(boosted(c,v) for c in v.hand if normal_monster(c,v) and c.level<=4
+                               and not is_flip(c,v) and c.code!=KURIBOH and not(v.exodia_possible and c.code in EXODIA))
+    # A relevant face-up lock/tax is a tactical exception, unlike ordinary
+    # unknown sets. For native lock sources, public_locks knows common locks;
+    # the explicit source list also covers individual blocked attackers.
+    lock=any(e and live(k) and any(applies(k,c) for c in available_cards)
+             for e,k in public_locks(v))
+    row={(e,i):k for e,i,k,face in records(v) if face}
+    lock=lock or any(source and live(row.get((source,slot))) and
+                     any(m.slot==target for m in attackers)
+                     for source,slot,target in v.attack_lock_sources)
+    tax=bool(available_cards and any(live(k) for k in ATTACK_TAXES))
+    # Preserve the single-Snatch/Premature removal correction. Enemy Snatch
+    # returning a stronger body is a real improvement, even on a small row.
+    control_gain=0
+    own_control_loss=0
+    for source,target,slot,k in cleared:
+        if k not in (SNATCH,PREMATURE) or source!=target:continue
+        m=next((m for m in (v.opposing if target else v.own) if m.slot==slot),None)
+        if not m or not m.card:continue
+        value=(4 if k==SNATCH else 2)+m.card.attack/1000
+        if source:control_gain+=value
+        else:own_control_loss+=value
+    equip_break=False
+    # Sum all removed boosts on a target. Two small equips may jointly
+    # create the wall even if neither alone would make a difference.
+    for m in v.opposing:
+        if not m.card or not m.face_up:continue
+        target_links=tuple(x for x in cleared if x[0] and x[1] and x[2]==m.slot)
+        if not target_links:continue
+        shield=m.battle_protection and any(k in BATTLE_SHIELDS for _,_,_,k in target_links)
+        # Do not assume intrinsic protection disappears with an equip.
+        if m.battle_protection and not shield:continue
+        boost=delta(m,True,target_links)
+        if not shield and (not m.in_attack or boost<=0):continue
+        before= m.card.attack if m.in_attack else m.card.defense
+        after=max(0,before-boost) if m.in_attack else before
+        # A stronger retained attacker (or actual normal-summon option)
+        # must be able to break the wall after our own equip losses.
+        currently=any(a.card and a.face_up and a.in_attack and not a.cannot_attack and beats(a.card.attack,m,a.slot)
+                      for a in v.own)
+        surviving=max((max(0,a.card.attack-delta(a,False,cleared)) for a in attackers
+                       if not a.cannot_attack and a.slot not in m.protected_against),default=0)
+        if v.normal_available and len(v.own)<5:
+            surviving=max(surviving,max((boosted(c,v).attack for c in v.hand if normal_monster(c,v)
+                         and c.level<=4 and not is_flip(c,v) and c.code!=KURIBOH
+                         and not(v.exodia_possible and c.code in EXODIA)),default=0))
+        if not currently and surviving>after:
+            equip_break=True
+            break
+    tactical=lock or tax or equip_break or control_gain>own_control_loss
+    if protected and not tactical:return -10000
+    if tactical:return 1040+min(120,15*max(0,enemy-own if storm else enemy))
+    if storm:
+        return 830+min(30,5*(enemy-own-2)) if enemy-own>=2 else -10000
+    return 840 if enemy>=2 else -10000
 
 def removal_activation_value(choice,v):
     code=choice.card.code if choice.card else choice.source_code

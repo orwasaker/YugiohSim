@@ -603,7 +603,7 @@ def apply_shared_preferences(v,ranked,profile=None):
     shared_hand_preferences(v,result,profile=profile)
     # Apply the same tactical sweep score to every pilot, even rule-driven
     # pilots which bypass the older generic removal activation evaluator.
-    from ai.backrow_removal import critical_sweep_value
+    from ai.backrow_removal import critical_sweep_value, HEAVY_STORM, SNATCH, own_live_snatch
     for i,item in enumerate(result):
         c=item.choice
         if c.action not in ("activate","chain") or item.score<=-100000000:
@@ -613,6 +613,27 @@ def apply_shared_preferences(v,ranked,profile=None):
         value=critical_sweep_value(code,v,c)
         if value is not None:
             result[i]=_with_score(item,value if value<0 else max(item.score,value),"valuable_live_backrow_sweep")
+    # A profitable sweep should resolve before a new Snatch Steal,
+    # never immediately destroy the monster we have just taken.
+    if not v.opponent_turn and not own_live_snatch(v):
+        snatches=[item.score for item in result if item.choice.action=="activate"
+                  and (item.choice.card.code if item.choice.card else item.choice.source_code)==SNATCH
+                  and item.score>0]
+        if snatches:
+            for i,item in enumerate(result):
+                c=item.choice
+                if c.action=="activate" and (c.card.code if c.card else c.source_code)==HEAVY_STORM and item.score>0 and not card_activation_state(c,v):
+                    result[i]=_with_score(item,max(item.score,max(snatches)+.1),"sweep_before_new_snatch")
+    # A hidden set is never sufficient reason to turn an attacker into
+    # defense. A real public face-up threat or an independent attack
+    # restriction can still justify a defensive position.
+    if v.opposing and not any(m.face_up and m.card and not m.cannot_attack for m in v.opposing):
+        for i,item in enumerate(result):
+            c=item.choice
+            if c.action=="reposition" and not c.opposing_target:
+                m=next((m for m in v.own if m.slot==c.slot),None)
+                if m and m.face_up and m.in_attack and not m.cannot_attack and item.score>0:
+                    result[i]=_with_score(item,-10000,"no_retreat_from_set_monsters")
     from ai.early_rules import discard_cost, tribute_groups
     # Final guard for generic pilots as well as dedicated rule pilots:
     # no defensive tribute when every possible group wastes a valuable body.

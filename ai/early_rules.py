@@ -207,12 +207,11 @@ def material_cost(m, v):
 
 
 def offensive_control(v):
-    """Clear public offensive advantage, recomputed from current combat stats.
+    """Public offensive advantage; a set monster alone never implies danger.
 
     Temporary Change of Heart attackers alone are not lasting control.
-    A known defense wall, battle immunity or attack restriction can prevent
-    control even when our highest printed ATK is larger. Unknown sets do
-    not establish guaranteed control, and no hidden cards are inspected.
+    Face-up defense walls, battle immunity and real attack restrictions
+    remain relevant. Unknown sets are evaluated separately for attacks.
     """
     attackers=tuple(m for m in v.own if m.card and m.face_up and m.in_attack
                     and not m.cannot_attack and not temporary_tribute(v,m))
@@ -223,10 +222,12 @@ def offensive_control(v):
         return False
     if not v.opposing and strongest<1500:
         return False
-    if any(t.card is None for t in v.opposing) and strongest<1900:
-        return False
+    # A set monster is an attack target, not a visible offensive threat.
+    # Do not infer ATK/DEF or choose a defensive stance from a hidden set.
+    # Even a publicly remembered identity does not make a face-down body
+    # a reason to retreat. Actual attack/target policies remain separate.
     for target in v.opposing:
-        if target.card is None:
+        if not target.face_up or target.card is None:
             continue
         if not any(beats(m.card.attack,target,m.slot) for m in attackers):
             return False
@@ -680,7 +681,7 @@ def doomed_pronged_targets(v):
 def offensive_upper_hand(v):
     """Known board advantage; unknown sets do not by themselves imply danger."""
     strongest=max((m.card.attack for m in v.own if m.card and m.face_up and m.in_attack and not m.cannot_attack),default=0)
-    threat=max((target_stat(m) or 0 for m in v.opposing if m.face_up or m.card is not None),default=0)
+    threat=max((target_stat(m) or 0 for m in v.opposing if m.face_up),default=0)
     return strongest>0 and strongest>threat
 
 

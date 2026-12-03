@@ -723,6 +723,17 @@ def disruption_allowed(s,code):
     shelter=max((stat(m,m.in_attack) for m in s.own),default=0)
     if s.life<=2500 and (not s.own or incoming>=s.life-1000 or incoming>shelter):
         return False
+    # At any LP, reject a payment that puts us within visible lethal
+    # (or worsens an already lethal empty/overmatched field). Use known
+    # attackers only, not a guessed face-down monster.
+    if incoming>=s.life-1000 and incoming>shelter:
+        enemy=tuple(replace(m,in_attack=True) if not m.cannot_change_position else m
+                    for m in s.opp if m.card and m.face_up)
+        defenders=tuple(m for m in s.own if m.slot not in s.temporary or
+                        any(not source and not target and slot==m.slot and k==45986603 for source,target,slot,k in s.equips))
+        if not s.opposing_attack_declarations_blocked and SWORDS not in s.own_face_up_backrow:
+            reply=battle_rollout(enemy,defenders,s.enemy_life,s.life,ready_slots(enemy))
+            if s.life-reply.enemy_life>=s.life-1000:return False
     if code==DELINQUENT_DUO and s.enemy_hand==1:
         return s.life>=4000 and any(c.code in CRITICAL_HAND_CARDS for c in s.known_enemy_hand) and incoming<s.life-2000
     return True

@@ -43,6 +43,19 @@ class OffensiveDevelopment(unittest.TestCase):
             scored(1,"set_spell_trap",TRAP,75),scored(2,"end_phase")])
         self.assertLess(r[0].score,0)
         self.assertGreater(r[1].score,0)
+    def test_unknown_set_does_not_prevent_offense(self):
+        v=view(own=(Monster(0,OX,True,True),),opposing=(Monster(0,None,False,False),),
+               hand=(GADGET,BABY),normal_available=True,battle_available=True)
+        self.assertTrue(offensive_control(v))
+        r=apply_shared_preferences(v,[scored(0,"reposition",OX,100,slot=0),
+            scored(1,"normal_summon",BABY,215),scored(2,"set_monster",GADGET,220),
+            scored(3,"battle_phase",score=145),scored(4,"end_phase",score=0)])
+        self.assertLess(r[0].score,0)
+        self.assertEqual(max(r,key=lambda x:x.score).choice.index,1)
+    def test_paid_disruption_under_visible_pressure_above_old_floor(self):
+        v=view(life=2600,opposing_hand_count=5,opposing=(Monster(0,BLUE,True,True),))
+        self.assertFalse(disruption_allowed(initial(v),DELINQUENT_DUO))
+        self.assertTrue(disruption_allowed(initial(v),FORCEFUL_SENTRY))
     def test_not_ahead_against_real_threat(self):
         v=view(own=(Monster(0,OX,True,True),),opposing=(Monster(0,BLUE,True,True),))
         self.assertFalse(offensive_control(v))
