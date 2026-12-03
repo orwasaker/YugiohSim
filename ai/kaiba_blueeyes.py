@@ -316,7 +316,7 @@ def score_choices(v,choices,plan_intents=None):
                     value=80
             elif code==INVITATION and a=="normal_summon" and v.normal_available:
                 threat=enemy_threat(v)
-                target=next((m for m in v.opposing if m.face_up and m.card and m.card.attack==threat and not m.cannot_attack and not m.effect_target_restricted),None)
+                target=next((m for m in v.opposing if m.face_up and m.card and m.card.attack==threat and not m.cannot_attack and not m.effect_target_restricted and not battle_out(v,m,include_hand=False)),None)
                 if target and threat>=2000 and not from_view(v).monster_negated:
                     group=min((m for m in v.own if not m.card or m.card.attack<threat),key=lambda m:material_cost(m,v),default=None)
                     if group:
