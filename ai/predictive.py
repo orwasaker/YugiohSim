@@ -715,7 +715,9 @@ def equip_transition(s,code,m,opposing=False):
 def disruption_allowed(s,code):
     if not s.enemy_hand:return False
     if code==FORCEFUL_SENTRY:return True
-    if s.life<=1000:return False
+    # Preserve at least 500 LP of margin instead of paying down to a
+    # trivial burn/attack loss merely because the visible board is safe.
+    if s.life<=1500:return False
     # Immediate board pressure makes the LP payment increasingly dangerous.
     incoming=sum(m.card.attack for m in s.opp if m.card and m.face_up and m.in_attack and not m.cannot_attack)
     shelter=max((stat(m,m.in_attack) for m in s.own),default=0)

@@ -22,6 +22,13 @@ class DefensiveTributeGuard(unittest.TestCase):
         v=view(own=(Monster(0,W,True,True),),opposing=(Monster(0,E,True,True),),
                hand=(I,),normal_available=True)
         self.assertTrue(tribute_groups(I,v,defensive=True))
+    def test_lower_atk_material_not_worth_wall_when_ahead(self):
+        ox=Card(5053103,1700,1000,4)
+        gadget=Card(86281779,1800,2000,6)
+        sword=Card(50005633,1000,1600,6)
+        v=view(own=(Monster(0,ox,True,True),),opposing=(Monster(0,sword,True,True),),
+               hand=(gadget,),normal_available=True,battle_available=True)
+        self.assertFalse(tribute_groups(gadget,v,defensive=True))
     def test_borrowed_body_not_permanent(self):
         v=view(own=(Monster(0,V,True,True),),opposing=(Monster(0,E,True,True),),
                stolen_slots=(0,),hand=(I,),normal_available=True)

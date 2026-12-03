@@ -490,6 +490,81 @@ def _kuriboh_policy(v,result):
             result[i]=_with_score(item,1100 if kuriboh_worth(v) else -10000,"kuriboh_damage_at_least_1000")
 
 
+def _offensive_development(v,result,profile=None):
+    """Prefer pressure over unnecessary defensive development.
+
+    The native legal menu and the existing card-specific policies are
+    authoritative. This does not impose a rush-to-lethal strategy or
+    prevent setting useful protection behind a strong attack force.
+    """
+    from ai.early_rules import offensive_control, tribute_groups, temporary_tribute, projected_incoming, REAPER
+    from ai.predictive import initial, projected_battle, battle_restricted
+    if v.opponent_turn or v.battle_active or not offensive_control(v):
+        return
+    if projected_incoming(v)>=v.life:
+        return
+    # Only use positive native candidates. Never resurrect a forbidden
+    # summon, a protected Exodia piece or a discarded tactical veto.
+    state=initial(v)
+    bp=[item.score for item in result if item.choice.action=="battle_phase" and item.score>0]
+    battle=None
+    if bp and v.battle_available and not battle_restricted(state):
+        battle=projected_battle(state,rule_trades=True)
+    threats=battle.opp if battle is not None and battle.life>0 else v.opposing
+    remaining_threat=max((m.card.attack for m in threats if m.card and m.face_up and
+                          not m.cannot_attack and (m.in_attack or not m.cannot_change_position)),default=0)
+    # If the existing battle line clears the threats, additional attackers
+    # can join it. Otherwise require a body that can hold its own.
+    normal_scores=[]
+    for i,item in enumerate(result):
+        c=item.choice
+        if c.action!="normal_summon" or not c.card or item.score<=0 or c.card.level>4:
+            continue
+        if not normal_monster(c.card,v) or is_flip(c.card,v) or c.card.code==KURIBOH or (
+                v.exodia_possible and c.card.code in EXODIA):
+            continue
+        card=boosted(c.card,v)
+        if card.attack<1000 or card.attack<remaining_threat:
+            continue
+        # Preserve dedicated combo/utility scores and normal lethal
+        # summons. Only lift ordinary useful development.
+        score=max(item.score,230+card.attack/100+card.defense/100000)
+        result[i]=_with_score(item,score,"develop_attackers_while_ahead")
+        normal_scores.append(score)
+    # Lower the priority of spending the normal placement on a wall
+    # rather than a viable attacker. Never suppress specialist FLIP/lock
+    # decisions or free temporary tribute conversion wholesale.
+    for i,item in enumerate(result):
+        c=item.choice
+        if item.score<=0 or not c.card:
+            continue
+        if c.action=="set_monster":
+            if c.card.level>4:
+                if v.extra_tribute_slots or c.card.code==REAPER:
+                    continue
+                groups=tribute_groups(c.card,v,defensive=True)
+                if groups and any(temporary_tribute(v,m) for m in groups[0]):
+                    continue
+                if not groups:
+                    result[i]=_with_score(item,-10000,"avoid_defensive_tribute_while_ahead")
+                elif normal_scores or bp:
+                    limit=min(max(normal_scores+bp)-1,95)
+                    result[i]=_with_score(item,min(item.score,limit),"defer_defensive_tribute_while_ahead")
+                else:
+                    # Do not replace good pressure just to use a normal
+                    # placement, even after the battle phase.
+                    result[i]=_with_score(item,min(item.score,0),"retain_offensive_field")
+            elif _ordinary(c.card,v) and normal_scores:
+                result[i]=_with_score(item,min(item.score,max(normal_scores)-1,95),
+                                      "prefer_attack_development_to_wall")
+        elif c.action=="reposition" and not c.opposing_target:
+            m=next((m for m in v.own if m.slot==c.slot),None)
+            if m and m.face_up and m.in_attack and not m.cannot_attack and m.card and not temporary_tribute(v,m):
+                if m.card.attack>=1500 and m.card.attack>enemy_threat(v) and (
+                        not v.opposing or any(beats(m.card.attack,t,m.slot) for t in v.opposing)):
+                    result[i]=_with_score(item,min(item.score,-10000),"retain_profitable_attack_position")
+
+
 def apply_shared_preferences(v,ranked,profile=None):
     result=list(ranked)
     _save_raigeki(v,result)
@@ -548,6 +623,7 @@ def apply_shared_preferences(v,ranked,profile=None):
             if c.action=="set_monster" and c.card and c.card.level>4 and item.score>0:
                 if not tribute_groups(c.card,v,defensive=True):
                     result[i]=_with_score(item,-10000,"avoid_wasteful_defensive_tribute")
+    _offensive_development(v,result,profile)
     # Prefer the useful recruiter to an equal-ATK Hat when its discard
     # effect is unavailable; do not override a real tactical score gap.
     if not v.opposing_hand_count:

@@ -206,6 +206,36 @@ def material_cost(m, v):
     return 10 + max(m.card.attack, m.card.defense * .8) / 100 + m.card.defense / 10000 + equip_cost
 
 
+def offensive_control(v):
+    """Clear public offensive advantage, recomputed from current combat stats.
+
+    Temporary Change of Heart attackers alone are not lasting control.
+    A known defense wall, battle immunity or attack restriction can prevent
+    control even when our highest printed ATK is larger. Unknown sets do
+    not establish guaranteed control, and no hidden cards are inspected.
+    """
+    attackers=tuple(m for m in v.own if m.card and m.face_up and m.in_attack
+                    and not m.cannot_attack and not temporary_tribute(v,m))
+    if not attackers:
+        return False
+    strongest=max(m.card.attack for m in attackers)
+    if strongest<=enemy_threat(v):
+        return False
+    if not v.opposing and strongest<1500:
+        return False
+    if any(t.card is None for t in v.opposing) and strongest<1900:
+        return False
+    for target in v.opposing:
+        if target.card is None:
+            continue
+        if not any(beats(m.card.attack,target,m.slot) for m in attackers):
+            return False
+    from ai.predictive import initial, battle_restricted
+    if not v.opponent_turn and not v.main_phase_2 and battle_restricted(initial(v)):
+        return False
+    return True
+
+
 def tribute_groups(c, v, row=None, defensive=False):
     """Eligible tribute groups, ordered by actual material cost."""
     if c is None or not normal_monster(c, v) or c.level <= 4:
@@ -215,6 +245,7 @@ def tribute_groups(c, v, row=None, defensive=False):
     needed = 2 if c.level >= 7 else 1
     threat = enemy_threat(v)
     result = []
+    upper=defensive and offensive_control(v if row==v.own else replace(v,own=row))
     for group in combinations(row, needed):
         own = [m for m in group if not temporary_tribute(v,m)]
         if defensive:
@@ -225,7 +256,17 @@ def tribute_groups(c, v, row=None, defensive=False):
                 (m.face_up and m.in_attack and not m.cannot_attack and m.card.attack>=summoned.attack
                  and (not threat or m.card.attack>=threat or any(beats(m.card.attack,t,m.slot) for t in v.opposing)))
                 or any(not source and not enemy and idx==m.slot for source,enemy,idx,_ in v.equip_links))]
-            if valuable:
+            # Do not consume a permanent body for a pure DEF upgrade
+            # while already controlling the board, even if its ATK is a
+            # little lower than that of the proposed tribute monster.
+            # Searchers and meaningful backrow FLIP effects retain their
+            # tactical exceptions, subject to the valuable-body guard.
+            searcher_exchange=bool(own) and all(m.card and m.card.code in (26202165,78010363)
+                                for m in own) and not from_view(v).monster_negated
+            meaningful_reaper=c.code==REAPER and not from_view(v).monster_negated and any(
+                face and code in IMPORTANT_TRAPS for _,code,face in trap_master_targets(v))
+            unnecessary_wall=upper and bool(own) and not searcher_exchange and not meaningful_reaper
+            if valuable or unnecessary_wall:
                 # Emergency exception: a genuine new defense must prevent
                 # otherwise visible lethal, not just improve printed DEF.
                 remaining=tuple(m for m in row if m not in group)
@@ -372,7 +413,7 @@ def projected_incoming(v, excluded=()):
     from ai.predictive import battle_rollout, ready_slots
     enemy = tuple(replace(m, in_attack=True) if not m.cannot_change_position else m
                   for m in v.opposing if m.face_up and m.card and m.slot not in excluded)
-    own = tuple(m for m in v.own if m.slot not in v.stolen_slots)
+    own = tuple(m for m in v.own if not temporary_tribute(v,m))
     if v.opposing_attack_declarations_blocked or v.own_battle_protected:
         return 0
     if SWORDS in v.own_face_up_backrow and not from_view(v).spell_negated:
