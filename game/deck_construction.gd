@@ -10,6 +10,10 @@ const Art = preload("res://duel_art.gd")
 const BASE := Vector2(800, 600)
 const TYPE_XYZ := 0x800000
 const TYPE_LINK := 0x4000000
+const TYPE_PENDULUM := 0x1000000
+const TYPE_LABEL_CELLS := [0,1,4,2,5,3,6,7,8,9,10]
+const ICON_PATH := "../deck_c/icon/"
+const ICON_KEY := Color("#55ff00")
 const CARD_HOVER_GLOW := Color(1.19, 1.19, 1.19)
 const PANEL_SHADER = preload("res://deck_panel_sharpness.gdshader")
 const DOCK_WIDTH := 125.0
@@ -23,6 +27,7 @@ const PREFIX := "../deck_c/kabegami/"
 var panel_material := ShaderMaterial.new()
 var rank_icon: Texture2D
 var link_icon: Texture2D
+var pendulum_icon: Texture2D
 var type_filter_sheet: Texture2D
 var stage := Control.new()
 var filter_dock := VBoxContainer.new()
@@ -65,7 +70,8 @@ var requested_offset := 0
 var flip: Tween
 var inspected := -1
 var thumb_cache := {}
-var filter_word: Label
+var filter_word: TextureRect
+var type_buttons: Array[TextureButton] = []
 var track: VScrollBar
 var context := PopupMenu.new()
 var context_card: Dictionary
@@ -80,6 +86,8 @@ func setup(data: Dictionary, graphics: Art, cover: Texture2D, lookup: Callable) 
 	panel_material.shader = PANEL_SHADER
 	link_icon = ImageTexture.create_from_image(Image.load_from_file(
 		ProjectSettings.globalize_path("res://assets/deck_link_rating.png")))
+	pendulum_icon = ImageTexture.create_from_image(Image.load_from_file(
+		ProjectSettings.globalize_path("res://assets/deck_pendulum_scale.png")))
 	rank_icon = ImageTexture.create_from_image(Image.load_from_file(
 		ProjectSettings.globalize_path("res://assets/deck_xyz_rank.png")))
 	type_filter_sheet = ImageTexture.create_from_image(Image.load_from_file(
@@ -267,8 +275,8 @@ func build_inspector() -> void:
 	details.hide_spell_trap_type = true
 	details.scroll.position = Vector2(15,388)
 	details.scroll.size = Vector2(164,133)
-	details.track.position = Vector2(191,395)
-	details.track.size = Vector2(12,137)
+	details.track.position = Vector2(194,396)
+	details.track.size = Vector2(10,135)
 	for style in ["scroll", "scroll_focus"]:
 		details.track.add_theme_stylebox_override(style, StyleBoxEmpty.new())
 	var knob := details.texture_style(art.bitmap(PREFIX+"bar"), 5.0)
@@ -276,11 +284,15 @@ func build_inspector() -> void:
 	knob.set_content_margin(SIDE_RIGHT, 0)
 	for style in ["grabber","grabber_highlight","grabber_pressed"]:
 		details.track.add_theme_stylebox_override(style, knob)
+	details.track.set_deferred("size", Vector2(10,135))
 	for i in range(2):
 		var arrow := details.arrows[i]
-		var arrow_tex := art.bitmap(PREFIX + ("bar_up" if i == 0 else "bar_down"))
-		arrow.position = Vector2(191,383 if i == 0 else 532)
-		arrow.size = Vector2(12,12)
+		var bounds := Rect2(193, 384 if i == 0 else 531, 12, 12)
+		var arrow_tex := art.crop(PREFIX + "kabegami_l_e", bounds, Color.TRANSPARENT)
+		arrow.ignore_texture_size = true
+		arrow.stretch_mode = TextureButton.STRETCH_SCALE
+		arrow.position = bounds.position
+		arrow.size = bounds.size
 		arrow.texture_normal = arrow_tex
 		arrow.texture_disabled = arrow_tex
 		arrow.texture_hover = arrow_tex
@@ -389,9 +401,10 @@ func build_browser() -> void:
 			face.self_modulate = Color(0.39,0.39,0.42)
 		var flags := int(card.type_flags)
 		var is_link := bool(flags & TYPE_LINK)
+		var is_pendulum := bool(flags & TYPE_PENDULUM)
 		if expanded:
 			var title_window := Control.new()
-			title_window.position = Vector2(48, y)
+			title_window.position = Vector2(48, y - 3 if is_pendulum else y)
 			title_window.size = Vector2(130, 25)
 			title_window.clip_contents = true
 			title_window.mouse_filter = MOUSE_FILTER_IGNORE
@@ -399,16 +412,21 @@ func build_browser() -> void:
 			label(title_window, str(card.name), Rect2(Vector2.ZERO, title_window.size), 11, Color.WHITE)
 			if flags & 1:
 				var stats := stat(card.attack) if is_link else stat(card.attack)+"/"+stat(card.defense)
-				draw_stat_line(stats,Vector2(48,y+30))
-				draw_icons(card,y+28)
+				var stats_y := y + (19 if is_pendulum else 28)
+				draw_stat_line(stats,Vector2(48,stats_y+2))
+				draw_icons(card,stats_y)
+				if is_pendulum:
+					draw_pendulum_scale(card, Vector2(111,y+35))
 			else:
-				image(browser,art.crop("../deck_c/icon/icon_zokusei",Rect2(7*16 if flags & 2 else 8*16,0,16,16),Color("#55ff00")),Rect2(109,y+28,16,16))
+				draw_spell_trap_icons(flags, y+28)
 		elif flags & 1:
-			draw_stat_line(stat(card.attack),Vector2(53,y+8))
+			draw_stat_line(stat(card.attack),Vector2(53,y+(1 if is_pendulum else 8)))
 			if is_link:
 				draw_rating(card, Vector2(49,y+24))
 			else:
-				draw_stat_line(stat(card.defense),Vector2(53,y+25))
+				draw_stat_line(stat(card.defense),Vector2(53,y+(15 if is_pendulum else 25)))
+				if is_pendulum:
+					draw_pendulum_scale(card, Vector2(47,y+29))
 		var remaining := label(browser,str(maxi(0,3-used(int(card.id)))),Rect2(29,y+31,13,18),12,Color.WHITE)
 		remaining.add_theme_constant_override("outline_size",3)
 		var hit := Control.new()
@@ -503,29 +521,70 @@ func draw_icons(card: Dictionary,y: int) -> void:
 	var attr := int(card.get("attribute",0))
 	var race := int(card.get("race",0))
 	if attr > 0:
-		image(browser,art.crop("../deck_c/icon/icon_zokusei",Rect2([4,2,3,5,0,1,9][clampi(roundi(log(attr)/log(2)),0,6)]*16,0,16,16),Color("#55ff00")),Rect2(112,y,16,16))
+		draw_row_icon(icon_cell("icon_zokusei", [4,2,3,5,0,1,9][clampi(roundi(log(attr)/log(2)),0,6)]), Vector2(112,y))
 	if race > 0:
 		var cell := roundi(log(race)/log(2))
 		if cell < 26:
-			image(browser,art.race_icon(cell),Rect2(129,y,16,16))
+			draw_row_icon(art.race_icon(cell), Vector2(129,y))
 	draw_rating(card, Vector2(147,y))
+
+
+func icon_cell(file: String, cell: int) -> Texture2D:
+	return art.crop(ICON_PATH + file, Rect2(cell*16,0,16,16), ICON_KEY)
+
+
+func draw_row_icon(texture: Texture2D, origin: Vector2, width := 16) -> void:
+	image(browser, texture, Rect2(origin, Vector2(width,16))).texture_filter = TEXTURE_FILTER_LINEAR
+
+
+func draw_spell_trap_icons(flags: int, y: int) -> void:
+	draw_row_icon(icon_cell("icon_zokusei", 7 if flags & 2 else 8), Vector2(109,y))
+	var masks := [0x80, 0x80000, 0x40000, 0x20000, 0x10000, 0x100000]
+	for i in range(masks.size()):
+		if flags & masks[i]:
+			draw_row_icon(icon_cell("icon_mahouwana", i), Vector2(126,y))
+			break
 
 
 func draw_rating(card: Dictionary, origin: Vector2) -> void:
 	var flags := int(card.type_flags)
+	var icon := art.bitmap(ICON_PATH + "icon_star", ICON_KEY)
 	if flags & TYPE_LINK:
-		image(browser, link_icon, Rect2(origin, Vector2(17,16)))
+		icon = link_icon
 	elif flags & TYPE_XYZ:
-		image(browser, rank_icon, Rect2(origin, Vector2(19,16)))
-	else:
-		var icon := art.bitmap("../deck_c/icon/icon_star", Color("#55ff00"))
-		image(browser, icon, Rect2(origin, Vector2(19,16)))
-	var number_x := 18 if flags & TYPE_LINK else 19
-	label(browser, str(int(card.level)), Rect2(origin + Vector2(number_x,0), Vector2(15,17)),
+		icon = rank_icon
+	draw_row_icon(icon, origin, 19)
+	label(browser, str(int(card.level)), Rect2(origin + Vector2(19,0), Vector2(15,17)),
 		11, Color.SKY_BLUE)
 
 
+func draw_pendulum_scale(card: Dictionary, origin: Vector2) -> void:
+	draw_row_icon(pendulum_icon, origin, 19)
+	var left := str(int(card.get("left_scale", 0)))
+	var right := str(int(card.get("right_scale", 0)))
+	var value := RichTextLabel.new()
+	value.position = origin + Vector2(19,1)
+	value.size = Vector2(32 if expanded else 25,15)
+	value.scroll_active = false
+	value.mouse_filter = MOUSE_FILTER_IGNORE
+	value.add_theme_font_size_override("normal_font_size", 10 if expanded else 8)
+	value.push_color(Color.SKY_BLUE)
+	value.add_text(left)
+	value.pop()
+	value.add_text("/")
+	value.push_color(Color.SALMON)
+	value.add_text(right)
+	value.pop()
+	browser.add_child(value)
+
+
+func _process(_delta: float) -> void:
+	if is_instance_valid(filter_word) and filter_word.is_inside_tree():
+		filter_word.visible = not type_buttons.has(get_viewport().gui_get_hovered_control() as TextureButton)
+
+
 func build_filters() -> void:
+	type_buttons.clear()
 	filters = Control.new()
 	browser.add_child(filters)
 	plate(filters,"filter_mini",Rect2(44,0,106,34))
@@ -554,19 +613,15 @@ func build_filters() -> void:
 			button.position = cell.position
 			button.size = cell.size
 			button.accessibility_name = TITLES[i]
-			button.tooltip_text = TITLES[i]
 			button.mouse_entered.connect(func(): button.self_modulate = CARD_HOVER_GLOW)
 			button.mouse_exited.connect(func(): button.self_modulate = Color.WHITE)
 			button.pressed.connect(change_filter.bind(i))
 			filters.add_child(button)
-		button.mouse_entered.connect(func(): filter_word.hide())
-		button.mouse_exited.connect(func(): filter_word.show())
-	filter_word = label(filters,TITLES[category],Rect2(53,9,87,16),11,Color.WHITE)
-	filter_word.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	var dark := StyleBoxFlat.new()
-	dark.bg_color = Color("#171324")
-	dark.set_corner_radius_all(7)
-	filter_word.add_theme_stylebox_override("normal",dark)
+		button.tooltip_text = ""
+		type_buttons.append(button)
+	var word := art.crop(ICON_PATH + "icon_syurui_extended_full_e",
+		Rect2(TYPE_LABEL_CELLS[category]*89,0,89,14), ICON_KEY)
+	filter_word = image(filters, word, Rect2(54,10,89,14))
 	var sort_button := TextureButton.new()
 	sort_button.texture_normal = art.crop("../deck_c/icon/icon_sort",Rect2([0,1,2,5,4,3][ordering]*35,0,35,34))
 	sort_button.position = Vector2(147,0)

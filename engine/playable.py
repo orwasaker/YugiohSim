@@ -165,6 +165,7 @@ def construction_card(resources, code):
     else:
         details = {"id": code, "name": card.name, "description": card.description,
                    "attack": card.attack, "defense": card.defense, "level": card.level & 0xFF,
+                   "left_scale": (card.level >> 24) & 0xFF, "right_scale": (card.level >> 16) & 0xFF,
                    "image": resources.card_image(code),
                    "artwork_selected": resources.artwork.selected_path(code) is not None,
                    "attribute": getattr(card, "attribute", 0), "race": card.race,
