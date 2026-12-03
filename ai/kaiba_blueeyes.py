@@ -81,8 +81,10 @@ def search_rank(c,v):
     from ai.kaiba_deck_destruction import NEEDLE, MORPH, morph_on, crush_material_rank
     if c.code==NEEDLE and v.opposing_deck_count<=10:
         return 160
-    if c.code==MORPH and morph_on(v):
-        return 110
+    if c.code==MORPH:
+        from ai.early_rules import morphing_jar_priority
+        if morphing_jar_priority(v)>0:
+            return 110
     if any(code in v.crush_card_codes for code in v.own_backrow) or any(h.code in v.crush_card_codes for h in v.hand):
         if crush_material_rank(c,v)>0:
             return 100+crush_material_rank(c,v)/10
