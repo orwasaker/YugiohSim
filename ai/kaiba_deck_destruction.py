@@ -18,31 +18,29 @@ SAGGI=66602787
 DUSTER=18144507
 SWORDS=72302403
 
-def morph_on(v,slot=None,planning=False):
-    if from_view(v).monster_negated or v.deck_count<5:
-        return False
-    if v.opposing_deck_count<5:
-        return True
-    if v.deck_count==5:
-        return False
-    if v.opposing_deck_count==5:
-        return True
-    hand=[c for c in v.hand if not(planning and c.code==MORPH)]
+def morph_priority(v,slot=None,planning=False):
+    from ai.early_rules import morphing_jar_priority, hand_card_value
+    hand=list(v.hand)
     if planning:
-        # Count spells/traps that can be saved on the field first.
+        if slot is None:
+            jar=next((c for c in hand if c.code==MORPH),None)
+            if jar is not None:
+                hand.remove(jar)
+        # Estimate cards that can be saved before the Jar is flipped.
         free=max(0,5-occupied_spell_zones(v))
-        save=sum(bool(dict(v.card_types).get(c.code,0)&6) for c in hand)
-        count=max(0,len(hand)-min(free,save))
-    else:
-        count=len(hand)
-    if count<=2:
-        return True
-    if v.opposing_hand_count-count>=2:
-        return True
-    return v.opposing_deck_count<=15 and v.opposing_deck_count<v.deck_count and count<=3
+        types=dict(v.card_types)
+        save=sorted((c for c in hand if types.get(c.code,0)&6 and not types.get(c.code,0)&0x80000),
+                    key=lambda c:hand_card_value(c,v),reverse=True)
+        for card in save[:free]:
+            hand.remove(card)
+    return morphing_jar_priority(v,mill=True,slot=slot,hand=hand)
+
+def morph_on(v,slot=None,planning=False):
+    return morph_priority(v,slot,planning)>0
 
 def waiting_morph(v):
-    return not from_view(v).monster_negated and any(m.card and m.card.code==MORPH and not m.face_up and not m.disabled for m in v.own)
+    return any(m.card and m.card.code==MORPH and not m.face_up and not m.disabled
+               and morph_on(v,m.slot,planning=True) for m in v.own)
 
 def occupied_spell_zones(v):
     if v.backrow_slots:
@@ -140,7 +138,7 @@ def mill_preferences(v,result):
                 elif code==NEEDLE:
                     value=1100 if 0<v.opposing_deck_count<=10 else 650 if v.opposing_deck_count else -10000
                 else:
-                    value=650 if morph_on(v,monster.slot) else -10000
+                    value=morph_priority(v,monster.slot)
         elif a in ("tribute","effect_target","select_toggle","select_card") and v.effect_code in crush and c.target_zone==4:
             if not c.opposing_target:
                 target=next((m for m in v.own if m.slot==c.slot),None)
