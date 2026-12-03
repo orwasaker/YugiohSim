@@ -86,12 +86,12 @@ def crossout_target(m,v):
         return -10000
     return 1020+max(m.card.attack,m.card.defense)/100
 
-def mill_preferences(v,result):
+def mill_preferences(v,result,deck_strategy=True):
     r=from_view(v)
     types=dict(v.card_types)
     crush=set(v.crush_card_codes)
     mandatory=not any(i.choice.action in VOLUNTARY for i in result)
-    morph=waiting_morph(v)
+    morph=deck_strategy and waiting_morph(v)
     for i,item in enumerate(result):
         c=item.choice
         code=c.card.code if c.card else c.source_code
@@ -128,8 +128,10 @@ def mill_preferences(v,result):
                 value=80
             elif code==NEEDLE:
                 value=1000 if 0<v.opposing_deck_count<=10 else 240 if 10<v.opposing_deck_count<=15 else 170 if v.opposing_deck_count else 30
-            elif code==MORPH:
+            elif code==MORPH and deck_strategy:
                 value=245 if morph_on(v,planning=True) else 75
+            elif code==MORPH:
+                value=item.score
         elif a=="reposition" and code in (NEEDLE,MORPH):
             monster=next((m for m in v.own if m.slot==c.slot),None)
             if monster and not monster.face_up:
@@ -138,7 +140,8 @@ def mill_preferences(v,result):
                 elif code==NEEDLE:
                     value=1100 if 0<v.opposing_deck_count<=10 else 650 if v.opposing_deck_count else -10000
                 else:
-                    value=morph_priority(v,monster.slot)
+                    from ai.early_rules import morphing_jar_priority
+                    value=morph_priority(v,monster.slot) if deck_strategy else morphing_jar_priority(v,slot=monster.slot)
         elif a in ("tribute","effect_target","select_toggle","select_card") and v.effect_code in crush and c.target_zone==4:
             if not c.opposing_target:
                 target=next((m for m in v.own if m.slot==c.slot),None)
