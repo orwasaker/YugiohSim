@@ -324,6 +324,8 @@ def score_choices(v, choices, plan_intents=None):
                 score, reason = (850 if len(v.own) >= 2 and pronged_targets(v) else -10000), "two_pronged_only_without_out"
             elif code in BACKROW_FLIPS:
                 score, reason = (900 if mandatory or trap_master_targets(v) else -10000), "resolve_trap_master"
+            elif code == MORPHING_JAR:
+                score, reason = 900, "resolve_mandatory_morphing_jar"
             elif is_flip(card, v) or code in FLIP_REMOVAL | RESET_FLIPS:
                 score, reason = (900 if mandatory or v.opposing else -10000), "resolve_flip"
             elif not mandatory:
@@ -345,6 +347,16 @@ def score_choices(v, choices, plan_intents=None):
                 score = -10000
         elif a in ("normal_summon", "set_monster") and card:
             score, reason = summon_policy(c, v, choices, score, battle, plan_intents), "monster_development"
+            if code == MORPHING_JAR and not from_view(v).monster_negated:
+                if a == "normal_summon":
+                    score, reason = -10000, "set_morphing_jar"
+                else:
+                    hand = list(v.hand)
+                    if card in hand:
+                        hand.remove(card)
+                    priority = morphing_jar_priority(v, hand=hand)
+                    if priority > 0:
+                        score, reason = max(score, min(245, priority / 3)), "prepare_morphing_jar"
             if v.exodia_possible and card.code not in EXODIA and 0 < score < 1000:
                 pieces = len({h.code for h in v.hand if h.code in EXODIA})
                 if pieces >= 3 and v.opposing:
@@ -367,6 +379,8 @@ def score_choices(v, choices, plan_intents=None):
             if m and not m.face_up and m.slot in v.stolen_slots and harmful_borrowed_flip(
                     card, v.opposing, len(v.hand), v.opposing_hand_count):
                 score, reason = -10000, "avoid_harmful_borrowed_flip"
+            elif m and not m.face_up and code == MORPHING_JAR:
+                score, reason = (morphing_jar_priority(v, slot=m.slot) if not m.disabled else -10000), "morphing_jar_context"
             elif m and not m.face_up and is_flip(card, v):
                 useful = (bool(trap_master_targets(v)) if card.code in BACKROW_FLIPS else
                           any(flip_removable(card.code,t,v) for t in v.opposing))
