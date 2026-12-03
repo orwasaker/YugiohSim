@@ -2155,6 +2155,11 @@ class PlayableDuel:
         if choice.action == "place":
             location = tuple(action.response)
         presented = {"id": choice.index, "action": label, "location": location}
+        if label == "activate" and location is not None and location[0] == 0:
+            record = self.resources.cards.get(action.code)
+            if (record is not None and record.type & 1 and location[1] in (LOCATION_HAND, LOCATION_MZONE, LOCATION_SZONE)
+                    and not self.is_self_equip_candidate(action.code, location[1])):
+                presented["activation_flash_card"] = action.code
         if label == "effect_summon_target":
             presented["summon_modes"] = (["set"] if selection_hint == 510 else
                 ["summon", "set"] if 80921533 in (self.activating_code, self.resolving_code)

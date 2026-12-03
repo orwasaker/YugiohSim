@@ -507,6 +507,7 @@ func show_duel_start() -> void:
 	end_phase_hidden_at = -1
 	turn_banner_hidden_at = -1
 	sfx.stop_all()
+	sfx.start_music()
 	var texture := art_source.bitmap("effect/duel_start_e")
 	if texture == null:
 		return
@@ -1248,8 +1249,8 @@ func change_field(board: TextureRect, next_field: Texture2D, title: Texture2D) -
 
 func show_card_activation(art: TextureRect, hold := SPELL_FIELD_HOLD, monster := false,
 		flash_time := SPELL_FLASH_TIME, resolve_delay := SPELL_RESOLVE_DELAY, battle_flip := false,
-		backrow := false) -> void:
-	if hold > 0.0 or not battle_flip:
+		backrow := false, immediate := false) -> void:
+	if hold > 0.0 or (not battle_flip and not immediate):
 		await get_tree().create_timer(hold * playback_scale, false).timeout
 	var original_material := art.material
 	var illumination := ShaderMaterial.new()
@@ -1304,7 +1305,8 @@ func show_card_activation(art: TextureRect, hold := SPELL_FIELD_HOLD, monster :=
 	for flash in flashes:
 		flash.hide()
 		flash.queue_free()
-	art.material = original_material
+	if is_instance_valid(art):
+		art.material = original_material
 	await get_tree().create_timer(resolve_delay * playback_scale, false).timeout
 
 

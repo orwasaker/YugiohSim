@@ -126,6 +126,8 @@ var card_menu: PanelContainer
 var prompt_window: DuelPrompt
 var effect_target_clicked_at := -1
 var spell_activation_clicked_at := -1
+var clicked_monster_flash := Vector3i(-1, -1, -1)
+var clicked_monster_flash_running := false
 var set_activation_clicked_at := -1
 var monster_placement_clicked_at := -1
 var flip_summon_clicked_at := -1
@@ -253,6 +255,7 @@ func _ready() -> void:
 			effects.sword_speed = clampf(float(settings.get_value("duel", "sword_speed", 1.0)), 0.5, 1.5)
 			effects.hand_speed = clampf(float(settings.get_value("duel", "hand_speed", DuelEffects.DEFAULT_HAND_SPEED)), 0.5, 1.5)
 			effects.phase_speed = snappedf(clampf(float(settings.get_value("duel", "phase_speed", 1.0)), 1.0, 2.0), 0.5)
+			effects.sfx.set_music_volume(float(settings.get_value("duel", "music_volume", effects.sfx.music_volume)))
 			set_game_speed(snappedf(clampf(float(settings.get_value("duel", "game_speed", 1.0)), 1.0, 5.0), 0.05))
 	card_back = texture_at(ProjectSettings.globalize_path("res://assets/card_back.png"))
 	add_child(duel_cursor)
@@ -657,7 +660,7 @@ func receive(message: Dictionary) -> void:
 		ai_log_path = str(message.get("ai_log_path", ""))
 		ai_log_error = str(message.get("ai_log_error", ""))
 		ai_log_entries.append_array(message.get("ai_decisions", []))
-	while duel_paused:
+	while duel_paused or clicked_monster_flash_running:
 		await get_tree().process_frame
 	pending = false
 	ritual_selected.clear()
@@ -690,6 +693,8 @@ func receive(message: Dictionary) -> void:
 			if visual_events.back().type == "discard" and message.prompt != null and message.prompt.actions.any(
 					func(choice): return choice.action in EFFECT_TARGET_ACTIONS):
 				await get_tree().create_timer(0.333 * effects.playback_scale, false).timeout
+		if message.result != null or (message.prompt != null and int(message.prompt.kind) in [10, 11]):
+			clicked_monster_flash = Vector3i(-1, -1, -1)
 		previewed_discards.clear()
 		animate_stat_changes(message.board)
 		if message.prompt != null and int(message.prompt.kind) == 16 and message.prompt.actions.any(
@@ -701,6 +706,7 @@ func receive(message: Dictionary) -> void:
 	frame_number += 1
 	match str(message.get("type", "")):
 		"menu":
+			clicked_monster_flash = Vector3i(-1, -1, -1)
 			fusion_material_notice = false
 			fusion_mark_started.clear()
 			fusion_position_ready_at = -1
@@ -782,6 +788,7 @@ func receive(message: Dictionary) -> void:
 			alert.canceled.connect(alert.queue_free)
 			alert.popup_centered(Vector2i(640, 180))
 		"error":
+			clicked_monster_flash = Vector3i(-1, -1, -1)
 			previewed_discards.clear()
 			attack_clicked_at = -1
 			effect_target_clicked_at = -1
@@ -817,6 +824,7 @@ func schedule_duel_step() -> void:
 
 func connection_failed(message: String) -> void:
 	pending = false
+	effects.sfx.stop_music()
 	show_waiting(message)
 	if smoke_mode:
 		push_error(message)
@@ -2407,6 +2415,12 @@ func animate_monster_activation(event: Dictionary, seat: int) -> void:
 	instructions.text = "%s activated its %s…" % [event.name, event.effect]
 	var location := int(event.location)
 	var slot := int(event.slot)
+	var card_id := int(event.card.id) if event.card != null else -1
+	# The local click already played the flash for this native activation.
+	if seat == 0 and clicked_monster_flash == Vector3i(location, slot, card_id):
+		clicked_monster_flash = Vector3i(-1, -1, -1)
+		flip_effect_ready_at = -1
+		return
 	var source := effect_target_art([seat, location, slot])
 	if location == 4 and source != null and source.texture != null and source.texture != card_back:
 		if event.effect == "Flip effect" and Vector2i(seat, slot) == last_battle_reveal and battle_flip_ready_at >= 0:
@@ -3337,7 +3351,9 @@ func show_options() -> void:
 			schedule_duel_step())
 	var content := padded_column(dialog, 20, 16, 10)
 	title(content, "Options", 28)
-	add_animation_slider(content, "Game speed", "GameSpeed", effects.game_speed, set_game_speed,
+	add_option_slider(content, "Music volume", "MusicVolume", effects.sfx.music_volume, effects.sfx.set_music_volume,
+		Vector3(0.0, 1.0, 0.01), func(level: float): return "%d%%" % roundi(level * 100.0))
+	add_option_slider(content, "Game speed", "GameSpeed", effects.game_speed, set_game_speed,
 		Vector3(1.0, 5.0, 0.05), func(multiplier: float): return "%d%%" % roundi(multiplier * 100.0))
 	label_item(content, "Monster placement", 15, GOLD)
 	var picker := OptionButton.new()
@@ -3359,19 +3375,19 @@ func show_options() -> void:
 	field_rules.item_selected.connect(func(mode: int):
 		classic_field_spells = mode == 0
 		save_settings())
-	add_animation_slider(content, "Sword animation speed", "SwordSpeed", effects.sword_speed, func(multiplier: float):
+	add_option_slider(content, "Sword animation speed", "SwordSpeed", effects.sword_speed, func(multiplier: float):
 		effects.sword_speed = multiplier)
-	add_animation_slider(content, "Hand movement speed", "HandSpeed", effects.hand_speed, func(multiplier: float):
+	add_option_slider(content, "Hand movement speed", "HandSpeed", effects.hand_speed, func(multiplier: float):
 		effects.hand_speed = multiplier)
 	var phase_labels := {1.0: "Normal (100%)", 1.5: "Fast (150%)", 2.0: "Very Fast (200%)"}
-	add_animation_slider(content, "Phase speed", "PhaseSpeed", effects.phase_speed,
+	add_option_slider(content, "Phase speed", "PhaseSpeed", effects.phase_speed,
 		func(multiplier: float): effects.phase_speed = multiplier,
 		Vector3(1.0, 2.0, 0.5), func(multiplier: float): return phase_labels[multiplier])
 	button_item(content, "Done", dialog.hide, true)
 	dialog.popup_centered(Vector2i(410, 520))
 
 
-func add_animation_slider(content: Control, caption: String, control_name: String, initial: float, apply: Callable,
+func add_option_slider(content: Control, caption: String, control_name: String, initial: float, apply: Callable,
 		limits := Vector3(0.5, 1.5, 0.05), format_value := Callable()) -> void:
 	var heading := row(content, 10)
 	label_item(heading, caption, 15, GOLD)
@@ -3425,6 +3441,7 @@ func save_settings() -> void:
 		settings.set_value("duel", "hand_speed", effects.hand_speed)
 		settings.set_value("duel", "phase_speed", effects.phase_speed)
 		settings.set_value("duel", "game_speed", effects.game_speed)
+		settings.set_value("duel", "music_volume", effects.sfx.music_volume)
 		if settings.save(SETTINGS_PATH) != OK:
 			push_warning("Could not save the duel settings.")
 
@@ -5816,6 +5833,7 @@ func target_prompt_text() -> String:
 
 func show_result() -> void:
 	close_prompt_window()
+	effects.sfx.stop_music()
 	surrender_requested = false
 	var winner = snapshot.result.winner
 	var headline := "Draw" if winner == null else ("Victory" if int(winner) == 0 else "Defeat")
@@ -6024,7 +6042,7 @@ func find_action(name: String) -> Dictionary:
 
 
 func act(choice: Dictionary, tribute_confirmed := false, deck_order := []) -> void:
-	if choice.is_empty() or pending or playing_animation or snapshot.prompt == null:
+	if choice.is_empty() or duel_paused or pending or playing_animation or snapshot.prompt == null:
 		return
 	var action := str(choice.action)
 	if is_instance_valid(prompt_window) and (prompt_window.mode != DuelPrompt.Mode.NOTICE
@@ -6048,6 +6066,7 @@ func act(choice: Dictionary, tribute_confirmed := false, deck_order := []) -> vo
 		show_yes_no(question, act.bind(choice, true), Callable())
 		return
 	if action == "cancel_selection":
+		clicked_monster_flash = Vector3i(-1, -1, -1)
 		previewed_discards.clear()
 		effects.clear_tribute_markers()
 		special_summon_clicked_at = -1
@@ -6057,7 +6076,7 @@ func act(choice: Dictionary, tribute_confirmed := false, deck_order := []) -> vo
 		effects.mark_tribute(tribute_key(choice.location), offering)
 	elif action == "untribute":
 		effects.clear_tribute_marker(tribute_key(choice.location))
-	if action == "activate" and choice.location != null and int(choice.location[1]) == 2:
+	if action == "activate" and not choice.has("activation_flash_card") and choice.location != null and int(choice.location[1]) == 2:
 		spell_activation_clicked_at = DuelAnimationClock.now_usec()
 	elif action == "activate" and choice.location != null and int(choice.location[1]) == 8:
 		set_activation_clicked_at = DuelAnimationClock.now_usec()
@@ -6141,6 +6160,24 @@ func act(choice: Dictionary, tribute_confirmed := false, deck_order := []) -> vo
 	if is_instance_valid(instructions):
 		instructions.text = "Resolving…"
 	send(request)
+	if action == "activate" and pending:
+		play_clicked_monster_flash(choice)
+
+
+func play_clicked_monster_flash(choice: Dictionary) -> void:
+	clicked_monster_flash = Vector3i(-1, -1, -1)
+	if not choice.has("activation_flash_card") or choice.get("damage_calculation", false) \
+			or choice.get("mandatory_chain_order", false):
+		return
+	var location: Array = choice.location
+	var source := effect_target_art(location)
+	if source == null or source.texture == null or source.texture == card_back:
+		return
+	clicked_monster_flash = Vector3i(int(location[1]), int(location[2]), int(choice.activation_flash_card))
+	clicked_monster_flash_running = true
+	await effects.show_card_activation(source, 0.0, true, DuelEffects.SPELL_FLASH_TIME,
+		DuelEffects.SPELL_RESOLVE_DELAY, false, false, true)
+	clicked_monster_flash_running = false
 
 
 func texture_at(path: String) -> Texture2D:
