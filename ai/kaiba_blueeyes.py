@@ -156,6 +156,8 @@ def ring_rank(m,v,code):
         return -10000
     if atk>=v.opposing_life:
         return 1300+atk/100
+    from ai.consequences import unsafe_materials
+    if unsafe_materials(v,enemy_slots=(m.slot,)):return -10000
     if pending_removed(v,m):return -10000
     if atk<1600 or defensive_out_for_ring(v,m):
         return -10000

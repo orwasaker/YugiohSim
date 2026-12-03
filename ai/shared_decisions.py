@@ -781,7 +781,7 @@ def apply_shared_preferences(v,ranked,profile=None):
                 if candidates and max(candidates)<=-10000:unsafe=True
             if code in RINGS and not unsafe:
                 from ai.kaiba_blueeyes import ring_rank
-                unsafe=not any(ring_rank(m,v,code)>0 and not unsafe_materials(v,enemy_slots=(m.slot,)) for m in v.opposing)
+                unsafe=not any(ring_rank(m,v,code)>0 for m in v.opposing)
         if c.action in ("effect_target","select_toggle","select_card") and target_is_unsafe(v,c):unsafe=True
         if c.action in ("normal_summon","set_monster") and c.card and c.card.level>4 and not v.extra_tribute_slots:
             from itertools import combinations

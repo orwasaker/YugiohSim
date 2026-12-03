@@ -4,28 +4,15 @@ No hidden identities. Black Pendant's Graveyard effect belongs to the
 equip's controller, irrespective of the equipped monster's controller.
 This is a shared safety veto, not a simulator of every triggered effect.
 """
-from collections import Counter
-
 PENDANT=65169794
 BACKROW_WIPES={19613556,18144506,18144507,1224927}
 MONSTER_WIPES={12580477,69162969,44095762,53129443,53582587,38411870,34124316}
 RINGS={511000824,511000825,83555666}
 MONSTER_REMOVALS={54652250,7089711,93920745,74131780,79759861,19230407,4178474,45141844,16226786,84290642,66788016,12580477,*RINGS}
-# Effects replacing a trip to the GY with banishment.
-GY_REPLACEMENTS={30241314,81674782}
-
-def grave_burn_enabled(v):
-    from ai.floodgates import from_view
-    r=from_view(v)
-    own=v.own_face_up_backrow if v.active_own_backrow is None else v.active_own_backrow
-    opp=v.opposing_backrow if v.active_opposing_backrow is None else v.active_opposing_backrow
-    # Keep a conservative guard when a replacement is itself destroyed
-    # by the proposed action. No blanket Spell-negation exception:
-    # Black Pendant's triggered effect activates in the Graveyard.
-    return True
+# Conservative: do not assume replacement or negation will suppress a
+# mandatory Graveyard trigger. Expand as those effects are modeled.
 
 def pendant_damage(v,own_slots=(),enemy_slots=(),*,all_backrow=False,enemy_backrow=False,backrow_targets=()):
-    if not grave_burn_enabled(v):return 0
     own,enemy=set(own_slots),set(enemy_slots)
     # Links identify monsters; backrow records count individual physical
     # cards, including a face-up Pendant without a current link.
@@ -66,5 +53,9 @@ def target_is_unsafe(v,choice):
                 and choice.card.code==PENDANT and v.life<=500)
     if choice.target_zone!=4 or choice.slot is None:return False
     if code not in MONSTER_REMOVALS and v.selection_hint not in (502,505,507):return False
+    if code in RINGS and choice.opposing_target:
+        from ai.kaiba_blueeyes import ring_rank
+        m=next((m for m in v.opposing if m.slot==choice.slot),None)
+        if ring_rank(m,v,code)>=1300:return False
     return unsafe_materials(v,() if choice.opposing_target else (choice.slot,),
                             (choice.slot,) if choice.opposing_target else ())

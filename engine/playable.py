@@ -2079,13 +2079,13 @@ class PlayableDuel:
                     targets = raw.targets or ((raw.target,) if raw.target else ())
                     own=tuple(t[2] for t in targets if t[0]==player and t[1]==LOCATION_MZONE)
                     enemy=tuple(t[2] for t in targets if t[0]==1-player and t[1]==LOCATION_MZONE)
-                    if option.choice.action not in ("tribute","tribute_group"):return (1,0,0)
+                    if option.choice.action not in ("tribute","tribute_group"):return 100
                     old_own=tuple(t[2] for t in self.summon_tribute_picks if t[0]==player and t[1]==LOCATION_MZONE)
                     old_enemy=tuple(t[2] for t in self.summon_tribute_picks if t[0]==1-player and t[1]==LOCATION_MZONE)
                     safe=not unsafe_materials(view,set(own+old_own),set(enemy+old_enemy))
                     external=sum(i in view.extra_tribute_slots for i in enemy)
                     temporary=sum(i in view.stolen_slots and i not in view.equipped_control_slots for i in own)
-                    return (int(safe),external,temporary)
+                    return 100*int(safe)+10*external+temporary
                 best = max(ranked, key=lambda option: (tribute_priority(option), option.score, -(option.choice.slot or 0))).choice
             else:
                 best = max(ranked, key=lambda option: (option.score, -(option.choice.slot or 0))).choice
