@@ -53,7 +53,8 @@ def block_target_rank(v,target):
         or target.effect_target_restricted or target.battle_protection
         or pending_removed(v,target)):
         return -10000
-    if target.card.attack<=1000 or target.card.code in (26202165,78010363,95178994):return -10000
+    if target.card.attack<=1000:return -10000
+    if target.card.attack<=1500 and target.card.code in (26202165,78010363,95178994):return -10000
     # Only the strongest publicly known opponent monster warrants
     # spending the spell. Unknown sets do not reveal their ATK.
     if any(m.face_up and m.card and m.card.attack>target.card.attack for m in v.opposing):return -10000

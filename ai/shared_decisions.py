@@ -565,6 +565,92 @@ def _offensive_development(v,result,profile=None):
                     result[i]=_with_score(item,min(item.score,-10000),"retain_profitable_attack_position")
 
 
+def _strongest_lethal_removal(v,result):
+    """Among legal, worthwhile removal targets, prefer the larger threat
+    when the visible opposing attack force could end the duel."""
+    if v.effect_code not in SINGLE_REMOVAL and v.selection_hint!=502:return
+    from ai.early_rules import projected_incoming
+    from ai.consequences import unsafe_materials
+    from ai.early_defense import pending_removed
+    used=set(v.opposing_attacked_slots) if v.opponent_turn and v.battle_active else set()
+    used.discard(v.incoming_attacker_slot)
+    row=tuple(m for m in v.opposing if m.slot not in used)
+    public=replace(v,opposing=row)
+    if projected_incoming(public)<v.life:return
+    targets={m.slot:m for m in row if m.face_up and m.card and not m.cannot_attack}
+    choices={}
+    for i,item in enumerate(result):
+        c=item.choice
+        if c.action not in ("effect_target","select_toggle","select_card") or c.target_zone!=4 or not c.opposing_target or item.score<=0:continue
+        m=targets.get(c.slot)
+        if not m or pending_removed(v,m) or unsafe_materials(v,enemy_slots=(m.slot,)):continue
+        incoming=projected_incoming(public,excluded=(m.slot,))
+        choices[i]=(incoming<v.life,m.card.attack,-incoming,item.score)
+    if len(choices)>1:
+        keys={result[i].choice.index:key for i,key in choices.items()}
+        _reorder(result,list(choices),lambda item:keys[item.choice.index],"remove_strongest_visible_lethal_threat")
+
+
+def _preserve_tribute_resources(v,result):
+    """Finish an already preferred tribute before spending a boost on
+    its material. Do not invent a tribute merely because one is legal."""
+    if v.opponent_turn or v.battle_active or not v.normal_available or v.extra_tribute_slots:return
+    from ai.early_rules import tribute_groups
+    from ai.predictive import EQUIPS, POLY, initial, projected_battle, battle_restricted
+    from ai.kaiba_equip import TOPDECK_EQUIPS
+    # Compare legal positive development and phase choices, after all
+    # existing borrowed-attack and tribute restrictions.
+    placements=[x for x in result if x.choice.action in ("normal_summon","set_monster") and x.choice.card and x.score>0]
+    if not placements:return
+    chosen=max(placements,key=lambda x:(x.score,x.choice.card.attack))
+    if chosen.choice.card.level<=4:return
+    phase=max((x.score for x in result if x.choice.action in ("battle_phase","end_phase")),default=0)
+    if chosen.score<=phase:return
+    groups=tribute_groups(chosen.choice.card,v,defensive=chosen.choice.action=="set_monster")
+    if not groups:return
+    reserved={m.slot for m in groups[0]}
+    if not reserved:return
+    # Equip after the tribute instead. The stronger new body or another
+    # surviving monster can receive the boost; re-evaluate after summoning.
+    # Do not delay Megamorph whose intended target is the opponent.
+    for i,item in enumerate(result):
+        c=item.choice
+        code=c.card.code if c.card else c.source_code
+        if c.action!="activate" or item.score<=0:continue
+        if code in EQUIPS and not (code==22046459 and v.life>v.opposing_life):
+            if any(m.slot in reserved and m.face_up and m.card and not m.effect_target_restricted for m in v.own):
+                result[i]=_with_score(item,min(item.score,chosen.score-.01),"tribute_before_spending_equip")
+        elif code==POLY and chosen.choice.action=="normal_summon":
+            # A direct tribute with at least the fusion's ATK and no
+            # extra lost bodies dominates the fuse-then-tribute sequence.
+            from ai.early_fusion import fusion_options
+            options=fusion_options(v)
+            if options:
+                _,fusion,group,_=options[0]
+                field={j for zone,j,_ in group if zone=="f"}
+                if field and field.issubset(reserved) and len(reserved)==1 and boosted(chosen.choice.card,v).attack>=boosted(fusion,v).attack:
+                    result[i]=_with_score(item,min(item.score,chosen.score-.01),"direct_tribute_before_redundant_fusion")
+
+
+def _avoid_topdeck_equips(v,result):
+    """Prefer a non-recycling spell for an equivalent tactical payoff."""
+    from ai.predictive import EQUIPS
+    from ai.kaiba_equip import TOPDECK_EQUIPS
+    def code(item):
+        c=item.choice
+        return c.card.code if c.card else c.source_code
+    def tier(score):
+        return 3 if score>=1000 else 2 if score>=650 else 1
+    alternatives=[x.score for x in result if x.choice.action=="activate" and x.score>0
+                  and code(x) in EQUIPS and code(x) not in TOPDECK_EQUIPS]
+    if not alternatives:return
+    for i,item in enumerate(result):
+        if item.choice.action!="activate" or code(item) not in TOPDECK_EQUIPS or item.score<=0:continue
+        scores=[x for x in alternatives if tier(x)>=tier(item.score) and x>=item.score-100]
+        if scores:
+            result[i]=_with_score(item,min(item.score,max(scores)-.01),"prefer_equip_without_draw_lock")
+
+
 def apply_shared_preferences(v,ranked,profile=None):
     result=list(ranked)
     _save_raigeki(v,result)
@@ -777,6 +863,9 @@ def apply_shared_preferences(v,ranked,profile=None):
             result[i]=_with_score(item,-discard_cost((item.choice.slot,),v),"protect_major_discard_resources")
     from ai.kaiba_position import shared_position_preferences
     shared_position_preferences(v,result)
+    _avoid_topdeck_equips(v,result)
+    _preserve_tribute_resources(v,result)
+    _strongest_lethal_removal(v,result)
     # Final voluntary safety veto, after all tactical and plan bonuses.
     from ai.consequences import wipe_damage, target_is_unsafe, unsafe_materials
     from ai.backrow_removal import SINGLE_DESTRUCTION, records, target_value
