@@ -524,6 +524,8 @@ def apply_shared_preferences(v,ranked,profile=None):
     shared_fusion_preferences(v,result)
     from ai.kaiba_original import shared_original_preferences
     shared_original_preferences(v,result,profile=profile)
+    from ai.kaiba_hand import shared_hand_preferences
+    shared_hand_preferences(v,result,profile=profile)
     # Apply the same tactical sweep score to every pilot, even rule-driven
     # pilots which bypass the older generic removal activation evaluator.
     from ai.backrow_removal import critical_sweep_value

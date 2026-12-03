@@ -2133,6 +2133,15 @@ class PlayableDuel:
                 order=sorted(candidates,key=lambda i:recruiter_rank(self.state.cards[raw.candidate_codes[i]],view,source) if source in (83011278,95178994) else search_rank(self.state.cards[raw.candidate_codes[i]],view,self.ai_profiles[player],source,available),reverse=True)
                 count=max(lo,min(hi,5-len(view.own))) if source==95178994 else max(lo,min(1,hi))
                 slots=tuple(order[:count])
+        if raw.label == "select_group" and view.effect_code in (17375316,42829885) and raw.targets and all(t[:2]==(1-player,LOCATION_HAND) for t in raw.targets):
+            # Score only confirmed revealed identities, never the native
+            # candidate codes of a still-hidden hand.
+            from ai.kaiba_hand import hand_target_rank
+            lo,hi=raw.selection_bounds
+            revealed=tuple(self.state.cards.get(self.state.known_hand[player].get(t[2])) for t in raw.targets)
+            slots=tuple(sorted(range(len(raw.targets)),
+                         key=lambda i:hand_target_rank(revealed[i],view,tuple(c for c in revealed if c),view.effect_code),
+                         reverse=True)[:lo])
         if raw.label == "select_group" and view.effect_code==54912977 and raw.targets and all(t[:2]==(1-player,LOCATION_MZONE) for t in raw.targets):
             from ai.kaiba_original import redirect_rank
             lo,hi=raw.selection_bounds

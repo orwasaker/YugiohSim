@@ -7,7 +7,7 @@ from ai.floodgates import from_view, card_activation_state, delayed_spell_value
 
 HANE_HANE = 7089711
 TRAP_MASTER = 46461247
-RULE_PILOTS = frozenset({"yugi_cpu01", "yugi_cpu02", "yugi_cpu03", "yugi_cpu04", "yugi_cpuj", "yugi_cpujj", "yugi_cpuk", "yugi_cpukk", "kaiba_blueeyes", "kaiba_deck", "kaiba_dragon", "kaiba_equip", "kaiba_fusion", "kaiba_gensaku"})
+RULE_PILOTS = frozenset({"yugi_cpu01", "yugi_cpu02", "yugi_cpu03", "yugi_cpu04", "yugi_cpuj", "yugi_cpujj", "yugi_cpuk", "yugi_cpukk", "kaiba_blueeyes", "kaiba_deck", "kaiba_dragon", "kaiba_equip", "kaiba_fusion", "kaiba_gensaku", "kaiba_hand"})
 REAPER = 33066139
 BACKROW_FLIPS = frozenset({TRAP_MASTER, REAPER})
 KURIBOH = 40640057
