@@ -192,9 +192,19 @@ def snatch_rank(m,v):
     from ai.early_fusion import supplied_fusion
     fusion=supplied_fusion(v,m.card,borrowed=True,source_slot=m.slot) if v.extra_cards else ()
     tribute=tribute_followup(v,m.card,borrowed=True)
-    if m.card.attack<1400 and not tribute and not fusion:
-        return -10000
-    return 750+m.card.attack/100+(100 if tribute or fusion else 0)
+    # Permanent control is valuable even when we could win that battle.
+    # Always prefer the strongest available boss, not a weaker tribute body.
+    if m.card.attack>1900:
+        return 950+m.card.attack/100
+    from ai.decks.yugi_set1 import control_rank
+    tactical=control_rank(m,v)
+    if tactical>=900:
+        return 930+m.card.attack/100
+    if not battle_out(v,m) and (m.card.attack>=1400 or (target_stat(m) or 0)>=1900):
+        return 750+m.card.attack/100
+    if tribute or fusion:
+        return 700+m.card.attack/100
+    return -10000
 
 def revival_rank(c,v,code):
     from ai.decks.yugi_set1 import revive_rank
@@ -306,7 +316,7 @@ def score_choices(v,choices,plan_intents=None):
                     value=80
             elif code==INVITATION and a=="normal_summon" and v.normal_available:
                 threat=enemy_threat(v)
-                target=next((m for m in v.opposing if m.face_up and m.card and m.card.attack==threat and not m.cannot_attack and not m.effect_target_restricted),None)
+                target=next((m for m in v.opposing if m.face_up and m.card and m.card.attack==threat and not m.cannot_attack and not m.effect_target_restricted and not battle_out(v,m,include_hand=False)),None)
                 if target and threat>=2000 and not from_view(v).monster_negated:
                     group=min((m for m in v.own if not m.card or m.card.attack<threat),key=lambda m:material_cost(m,v),default=None)
                     if group:

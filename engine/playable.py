@@ -2033,7 +2033,7 @@ class PlayableDuel:
             if self.is_ai(player):
                 # Apply after all pilot/predictive scores and continuation
                 # bonuses, but never alter the native candidate list.
-                ranked = apply_shared_preferences(view, ranked)
+                ranked = apply_shared_preferences(view, ranked, profile=self.ai_profiles[player])
             tribute_priority = None
             if self.is_ai(player) and self.pending_tribute and view.extra_tribute_slots:
                 # The native candidates, not board counts, decide what can actually

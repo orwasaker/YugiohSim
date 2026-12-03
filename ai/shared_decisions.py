@@ -490,7 +490,7 @@ def _kuriboh_policy(v,result):
             result[i]=_with_score(item,1100 if kuriboh_worth(v) else -10000,"kuriboh_damage_at_least_1000")
 
 
-def apply_shared_preferences(v,ranked):
+def apply_shared_preferences(v,ranked,profile=None):
     result=list(ranked)
     _save_raigeki(v,result)
     _chain_doomed_materials(v,result)
@@ -511,8 +511,11 @@ def apply_shared_preferences(v,ranked):
     from ai.kaiba_blueeyes import shared_kaiba_preferences
     shared_kaiba_preferences(v,result)
     from ai.kaiba_deck_destruction import mill_preferences, reserve_spell_zone
-    mill_preferences(v,result)
-    reserve_spell_zone(v,result)
+    mill_preferences(v,result,deck_strategy=profile=='kaiba_deck')
+    if profile=='kaiba_deck':
+        reserve_spell_zone(v,result)
+    from ai.kaiba_dragon import shared_dragon_preferences
+    shared_dragon_preferences(v,result,profile=profile)
     from ai.early_rules import discard_cost
     for i,item in enumerate(result):
         if item.choice.action=="discard" and item.choice.slot is not None and 0<=item.choice.slot<len(v.hand):
