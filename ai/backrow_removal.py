@@ -368,12 +368,14 @@ def removal_activation_value(choice,v):
     return best
 
 def removal_target_value(choice,v):
-    if choice.action not in ("effect_target","select_toggle") or choice.target_zone not in (SZONE,FZONE):
+    if choice.action not in ("effect_target","select_toggle","select_card") or choice.target_zone not in (SZONE,FZONE):
         return None
     if v.effect_code not in SINGLE_DESTRUCTION:return None
     code=choice.card.code if choice.card else None
-    face=next((face for enemy,slot,_,face in records(v)
-               if enemy==choice.opposing_target and slot==choice.slot),None)
+    record=next(((k,face) for enemy,slot,k,face in records(v)
+                 if enemy==choice.opposing_target and slot==choice.slot),None)
+    face=record[1] if record is not None else None
+    if record is not None:code=record[0]
     if face is None:
         face=code is not None and (choice.opposing_target or code in v.own_face_up_backrow)
     return target_value(v.effect_code,choice.opposing_target,choice.slot,code,face,v)

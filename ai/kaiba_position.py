@@ -87,6 +87,19 @@ def block_target_rank(v,target):
         old_reply,new_reply=reply(before),reply(after)
         if new_reply.enemy_life<old_reply.enemy_life or len(new_reply.opp)<len(old_reply.opp):
             continue
+        # A monster that was already switched to ATK this turn may
+        # have been a perfectly good DEF wall. Do not spend Block
+        # Attack on an exchange that exposes that wall to the second
+        # attacker. Keep a safe defensive alternative in the comparison.
+        remaining=tuple(m for m in after.opp if m.card and m.face_up and not m.cannot_attack
+                        and (m.in_attack or not m.cannot_change_position))
+        used={slot for slot,enemy_slot in after.moves if enemy_slot==target.slot}
+        if any(m.slot in used and m.card and m.in_attack and not m.battle_protection
+               and any(e.card.attack>=m.card.attack and e.card.attack<=m.card.defense
+                       and e.slot not in m.protected_against for e in remaining)
+               and not any(e.card.attack>m.card.defense for e in remaining)
+               for m in after.own):
+            continue
         if battle_reward(after,v.life,v.opposing_life)>battle_reward(before,v.life,v.opposing_life)+.5:
             value=max(value,740+target.card.attack/100)
     return value

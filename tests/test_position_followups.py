@@ -75,4 +75,30 @@ class PositionFollowups(unittest.TestCase):
         r=apply_shared_preferences(v,[scored(0,"set_monster",I,218),scored(1,"normal_summon",P,216.5),scored(2,"end_phase")])
         self.assertGreater(r[1].score,r[0].score)
 
+    def test_quick_removal_end_phase_only_for_sets(self):
+        from ai.backrow_removal import quick_removal_priority
+        c=Choice(0,"chain",Card(MST,0,0,0),origin_zone=8,origin_slot=0)
+        v=view(opponent_turn=True,opposing_backrow=(None,),opposing_newly_set_backrow_slots=(0,))
+        self.assertLess(quick_removal_priority(c,v),0)
+        self.assertGreater(quick_removal_priority(c,replace(v,end_phase=True)),0)
+        self.assertGreater(quick_removal_priority(c,replace(v,threatened_own_backrow_slots=(0,))),0)
+        self.assertGreater(quick_removal_priority(c,replace(v,chain_sources=((True,8,2,19613556),))),0)
+        self.assertLess(quick_removal_priority(c,replace(v,end_phase=True,reserved_backrow_targets=((True,0),))),0)
+    def test_reserved_backrow_uses_another_target(self):
+        v=view(opponent_turn=True,end_phase=True,opposing_backrow=(None,None),
+               opposing_newly_set_backrow_slots=(0,1),reserved_backrow_targets=((True,0),))
+        self.assertLess(target_value(MST,True,0,None,False,v),0)
+        self.assertGreater(target_value(MST,True,1,None,False,v),0)
+    def test_block_attack_preserves_invitation_defense(self):
+        own=Monster(0,I,True,False)
+        ox=Monster(0,OX,True,True)
+        second=Monster(1,OX,True,True)
+        v=view(own=(own,),opposing=(ox,second),battle_available=True)
+        self.assertLess(block_target_rank(v,ox),0)
+        self.assertLess(block_target_rank(replace(v,own=(replace(own,in_attack=True),)),ox),0)
+    def test_decline_axe_grave_recycle(self):
+        v=view(effect_code=AXE)
+        r=apply_shared_preferences(v,[scored(0,"yes",value=900,source_code=AXE),scored(1,"no",value=0,source_code=AXE)])
+        self.assertGreater(r[1].score,r[0].score)
+
 if __name__=="__main__":unittest.main()

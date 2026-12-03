@@ -893,6 +893,18 @@ class PlayableDuel:
             fresh = [location for location in targets if location not in self.confirmed_targets]
             self.confirmed_targets.difference_update(targets)
             if fresh:
+                from ai.backrow_removal import SINGLE_DESTRUCTION
+                source=self.activating_code
+                pending=self.ai_backrow_pending
+                if pending is not None and pending[1] in SINGLE_DESTRUCTION:
+                    pending[2].update((seat,slot) for seat,zone,slot in fresh if zone in (LOCATION_SZONE,256))
+                elif source in SINGLE_DESTRUCTION:
+                    link=next((cid for cid,info in reversed(tuple(self.chain_visual_links.items()))
+                               if info.get("code")==source),None)
+                    if link is not None:
+                        self.ai_backrow_commitments.setdefault(link,set()).update(
+                            (seat,slot) for seat,zone,slot in fresh if zone in (LOCATION_SZONE,256))
+            if fresh:
                 self.record_effect_selection(self.turn_player,fresh)
         elif kind == CHAIN_SOLVING:
             self.activating_code = None
@@ -2201,6 +2213,16 @@ class PlayableDuel:
             slots=tuple(sorted(range(len(raw.targets)),
                          key=lambda i:hand_target_rank(revealed[i],view,tuple(c for c in revealed if c),view.effect_code),
                          reverse=True)[:lo])
+        if raw.label=="select_group" and raw.selection_bounds is not None and raw.targets and all(t[1] in (LOCATION_SZONE,256) for t in raw.targets):
+            from ai.backrow_removal import SINGLE_DESTRUCTION, target_value, records
+            if view.effect_code in SINGLE_DESTRUCTION:
+                lo,hi=raw.selection_bounds
+                row={(enemy,slot):(k,face) for enemy,slot,k,face in records(view)}
+                def backrow_rank(i):
+                    seat,_,slot=raw.targets[i]
+                    k,face=row.get((seat!=player,slot),(None,False))
+                    return target_value(view.effect_code,seat!=player,slot,k,face,view)
+                slots=tuple(sorted(range(len(raw.targets)),key=backrow_rank,reverse=True)[:lo])
         if raw.label == "select_group" and view.effect_code in (25880422,79759861,56830749) and raw.targets and all(t[1]==LOCATION_MZONE for t in raw.targets):
             from ai.kaiba_position import block_target_rank, doomed_target_rank, share_material_rank, SHARE_PAIN
             from ai.early_rules import material_cost
