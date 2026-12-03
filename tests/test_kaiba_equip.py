@@ -55,6 +55,29 @@ class EquipPolicy(unittest.TestCase):
         state=initial(v)
         changed=equip_transition(state,MEGA,v.own[0])
         self.assertEqual(changed.own[0].card.attack,5100)
+    def test_direct_lethal_needs_two_equips(self):
+        weak=Card(66602787,600,1500,3)
+        v=view(hand=(S,S),own=(Monster(0,weak,True,True),),
+               battle_available=True,opposing_life=1500)
+        self.assertGreater(combo_preferences(v,v.own[0],S.code),1000)
+    def test_opening_maha_is_equipped(self):
+        v=view(hand=(S,),own=(Monster(0,M,True,True),))
+        self.assertGreater(combo_preferences(v,v.own[0],S.code),0)
+    def test_normal_vorse_with_stimpack(self):
+        stim=Card(83225447,0,0,0)
+        threat=Card(28279543,2000,1500,5)
+        v=view(hand=(V,stim),opposing=(Monster(0,threat,True,True),),
+               life=1550,normal_available=True,battle_available=True)
+        result=[ScoredChoice(Choice(0,"normal_summon",V),{"base":52}),
+                ScoredChoice(Choice(1,"set_monster",V),{"base":107})]
+        equip_development(v,result)
+        self.assertGreater(result[0].score,result[1].score)
+    def test_opening_maha_without_equips_prefers_alternative(self):
+        v=view(hand=(M,V),normal_available=True)
+        result=[ScoredChoice(Choice(0,"normal_summon",M),{"base":230}),
+                ScoredChoice(Choice(1,"normal_summon",V),{"base":220})]
+        equip_development(v,result,"kaiba_equip")
+        self.assertLess(result[0].score,result[1].score)
     def test_combo_activation(self):
         v=view(hand=(S,S),own=(Monster(0,M,True,True),),opposing=(Monster(0,B,True,True),))
         self.assertGreater(combo_preferences(v,v.own[0],S.code),0)

@@ -137,7 +137,76 @@ def combo_preferences(v,m,code):
         atk,group=best_combo(v,m.card,target_stat(target),codes=codes,disabled=m.disabled,existing=existing)
         if code in group and beats(atk,target,m.slot):
             score=max(score,760+min(100,atk/100)-20*(len(group)-1))
+    # Direct attacks can also require several spells; the useful threshold
+    # is the damage missing from the ENTIRE current attack force.
+    if v.battle_available and not v.main_phase_2 and not v.opposing and not battle_restricted(initial(v)):
+        state=initial(v)
+        before=projected_battle(state,rule_trades=True)
+        if before.enemy_life>0 and any(slot==m.slot for slot,_ in before.moves):
+            atk,group=best_combo(v,m.card,m.card.attack+before.enemy_life-1,
+                                 codes=codes,disabled=m.disabled,existing=existing)
+            if code in group and atk-m.card.attack>=before.enemy_life:
+                score=max(score,1250-10*(len(group)-1))
+    # Develop a sensible public-board defense even on the first turn.
+    # No assumption that another Maha Vailo will be drawn later.
+    # Keep one equip sufficient to cross the ordinary early-era 1900 wall.
+    if m.card.attack<=1900:
+        atk,group=best_combo(v,m.card,1900,codes=codes,disabled=m.disabled,existing=existing)
+        if code in group and atk>1900 and not any(t.face_up and t.card and
+                t.in_attack and not t.cannot_attack and t.card.attack>=atk for t in v.opposing):
+            reserve_maha=(m.card.code!=MAHA and any(c.code==MAHA for c in v.hand)
+                          and v.normal_available and not from_view(v).monster_negated)
+            if not reserve_maha:
+                score=max(score,480-15*(len(group)-1)+min(30,atk/100))
     return score
+
+def equip_development(v,result,profile=None):
+    """Compare actual summon+equip lines, including ordinary attackers."""
+    if v.opponent_turn or not v.normal_available or len(v.own)>=5:
+        return
+    codes=usable_equips(v)
+    normals=[(i,item) for i,item in enumerate(result) if item.choice.action=="normal_summon"
+             and item.choice.card and item.choice.card.level<=4
+             and item.choice.card.code!=KURIBOH and not is_flip(item.choice.card,v)
+             and not (v.exodia_possible and item.choice.card.code in EXODIA)]
+    if not normals:
+        return
+    # Evaluate all candidates before changing any score. No special treatment
+    # of Maha unless the actual current hand/field can support it.
+    slot=next(i for i in range(5) if all(m.slot!=i for m in v.own))
+    for i,item in normals:
+        card=boosted(item.choice.card,v)
+        if item.score<=-1000:
+            continue
+        atk,group=best_combo(v,card,codes=codes)
+        if not group:
+            continue
+        m=Monster(slot,card,True,True)
+        state=initial(replace(v,own=v.own+(m,),normal_available=False))
+        before=projected_battle(state,rule_trades=True) if v.battle_available else None
+        after=state
+        for code in group:
+            body=next(x for x in after.own if x.slot==slot)
+            after=equip_transition(after,code,body)
+        battle=projected_battle(after,rule_trades=True) if before is not None else None
+        if before is not None and before.enemy_life>0 and battle.enemy_life<=0 and all(t.card for t in v.opposing):
+            val=1240-len(group)*10
+        elif any(t.card and t.face_up and not beats(card.attack,t,slot) and beats(atk,t,slot)
+                 and not battle_out(v,t,include_hand=False) for t in v.opposing):
+            val=340+atk/100-5*len(group)
+        elif not v.opposing and atk>1900 and card.attack<=1900:
+            val=250+atk/100-5*len(group)
+        else:
+            continue
+        result[i]=ScoredChoice(item.choice,{"normal_summon_with_available_equips":max(item.score,val)})
+    if profile=="kaiba_equip" and not v.battle_available and not v.main_phase_2 and not v.own and not v.opposing and not codes:
+        alternatives=[item for i,item in enumerate(result) if item.choice.action in ("normal_summon","set_monster")
+                      and item.choice.card and item.choice.card.code!=MAHA and item.score>0]
+        if alternatives:
+            best=max(item.score for item in alternatives)
+            for i,item in enumerate(result):
+                if item.choice.action in ("normal_summon","set_monster") and item.choice.card and item.choice.card.code==MAHA:
+                    result[i]=ScoredChoice(item.choice,{"keep_unsupported_opening_maha":min(item.score,best-1)})
 
 def metal_rank(v,m):
     if not m or not m.card or not m.face_up or m.effect_target_restricted:
@@ -250,6 +319,7 @@ def shared_equip_preferences(v,result,profile=None):
             result[i]=ScoredChoice(c,{"shared_equip_tactics":value})
 
     ready_metal_battle(v,result)
+    equip_development(v,result,profile)
 
 
 def score_choices(v,choices,plan_intents=None):

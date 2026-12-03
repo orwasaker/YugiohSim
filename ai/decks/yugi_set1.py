@@ -175,10 +175,31 @@ def summon_policy(c, v, choices, base, battle, plan_intents):
         if stolen and can_attack_now(v) and not any(m.card is None for m in v.opposing) and any(
                 other.action == "battle_phase" and battle.get(other.index, -1) > 0 for other in choices):
             result = projected_battle(initial(v), rule_trades=True)
-            if result.moves and (result.enemy_life <= 0 or (
-                    result.life >= v.life and all(any(n.slot == m.slot for n in result.own) for m in group)
-                    and (result.enemy_life < v.opposing_life or len(result.opp) < len(v.opposing)))):
+            if result.enemy_life <= 0:
                 return -10000
+            if result.moves and result.life >= v.life and all(any(n.slot == m.slot for n in result.own) for m in group) and (
+                    result.enemy_life < v.opposing_life or len(result.opp) < len(v.opposing)):
+                # Compare the attacks available AFTER tributing, not just
+                # whether our existing attackers can do something useful.
+                # A borrowed face-down body often contributes no damage at all.
+                if a != "normal_summon":
+                    return -10000
+                from ai.predictive import remove_field, battle_reward
+                state=initial(v)
+                consumed=tuple(m.slot for m in group)
+                future=remove_field(state,consumed)
+                slot=next(i for i in range(5) if all(m.slot!=i for m in future.own))
+                future=replace(future,own=future.own+(Monster(slot,boosted(card,v),True,True),),normal=False)
+                after=projected_battle(future,rule_trades=True)
+                immediate_win=after.enemy_life<=0
+                better=(after.life>=result.life and
+                        (after.enemy_life<result.enemy_life or len(after.opp)<len(result.opp)) and
+                        battle_reward(after,v.life,v.opposing_life)>battle_reward(result,v.life,v.opposing_life))
+                if not (immediate_win or better):
+                    return -10000
+                if plan_intents is not None:
+                    plan_intents[c.index]={"role":"tribute","slots":consumed,"enemy_slots":()}
+                return 1050 if immediate_win else 760+min(100,(result.enemy_life-after.enemy_life)/100)
         if plan_intents is not None:
             plan_intents[c.index] = {"role": "tribute", "slots": tuple(m.slot for m in group), "enemy_slots": ()}
         if stolen:
