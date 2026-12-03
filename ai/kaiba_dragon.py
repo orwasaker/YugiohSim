@@ -41,7 +41,7 @@ def equip_rank(v,m,code):
     if m.slot in v.stolen_slots:
         return -10000
     old=m.card.attack
-    new=old+EQUIPS[code]+(500 if m.card.code==93013676 else 0)
+    new=old+EQUIPS[code]+(500 if m.card.code==93013676 and not m.disabled and not from_view(v).monster_negated else 0)
     if v.battle_available and all(t.card for t in v.opposing):
         state=initial(v)
         before=projected_battle(state,rule_trades=True)

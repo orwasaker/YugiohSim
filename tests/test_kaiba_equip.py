@@ -43,6 +43,18 @@ class EquipPolicy(unittest.TestCase):
         self.assertEqual(step.own,(a,))
         defense=attack_step((d,),(a,),8000,8000,d,a)
         self.assertEqual(defense.enemy_life,7200)
+    def test_black_pendant_burn_after_battle(self):
+        a=Monster(0,B,True,True)
+        d=Monster(0,V,True,True)
+        step=attack_step((a,),(d,),8000,8000,a,d,pendants=((True,True,0),))
+        self.assertEqual(step.life,7500)
+        self.assertEqual(step.enemy_life,6900)
+    def test_megamorph_preserves_other_equips(self):
+        v=view(life=4000,opposing_life=8000,original_attacks=((MAHA,1550),),
+               own=(Monster(0,Card(MAHA,3050,1400,4),True,True),))
+        state=initial(v)
+        changed=equip_transition(state,MEGA,v.own[0])
+        self.assertEqual(changed.own[0].card.attack,5100)
     def test_combo_activation(self):
         v=view(hand=(S,S),own=(Monster(0,M,True,True),),opposing=(Monster(0,B,True,True),))
         self.assertGreater(combo_preferences(v,v.own[0],S.code),0)

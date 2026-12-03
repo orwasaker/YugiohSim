@@ -291,9 +291,10 @@ def change_life(s, life=None, enemy_life=None):
                    own=morph_adjust(s.own,False,morphs,s.life,s.enemy_life,life,enemy_life),
                    opp=morph_adjust(s.opp,True,morphs,s.life,s.enemy_life,life,enemy_life))
 
-def attack_step(own, opp, life, enemy_life, attacker, target, morphs=(), protect_own=False, metal_slots=()):
+def attack_step(own, opp, life, enemy_life, attacker, target, morphs=(), protect_own=False, metal_slots=(), pendants=()):
     """Public-info, ordinary single attack. Never a native response."""
     old_life,old_enemy=life,enemy_life
+    original_own,original_opp=own,opp
     atk = stat(attacker, True)
     # Native visible ATK already contains Metalmorph's permanent +300
     # (and Maha Vailo's continuous bonus). Only the attacking monster
@@ -351,6 +352,15 @@ def attack_step(own, opp, life, enemy_life, attacker, target, morphs=(), protect
         if target.card and target.card.code==13945283 and not target.disabled and any(m.slot==attacker.slot for m in own):
             own=tuple(m for m in own if m.slot!=attacker.slot)
             gain-=combat_value(attacker)*(.85 if attacker.card and attacker.card.level>4 else .6)
+    # Black Pendant goes to the GY if its equipped monster leaves.
+    # Do not let a later optional line assume its mandatory burn is free.
+    if life>0 and enemy_life>0:
+        for source_enemy,target_enemy,slot in pendants:
+            before=original_opp if target_enemy else original_own
+            after=opp if target_enemy else own
+            if any(m.slot==slot for m in before) and not any(m.slot==slot for m in after):
+                if source_enemy:life-=500
+                else:enemy_life-=500
     if morphs:
         own=morph_adjust(own,False,morphs,old_life,old_enemy,life,enemy_life)
         opp=morph_adjust(opp,True,morphs,old_life,old_enemy,life,enemy_life)
@@ -416,7 +426,7 @@ def equal_trade_worthwhile(attacker,target,own,opp,step,result,life,enemy_life,p
 
 
 @lru_cache(maxsize=16384)
-def battle_rollout(own, opp, life, enemy_life, ready, morphs=(), deck=None, attack_cost=0, trade_policy=None, protect_own=False, metal_slots=()):
+def battle_rollout(own, opp, life, enemy_life, ready, morphs=(), deck=None, attack_cost=0, trade_policy=None, protect_own=False, metal_slots=(), pendants=()):
     """Search attack order, target order and stopping, with each slot used once.
 
     Five monster zones bound the depth. Memoization merges equivalent attack
@@ -434,7 +444,7 @@ def battle_rollout(own, opp, life, enemy_life, ready, morphs=(), deck=None, atta
         for target in possible_targets(attacker, opp):
             if unknown_set(target) and stat(attacker,True)<=PROBE_THRESHOLD:
                 continue
-            step = attack_step(own, opp, life, enemy_life, attacker, target,morphs,protect_own,metal_slots)
+            step = attack_step(own, opp, life, enemy_life, attacker, target,morphs,protect_own,metal_slots,pendants)
             if step.life <= 0:
                 continue
             if step.own == own and step.opp == opp and step.life == life and step.enemy_life == enemy_life:
@@ -445,7 +455,7 @@ def battle_rollout(own, opp, life, enemy_life, ready, morphs=(), deck=None, atta
                 result=step
             else:
                 rest = battle_rollout(step.own, step.opp, step.life, step.enemy_life,
-                                      tuple(i for i in ready if i != attacker.slot),morphs,left,attack_cost,trade_policy,protect_own,metal_slots)
+                                      tuple(i for i in ready if i != attacker.slot),morphs,left,attack_cost,trade_policy,protect_own,metal_slots,pendants)
                 result = replace(rest, gain=step.gain+rest.gain, moves=step.moves+rest.moves)
             if trade_policy is not None and not equal_trade_worthwhile(attacker,target,own,opp,step,result,life,enemy_life,trade_policy):
                 continue
@@ -478,11 +488,16 @@ def metalmorph_slots(s, enemy=False):
                  if target_enemy==enemy and code in (68540058,68540059))
 
 
+def pendant_links(s, reverse=False):
+    return tuple((source_enemy != reverse,target_enemy != reverse,slot)
+                 for source_enemy,target_enemy,slot,code in s.equips if code==65169794)
+
+
 def projected_battle(s, rule_trades=False):
     if battle_restricted(s):
         return BattleResult(s.own,s.opp,s.life,s.enemy_life)
     policy = (s.temporary,s.types) if rule_trades else None
-    return battle_rollout(s.own,s.opp,s.life,s.enemy_life,ready_slots(s.own),morph_targets(s),s.deck,attack_cost(s),policy,s.own_battle_protected,metalmorph_slots(s))
+    return battle_rollout(s.own,s.opp,s.life,s.enemy_life,ready_slots(s.own),morph_targets(s),s.deck,attack_cost(s),policy,s.own_battle_protected,metalmorph_slots(s),pendant_links(s))
 
 def battle_gain(attackers, defenders, life, enemy_life):
     result = battle_rollout(attackers, defenders, life, enemy_life, ready_slots(attackers))
@@ -495,7 +510,9 @@ def opponent_reply(s, defenders):
     # before then; an active Swords remains relevant.
     if SWORDS in s.own_face_up_backrow and not state_restrictions(s).spell_negated:
         return 0.0
-    enemy = tuple(m for m in defenders if m.face_up)
+    # Stim-Pack decays during its controller's next Standby Phase.
+    decay={} if state_restrictions(s).spell_negated else {m.slot:200*sum(source and target and slot==m.slot and code==83225447 for source,target,slot,code in s.equips) for m in defenders}
+    enemy = tuple(replace(m,card=replace(m.card,attack=max(0,m.card.attack-decay[m.slot]))) if m.card and decay.get(m.slot,0) else m for m in defenders if m.face_up)
     variants = [enemy, tuple(replace(m, in_attack=True) if not m.cannot_change_position else m for m in enemy)]
     variants.extend(tuple(replace(x,in_attack=True) if x==m else x for x in enemy)
                     for m in enemy if not m.in_attack and not m.cannot_change_position)
@@ -504,7 +521,7 @@ def opponent_reply(s, defenders):
     def reply_cost(row):
         result = battle_rollout(row,s.own,s.enemy_life,s.life,ready_slots(row),
                                 tuple((not source,not enemy,slot,atk) for source,enemy,slot,atk in morph_targets(s)),
-                                s.enemy_deck,0 if state_restrictions(s).spell_negated else s.own_face_up_backrow.count(GRAVEKEEPERS_SERVANT),metal_slots=metalmorph_slots(s,True))
+                                s.enemy_deck,0 if state_restrictions(s).spell_negated else s.own_face_up_backrow.count(GRAVEKEEPERS_SERVANT),metal_slots=metalmorph_slots(s,True),pendants=pendant_links(s,True))
         pressure = battle_reward(result,s.enemy_life,s.life)
         if result.enemy_life <= 0:
             return 100.0
@@ -610,12 +627,12 @@ def battle_choice_values(view, choices, rule_trades=False):
             if unknown_set(target) and stat(attacker,True)<=PROBE_THRESHOLD:
                 scores.append(-1000.0)
                 continue
-            step=attack_step(s.own,s.opp,s.life,s.enemy_life,attacker,target,morph_targets(s),s.own_battle_protected,metalmorph_slots(s))
+            step=attack_step(s.own,s.opp,s.life,s.enemy_life,attacker,target,morph_targets(s),s.own_battle_protected,metalmorph_slots(s),pendant_links(s))
             if interrupts_battle(target):
                 result=step
             else:
                 rest=battle_rollout(step.own,step.opp,step.life,step.enemy_life,
-                                    tuple(i for i in ready if i!=attacker.slot),morph_targets(s),s.deck-paid,cost,trade_policy,s.own_battle_protected,metalmorph_slots(s))
+                                    tuple(i for i in ready if i!=attacker.slot),morph_targets(s),s.deck-paid,cost,trade_policy,s.own_battle_protected,metalmorph_slots(s),pendant_links(s))
                 result=replace(rest,gain=step.gain+rest.gain,moves=step.moves+rest.moves)
             if trade_policy is not None and not equal_trade_worthwhile(attacker,target,s.own,s.opp,step,result,s.life,s.enemy_life,trade_policy):
                 scores.append(-1000.0)
@@ -687,7 +704,8 @@ def equip_transition(s,code,m,opposing=False):
                     for _,target_enemy,slot,linked in s.equips)
         boost=0 if already else original if s.life<s.enemy_life else -(original-original//2) if s.life>s.enemy_life else 0
     if m.card.code==93013676 and not m.disabled and not state_restrictions(s).monster_negated:boost+=500
-    changed=tuple(replace(x,card=replace(x.card,attack=max(0,x.card.attack+boost))) if x==m else x for x in row)
+    defense_boost={98495314:500,64047146:700}.get(code,0)
+    changed=tuple(replace(x,card=replace(x.card,attack=max(0,x.card.attack+boost),defense=x.card.defense+defense_boost)) if x==m else x for x in row)
     # Opponent can switch position or tribute the target; committed equips
     # have a modest exposure cost even when their immediate effect is useful.
     return replace(s,**{"opp" if opposing else "own":changed},

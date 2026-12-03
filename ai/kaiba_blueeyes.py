@@ -230,7 +230,10 @@ def mega_rank(m,v,enemy):
     if enemy!=(v.life>v.opposing_life):
         return -10000
     old=m.card.attack
-    new=dict(v.original_attacks).get(m.card.code,old)*(2 if not enemy else .5)
+    original=dict(v.original_attacks).get(m.card.code,old)
+    already=any(target_enemy==enemy and slot==m.slot and code==MEGA for _,target_enemy,slot,code in v.equip_links)
+    bonus=500 if m.card.code==93013676 and not m.disabled and not from_view(v).monster_negated else 0
+    new=old+(0 if already else original if not enemy else -(original-original//2))+bonus
     if v.battle_available and all(t.card for t in v.opposing):
         state=initial(v)
         before=projected_battle(state,rule_trades=True)
