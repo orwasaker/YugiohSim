@@ -3,9 +3,10 @@
 The native core still determines valid materials and positions. Only known
 recipes and visible cards are projected, with no hidden opponent information.
 """
+from collections import Counter
 from dataclasses import replace
 from ai.observation import Monster
-from ai.predictive import FUSIONS, material_sets, initial, projected_battle, battle_restricted, remove_field
+from ai.predictive import FUSIONS, SUB, material_sets, initial, projected_battle, battle_restricted, remove_field
 from ai.early_rules import (boosted, beats, battle_out, enemy_threat, material_cost,
                             projected_incoming, spell_ready, removable, REBORN, CHANGE, target_stat)
 
@@ -17,6 +18,15 @@ def fusion_options(v, next_turn=False, require_spell=True, extra_body_slot=None)
     Positive priorities require a real improvement, not merely a legal recipe.
     """
     if require_spell and not spell_ready(POLY, v, next_turn):
+        return ()
+    # Equipped control is permanent until the equip is removed. It must
+    # not be priced like temporary Change of Heart material.
+    if v.equipped_control_slots:
+        v=replace(v,stolen_slots=tuple(slot for slot in v.stolen_slots if slot not in v.equipped_control_slots))
+    ready_poly=any(c.code==POLY for c in v.ready_set_spells) or (next_turn and POLY in v.set_spell_codes)
+    occupied=sum(not enemy and 0<=slot<5 for enemy,slot,_,_ in v.backrow_slots) if v.backrow_slots else sum(
+        not dict(v.card_types).get(code,0)&0x80000 for code in v.own_backrow)
+    if require_spell and not ready_poly and occupied>=5:
         return ()
     s = initial(v)
     before = projected_battle(s, rule_trades=True) if v.battle_available and not battle_restricted(s) else None
@@ -41,13 +51,33 @@ def fusion_options(v, next_turn=False, require_spell=True, extra_body_slot=None)
             # are gone; do not apply their bonuses to a reused zone.
             hand=list(c for i,c in enumerate(v.hand) if i not in hand_slots)
             poly=next((c for c in hand if c.code==POLY),None)
-            if poly is not None:hand.remove(poly)
+            if not ready_poly and poly is not None:hand.remove(poly)
             cleaned=remove_field(s,slots)
+            back=list(cleaned.back)
+            if ready_poly and POLY in back:back.remove(POLY)
+            removed_own=Counter(v.own_backrow)-Counter(back)
+            removed_opp=Counter(v.opposing_backrow)-Counter(cleaned.other_back)
+            # Remove exact known consumed backrow identities from the
+            # projected S/T occupancy; prefer removing the set Poly.
+            records=[]
+            for record in sorted(v.backrow_slots,key=lambda x:x[3]):
+                enemy,_,code,face=record
+                removed=removed_opp if enemy else removed_own
+                if removed[code]>0 and (face or code==POLY):
+                    removed[code]-=1
+                else:
+                    records.append(record)
+            sets=list(v.ready_set_spells)
+            if ready_poly:
+                used_poly=next((c for c in sets if c.code==POLY),None)
+                if used_poly is not None:sets.remove(used_poly)
             projected = replace(v, own=row + (Monster(slot, card, True, True),),
-                hand=tuple(hand),equip_links=cleaned.equips,own_backrow=cleaned.back,
-                opposing_backrow=cleaned.other_back,
+                hand=tuple(hand),equip_links=cleaned.equips,own_backrow=tuple(back),
+                opposing_backrow=cleaned.other_back,backrow_slots=tuple(records),
+                ready_set_spells=tuple(sets),
                 extra_cards=tuple(extra),
                 stolen_slots=tuple(i for i in v.stolen_slots if i not in slots),
+                equipped_control_slots=tuple(i for i in v.equipped_control_slots if i not in slots),
                 position_locks=tuple(i for i in v.position_locks if i not in slots))
             after = projected_battle(initial(projected), rule_trades=True) if before is not None else None
             # A hypothetical lethal line must not rely on guessing a set card.
@@ -88,7 +118,7 @@ def fusion_options(v, next_turn=False, require_spell=True, extra_body_slot=None)
             elif already_lethal or incoming < v.life <= new_incoming:
                 continue
             elif permanent_field_count == 0:
-                rank = 825 if card.attack >= enemy_threat(v) or saves_lethal or breaks_wall else 680
+                rank = (740 if fusion.code==94905343 else 825) if card.attack >= enemy_threat(v) or saves_lethal or breaks_wall else 680
             elif fusion.code==23995348 and permanent_field_count>=2 and not (breaks_wall or saves_lethal):
                 continue  # preserve multiple independent Blue-Eyes attackers
             elif stolen:
@@ -116,7 +146,8 @@ def fusion_options(v, next_turn=False, require_spell=True, extra_body_slot=None)
                 rank = 800 if breaks_wall or saves_lethal else 690
             # Prefer fewer permanent field materials and expendable borrowed
             # monsters when multiple exact groups give the same payoff.
-            options.append((rank - cost*.05 + stolen*2 - 15*len(equip_plan), fusion, group, projected))
+            substitute_cost=3*sum(c.code==SUB for _,_,c in group)
+            options.append((rank - cost*.05 + stolen*2 - 15*len(equip_plan)-substitute_cost, fusion, group, projected))
     return tuple(sorted(options, key=lambda x: x[0], reverse=True))
 
 

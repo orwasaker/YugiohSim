@@ -46,6 +46,19 @@ class FusionPolicy(unittest.TestCase):
     def test_keep_separate_blue_eyes(self):
         v=view(hand=(P,),extra_cards=(U,),own=tuple(Monster(i,B,True,True) for i in range(3)))
         self.assertFalse(fusion_options(v))
+    def test_equipped_control_is_not_free_fusion_material(self):
+        v=view(hand=(P,MH),extra_cards=(H,),own=(Monster(0,OX,True,True),),
+               stolen_slots=(0,),equipped_control_slots=(0,))
+        self.assertFalse(fusion_options(v))
+        self.assertTrue(fusion_options(replace(v,equipped_control_slots=())))
+    def test_exact_recipe_preserves_substitute(self):
+        v=view(hand=(P,TD,TD,G),extra_cards=(T,))
+        self.assertTrue(fusion_options(v))
+        self.assertEqual([c.code for _,_,c in fusion_options(v)[0][2]],[THUNDER,THUNDER])
+    def test_full_backrow_blocks_hand_poly(self):
+        v=view(hand=(P,TD,TD),extra_cards=(T,),
+               backrow_slots=tuple((False,i,12345,False) for i in range(5)))
+        self.assertFalse(fusion_options(v))
     def test_search_completes_fusion(self):
         v=view(hand=(P,TD),extra_cards=(T,))
         self.assertGreater(search_rank(G,v,"kaiba_fusion",26202165),search_rank(OX,v,"kaiba_fusion",26202165))

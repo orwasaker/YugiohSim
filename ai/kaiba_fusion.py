@@ -1,7 +1,7 @@
 """Kaiba Fusion: immediate worthwhile fusions, not a long-term forced combo."""
 from dataclasses import replace
 from ai.decks.beatdown import ScoredChoice
-from ai.early_rules import VOLUNTARY, boosted, enemy_threat, battle_out
+from ai.early_rules import VOLUNTARY
 from ai.early_fusion import POLY, fusion_options
 from ai.predictive import FUSIONS, SUB
 from ai.floodgates import card_activation_state
@@ -54,9 +54,7 @@ def score_choices(v,choices,plan_intents=None):
     result=inherited(v,choices,plan_intents)
     options=fusion_options(v)
     # Inherited Poly scoring and exact-material plan handle the actual
-    # fusion. Do not spend a material on a Normal Summon if that would
-    # prevent the already available worthwhile fusion. Keep defense open
-    # whenever no real line exists.
+    # fusion. Prefer it over an unnecessary deployment of its hand materials.
     if options:
         rank,fusion,group,_=options[0]
         used={c.code for zone,_,c in group if zone=="h"}
