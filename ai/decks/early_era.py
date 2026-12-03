@@ -441,6 +441,9 @@ def preparation_priority(item,outcomes,predictions,view,battle_score):
 
 
 def score_choices(view,choices,profile,planning=False,diagnostics=None,plan_intents=None):
+    if profile == "kaiba_equip":
+        from ai.kaiba_equip import score_choices as equip
+        return equip(view,choices,plan_intents)
     if profile == "kaiba_dragon":
         from ai.kaiba_dragon import score_choices as dragon
         return dragon(view,choices,plan_intents)

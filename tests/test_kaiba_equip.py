@@ -1,0 +1,50 @@
+import unittest
+from dataclasses import replace
+from ai.observation import Card, Monster, Observation, Choice
+from ai.decks.beatdown import ScoredChoice
+from ai.kaiba_equip import *
+from ai.predictive import attack_step
+from ai.floodgates import IMPERIAL_ORDER, ANTI_SPELL, SKILL_DRAIN
+
+M=Card(MAHA,1550,1400,4)
+V=Card(VORSE,1900,1200,4)
+B=Card(89631139,3000,2500,8)
+J=Card(JAR,900,900,3)
+A=Card(AXE,0,0,0)
+S=Card(98495314,0,0,0)
+def view(**kw):
+    return replace(Observation((),(),(),0,8000,8000,2,
+        card_types=((MAHA,0x21),(VORSE,0x11),(B.code,0x11),(JAR,0x200021),(AXE,0x40002),(S.code,0x40002))),**kw)
+
+class EquipPolicy(unittest.TestCase):
+    def test_witch_equip_or_vorse(self):
+        v=view(hand=(A,))
+        self.assertGreater(witch_rank(v,M),witch_rank(v,V))
+        self.assertGreater(witch_rank(view(),V),witch_rank(view(),M))
+    def test_witch_cyber_jar_when_combo_cannot_win(self):
+        v=view(hand=(S,),opposing=(Monster(0,B,True,True),))
+        self.assertGreater(witch_rank(v,J),witch_rank(v,M))
+        self.assertGreater(witch_rank(replace(v,hand=(A,)),M),witch_rank(replace(v,hand=(A,)),J))
+    def test_two_swords_and_minimal_combo(self):
+        v=view(hand=(S,S))
+        self.assertEqual(best_combo(v,M,3000)[0],3550)
+        self.assertEqual(best_combo(v,M,2000)[1],(S.code,))
+    def test_negated_and_delayed(self):
+        for gate in (IMPERIAL_ORDER,ANTI_SPELL):
+            v=view(hand=(A,),opposing_backrow=(gate,))
+            self.assertEqual(usable_equips(v),())
+            self.assertGreater(witch_rank(v,V),witch_rank(v,M))
+        self.assertEqual(best_combo(view(hand=(A,),opposing_backrow=(SKILL_DRAIN,)),M)[0],2550)
+    def test_metal_offense_only(self):
+        a=Monster(0,Card(VORSE,2200,1500,4),True,True)
+        d=Monster(0,B,True,True)
+        step=attack_step((a,),(d,),8000,8000,a,d,metal_slots=(0,))
+        self.assertEqual(step.enemy_life,7300)
+        self.assertEqual(step.own,(a,))
+        defense=attack_step((d,),(a,),8000,8000,d,a)
+        self.assertEqual(defense.enemy_life,7200)
+    def test_combo_activation(self):
+        v=view(hand=(S,S),own=(Monster(0,M,True,True),),opposing=(Monster(0,B,True,True),))
+        self.assertGreater(combo_preferences(v,v.own[0],S.code),0)
+
+if __name__=="__main__":unittest.main()

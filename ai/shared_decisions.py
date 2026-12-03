@@ -516,6 +516,8 @@ def apply_shared_preferences(v,ranked,profile=None):
         reserve_spell_zone(v,result)
     from ai.kaiba_dragon import shared_dragon_preferences
     shared_dragon_preferences(v,result,profile=profile)
+    from ai.kaiba_equip import shared_equip_preferences
+    shared_equip_preferences(v,result,profile=profile)
     from ai.early_rules import discard_cost
     for i,item in enumerate(result):
         if item.choice.action=="discard" and item.choice.slot is not None and 0<=item.choice.slot<len(v.hand):

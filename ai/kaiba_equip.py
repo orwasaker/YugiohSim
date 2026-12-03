@@ -1,0 +1,228 @@
+"""Immediate equip tactics; native choices and public information stay authoritative."""
+from collections import Counter
+from dataclasses import replace
+from itertools import combinations
+from ai.observation import Card, Monster
+from ai.early_rules import (boosted, beats, battle_out, enemy_threat, target_stat,
+    is_flip, normal_monster, hand_card_value, VOLUNTARY, KURIBOH, EXODIA)
+from ai.floodgates import from_view, card_activation_state
+from ai.decks.beatdown import ScoredChoice
+from ai.predictive import (EQUIPS, initial, projected_battle, equip_transition,
+    battle_restricted, change_life)
+from ai.kaiba_blueeyes import JAR, MEGA, REBIRTH, jar_on, search_rank, revival_rank
+from ai.kaiba_dragon import equip_rank
+
+MAHA=93013676
+VORSE=14898066
+WITCH=78010363
+METAL={68540058,68540059}
+AXE=40619825
+NUZZLER=99597615
+UPSTART=70368879
+TARGETS={"effect_target","select_toggle","select_card","equip_target","search_card","special_summon"}
+
+def usable_equips(v):
+    """Known hand spells that fit in a free S/T zone; ready sets use theirs."""
+    r=from_view(v)
+    if r.spell_negated or r.spell_prohibited:
+        return ()
+    if v.backrow_slots:
+        occupied=sum(not enemy and 0<=slot<5 for enemy,slot,_,_ in v.backrow_slots)
+    else:
+        types=dict(v.card_types)
+        occupied=sum(not types.get(code,0)&0x80000 for code in v.own_backrow)
+    free=max(0,5-occupied)
+    ready=tuple(c.code for c in v.ready_set_spells if c.code in EQUIPS)
+    hand=tuple(c.code for c in v.hand if c.code in EQUIPS) if not r.spell_delayed else ()
+    # Rank by the actual contribution, not the printed name. A duplicate
+    # Megamorph does not double original ATK twice.
+    def key(code):
+        return EQUIPS[code] if code!=MEGA else 1550 if v.life<v.opposing_life else 0 if v.life==v.opposing_life else -775
+    return ready+tuple(sorted(hand,key=key,reverse=True)[:free])
+
+def equip_boost(v,card,code,*,disabled=False,existing=()):
+    if code not in EQUIPS:
+        return 0
+    if code==MEGA:
+        original=dict(v.original_attacks).get(card.code,card.attack)
+        boost=0 if code in existing else original if v.life<v.opposing_life else -(original-original//2) if v.life>v.opposing_life else 0
+    else:
+        boost=EQUIPS[code]
+    if card.code==MAHA and not disabled and not from_view(v).monster_negated:
+        boost+=500
+    return boost
+
+def best_combo(v,card,threshold=None,*,codes=None,disabled=False,existing=()):
+    """Bounded subset search (at most five S/T slots), cheapest winning line."""
+    codes=usable_equips(v) if codes is None else tuple(codes)
+    base=card.attack
+    best=(base,())
+    winning=[]
+    for n in range(1,len(codes)+1):
+        for group in set(combinations(codes,n)):
+            attack=base
+            applied=tuple(existing)
+            for code in group:
+                attack+=equip_boost(v,card,code,disabled=disabled,existing=applied)
+                applied+=(code,)
+            if attack>best[0]:
+                best=(attack,group)
+            if threshold is not None and attack>threshold:
+                winning.append((n,attack,group))
+        if winning:
+            n,atk,group=min(winning,key=lambda x:(x[0],x[1],x[2]))
+            return atk,group
+    return best
+
+def hard_targets(v):
+    return tuple(m for m in v.opposing if m.face_up and m.card
+                 and not battle_out(v,m,include_hand=False)
+                 and (target_stat(m) or 0)>1900)
+
+def can_answer(v,card):
+    targets=hard_targets(v)
+    if not targets:
+        return True
+    attack,_=best_combo(v,boosted(card,v))
+    return any(beats(attack,m) for m in targets)
+
+def witch_rank(v,card):
+    codes=usable_equips(v)
+    targets=hard_targets(v)
+    hand_candidates=tuple(c for c in v.hand if c.level<=4 and normal_monster(c,v)
+                          and not is_flip(c,v) and c.code!=KURIBOH)
+    # Known hand monsters and their actually usable equips count as outs.
+    current_out=any(can_answer(v,c) for c in hand_candidates)
+    maha=Card(MAHA,1550,1400,4)
+    vorse=Card(VORSE,1900,1200,4)
+    if targets and not current_out:
+        # If neither searchable attacker can answer the board, a reset
+        # is preferable to a combo that cannot actually beat the threat.
+        if not (codes and can_answer(v,maha)) and not can_answer(v,vorse):
+            if card.code==JAR and jar_on(v):
+                return 3000
+    if card.code==MAHA:
+        return 2200 if codes and (not targets or can_answer(v,card)) else 100
+    if card.code==VORSE:
+        return 2300 if (not codes or targets and not can_answer(v,maha)) else 1800
+    return search_rank(card,v)
+
+def combo_preferences(v,m,code):
+    if not m or not m.card or not m.face_up or not m.in_attack or m.cannot_attack or m.effect_target_restricted:
+        return -10000
+    if m.slot in v.stolen_slots and m.slot not in v.equipped_control_slots:
+        return -10000
+    existing=tuple(k for _,enemy,slot,k in v.equip_links if not enemy and slot==m.slot)
+    codes=usable_equips(v)
+    if code not in codes:
+        return -10000
+    # When a target prompt has already paid the activation from hand,
+    # callers add the resolving equip back into the available pool.
+    score=-10000
+    for target in v.opposing:
+        if not target.card or not target.face_up or target.battle_protection or m.slot in target.protected_against:
+            continue
+        if beats(m.card.attack,target,m.slot):
+            continue
+        atk,group=best_combo(v,m.card,target_stat(target),codes=codes,disabled=m.disabled,existing=existing)
+        if code in group and beats(atk,target,m.slot):
+            score=max(score,760+min(100,atk/100)-20*(len(group)-1))
+    return score
+
+def metal_rank(v,m):
+    if not m or not m.card or not m.face_up or m.effect_target_restricted:
+        return -10000
+    r=from_view(v)
+    if r.trap_negated or r.trap_prohibited:
+        return -10000
+    bonus=500 if m.card.code==MAHA and not m.disabled and not r.monster_negated else 0
+    if v.battle_active:
+        if v.opponent_turn:
+            a=next((x for x in v.opposing if x.slot==v.incoming_attacker_slot),None)
+            if not a or not a.card or m.slot!=v.incoming_target_slot:return -10000
+            before=m.card.attack if m.in_attack else m.card.defense
+            after=before+300+(bonus if m.in_attack else 0)
+            if a.card.attack>=before and (after>a.card.attack or not m.in_attack and after==a.card.attack):
+                return 900
+            if m.in_attack and a.card.attack-before>=v.life>a.card.attack-after:
+                return 1200
+        elif m.slot==v.own_attacker_slot:
+            d=next((x for x in v.opposing if x.slot==v.own_attack_target_slot),None)
+            after=m.card.attack+300+bonus+(d.card.attack//2 if d and d.card else 0)
+            if d and d.card and not beats(m.card.attack,d,m.slot) and beats(after,d,m.slot):
+                return 900
+            if d is None and m.card.attack<v.opposing_life<=after:return 1200
+        return -10000
+    if not v.opponent_turn and not m.cannot_attack and m.in_attack:
+        for t in v.opposing:
+            if t.face_up and t.card and not beats(m.card.attack,t,m.slot) and beats(m.card.attack+300+bonus+t.card.attack//2,t,m.slot):
+                return 820
+        if not v.opposing and v.battle_available and m.card.attack<v.opposing_life<=m.card.attack+300+bonus:
+            return 1060
+    return -10000
+
+def shared_equip_preferences(v,result,profile=None):
+    voluntary=any(i.choice.action in VOLUNTARY for i in result)
+    # Native equip choices may no longer list the spell in hand during
+    # target selection. Restore only that known resolving card.
+    for i,item in enumerate(result):
+        c=item.choice
+        code=c.card.code if c.card else c.source_code
+        a=c.action
+        value=None
+        if item.score<=-100000000:
+            continue
+        if profile=="kaiba_equip" and v.effect_code==WITCH and a in TARGETS and c.card and not c.opposing_target and c.target_zone==1:
+            value=witch_rank(v,c.card)
+        elif a=="activate" and code in EQUIPS and code!=MEGA and voluntary and not v.opponent_turn and not card_activation_state(c,v):
+            val=max((combo_preferences(v,m,code) for m in v.own),default=-10000)
+            if val>0:value=max(item.score,val)
+        elif a in TARGETS and v.effect_code in EQUIPS and v.effect_code!=MEGA and c.target_zone==4 and not c.opposing_target:
+            m=next((m for m in v.own if m.slot==c.slot),None)
+            # If activation removed the spell from hand, use a temporary
+            # ready-set entry without requiring another backrow slot.
+            vv=replace(v,ready_set_spells=v.ready_set_spells+(Card(v.effect_code,0,0,0),)) if v.effect_code not in usable_equips(v) else v
+            val=combo_preferences(vv,m,v.effect_code)
+            if val>0:value=max(item.score,val)
+        elif code in METAL and a=="set_spell_trap" and not from_view(v).trap_negated:
+            value=max(item.score,85)
+        elif code in METAL and a in ("activate","chain") and voluntary:
+            value=-10000 if card_activation_state(c,v) else max((metal_rank(v,m) for m in v.own),default=-10000)
+        elif v.effect_code in METAL and a in TARGETS and c.target_zone==4:
+            m=next((m for m in v.own if m.slot==c.slot),None) if not c.opposing_target else None
+            value=metal_rank(v,m)
+        elif code==UPSTART and a=="activate" and voluntary:
+            value=-10000
+            if v.deck_count>1 and not card_activation_state(c,v):
+                state=initial(v)
+                before=projected_battle(state,rule_trades=True) if v.battle_available else None
+                after=projected_battle(change_life(state,enemy_life=v.opposing_life+1000),rule_trades=True) if before else None
+                if before is None or before.enemy_life>0 or after.enemy_life<=0:
+                    value=1180
+        elif a in ("yes","no") and (c.source_code==NUZZLER or v.effect_code==NUZZLER):
+            # Optional 500 LP recycle: preserve a vital out, not a routine
+            # draw lock when the hand already has adequate equipment.
+            useful=v.life>1500 and len(usable_equips(v))==0 and not from_view(v).spell_negated and any(h.code==MAHA for h in v.hand) or (
+                v.life>2000 and len(usable_equips(v))==0 and not from_view(v).spell_negated and any(m.card and m.card.code==MAHA for m in v.own))
+            value=1000 if (a=="yes")==bool(useful) else -10000
+        if value is not None:
+            result[i]=ScoredChoice(c,{"shared_equip_tactics":value})
+
+def score_choices(v,choices,plan_intents=None):
+    from ai.kaiba_dragon import score_choices as inherited
+    result=inherited(v,choices,plan_intents)
+    for i,item in enumerate(result):
+        c=item.choice
+        if c.action=="normal_summon" and c.card and c.card.code==MAHA:
+            codes=usable_equips(v)
+            if codes and item.score>-1000 and not (v.exodia_possible and c.card.code in EXODIA):
+                atk,_=best_combo(v,boosted(c.card,v))
+                if not v.opposing or any(beats(atk,t) for t in v.opposing):
+                    result[i]=ScoredChoice(c,{"maha_immediate_equip_line":max(item.score,250+atk/100)})
+        elif c.action=="grave_target" and c.card and c.card.code==MAHA and v.effect_code in REBIRTH:
+            codes=usable_equips(v)
+            if codes and can_answer(v,c.card):
+                atk,_=best_combo(v,boosted(c.card,v))
+                result[i]=ScoredChoice(c,{"revive_maha_with_equips":max(item.score,100+atk/100)})
+    shared_equip_preferences(v,result,profile="kaiba_equip")
+    return result
