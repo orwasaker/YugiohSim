@@ -666,6 +666,35 @@ def apply_shared_preferences(v,ranked,profile=None):
                 if not tribute_groups(c.card,v,defensive=True):
                     result[i]=_with_score(item,-10000,"avoid_wasteful_defensive_tribute")
     _offensive_development(v,result,profile)
+    # An actual legal cheap Set is preferable to a costly pure wall.
+    # The group-level guard already excludes dominated permanent tributes.
+    # Finish a worthwhile borrowed-body attack before consuming it in Poly.
+    if v.battle_available and not v.opponent_turn and not v.main_phase_2 and v.stolen_slots:
+        from ai.early_fusion import POLY, fusion_options, borrowed_fusion_wait
+        bp=max((x.score for x in result if x.choice.action=="battle_phase"),default=0)
+        polys=[i for i,x in enumerate(result) if x.choice.action=="activate" and
+               (x.choice.card.code if x.choice.card else x.choice.source_code)==POLY and x.score>0]
+        if bp>0 and polys:
+            options=fusion_options(v)
+            if options and borrowed_fusion_wait(v,options[0]):
+                for i in polys:
+                    result[i]=_with_score(result[i],min(result[i].score,bp-.01),"attack_before_borrowed_fusion")
+                used={c.code for zone,_,c in options[0][2] if zone=="h"}
+                for i,item in enumerate(result):
+                    if item.choice.action in ("normal_summon","set_monster") and item.choice.card and item.choice.card.code in used:
+                        result[i]=_with_score(item,min(item.score,bp-.02),"retain_borrowed_fusion_material")
+    # Invitation is a control effect, not a vanilla wall. The same
+    # material test is used by dedicated pilots and the global fallback.
+    if not v.extra_tribute_slots and not v.opponent_turn and v.normal_available:
+        from ai.early_rules import INVITATION_CODE, invitation_material, invitation_lock_target
+        if any(invitation_material(v,m) and invitation_lock_target(v,tuple(n for n in v.own if n!=m)) is not None for m in v.own):
+            for i,item in enumerate(result):
+                c=item.choice
+                if c.card and c.card.code==INVITATION_CODE and item.score>-100000000:
+                    if c.action=="normal_summon":
+                        result[i]=_with_score(item,max(item.score,260),"invitation_live_attack_lock")
+                    elif c.action=="set_monster":
+                        result[i]=_with_score(item,min(item.score,90),"prefer_invitation_on_summon_effect")
     if v.extra_tribute_slots and not v.opponent_turn:
         from ai.kaiba_blueeyes import soul_options
         options=soul_options(v,committed=True)

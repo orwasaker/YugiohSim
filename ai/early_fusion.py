@@ -206,6 +206,33 @@ def fusion_options(v, next_turn=False, require_spell=True, extra_body_slot=None)
     return tuple(sorted(options, key=lambda x: x[0], reverse=True))
 
 
+def borrowed_fusion_wait(v, option):
+    """Use a surviving temporary material's profitable attack first.
+
+    Do not delay a fusion that creates a better immediate battle, prevents
+    lethal, or would lose its material during the projected combat.
+    """
+    if not v.battle_available or v.main_phase_2 or v.opponent_turn:
+        return False
+    if any(not t.face_up or t.card is None for t in v.opposing):
+        return False
+    _,_,group,projected=option
+    borrowed={i for zone,i,c in group if zone=="f" and i in v.stolen_slots and i not in v.equipped_control_slots}
+    slots={i for zone,i,c in group if zone=="f"}
+    if not borrowed:return False
+    state=initial(v)
+    if battle_restricted(state):return False
+    before=projected_battle(state,rule_trades=True)
+    after=projected_battle(initial(projected),rule_trades=True)
+    if not borrowed.intersection(i for i,_ in before.moves):return False
+    if not slots.issubset({m.slot for m in before.own}):return False
+    if before.life<v.life:return False
+    if before.enemy_life<=0:return True
+    if after.enemy_life<=0:return False
+    if not (before.enemy_life<v.opposing_life or len(before.opp)<len(v.opposing)):return False
+    return before.enemy_life<=after.enemy_life and len(before.opp)<=len(after.opp) and before.life>=after.life
+
+
 def fusion_intent(option):
     _, card, group, _ = option
     return {"role": "fusion", "code": card.code,

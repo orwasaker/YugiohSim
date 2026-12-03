@@ -280,6 +280,13 @@ def critical_sweep_value(code,v,choice=None):
         # must be able to break the wall after our own equip losses.
         currently=any(a.card and a.face_up and a.in_attack and not a.cannot_attack and beats(a.card.attack,m,a.slot)
                       for a in v.own)
+        # Compare the same legal normal development before AND after the
+        # sweep. An ordinary available Battle Ox can beat equipped Sangan
+        # without spending Storm or destroying our own backrow.
+        if v.normal_available and len(v.own)<5:
+            currently=currently or any(beats(boosted(c,v).attack,m) for c in v.hand
+                if normal_monster(c,v) and c.level<=4 and not is_flip(c,v) and c.code!=KURIBOH
+                and not(v.exodia_possible and c.code in EXODIA))
         surviving=max((max(0,a.card.attack-delta(a,False,cleared)) for a in attackers
                        if not a.cannot_attack and a.slot not in m.protected_against),default=0)
         if v.normal_available and len(v.own)<5:

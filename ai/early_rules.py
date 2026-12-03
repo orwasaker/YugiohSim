@@ -1,7 +1,7 @@
 """Opt-in shared early-era rules; only public/own information is used."""
 from dataclasses import replace
 from itertools import combinations
-from ai.observation import Monster
+from ai.observation import Card, Monster
 from ai.early_effects import POT, CHARITY, REBORN, RAIGEKI, CHANGE, SWORDS, YAMI, TRAP_HOLE, TWO_PRONGED, BUG
 from ai.floodgates import from_view, card_activation_state, delayed_spell_value
 
@@ -237,6 +237,39 @@ def offensive_control(v):
     return True
 
 
+INVITATION_CODE=52675689
+
+def invitation_lock_target(v, row=None):
+    """A useful live lock, not a mere 1500-ATK tribute upgrade."""
+    if from_view(v).monster_negated:return None
+    row=v.own if row is None else tuple(row)
+    candidates=tuple(t for t in v.opposing if t.face_up and t.card and t.in_attack
+                     and not t.cannot_attack and not t.effect_target_restricted
+                     and t.card.attack>=1500 and t.card.attack>boosted(next(
+                         (c for c in v.hand if c.code==INVITATION_CODE),
+                         Card(INVITATION_CODE,1500,1800,5)),v).attack
+                     and not any(m.card and m.face_up and m.in_attack and not m.cannot_attack
+                                 and beats(m.card.attack,t,m.slot) for m in row))
+    return max(candidates,key=lambda t:t.card.attack,default=None)
+
+
+def invitation_material(v,m):
+    """Prefer a cheap body for an otherwise unanswered attacker."""
+    if v.exodia_possible and m.card and m.card.code in EXODIA:return False
+    if temporary_tribute(v,m):return True
+    target=invitation_lock_target(v,tuple(n for n in v.own if n!=m))
+    if target is None:return False
+    # Preserve the attacker that could already beat the proposed target,
+    # and do not trade a strong body merely to lock a lesser one.
+    if m.card and m.face_up and m.in_attack and not m.cannot_attack and m.card.attack>=target.card.attack:
+        return False
+    remaining=tuple(n for n in v.opposing if n!=target)
+    # A second stronger unblocked enemy would simply kill Invitation.
+    return not any(t.card and t.face_up and t.in_attack and not t.cannot_attack
+                   and t.card.attack>1500 and not any(n.card and n.face_up and n.in_attack and not n.cannot_attack
+                     and n.card.attack>t.card.attack for n in v.own if n!=m) for t in remaining)
+
+
 def tribute_groups(c, v, row=None, defensive=False):
     """Eligible tribute groups, ordered by actual material cost."""
     if c is None or not normal_monster(c, v) or c.level <= 4:
@@ -287,7 +320,18 @@ def tribute_groups(c, v, row=None, defensive=False):
                     and not any(m.card and m.card.defense >= threat for m in row if m not in group and not m.in_attack))
             if not (wall or reaper_removal or borrowed):
                 continue
+            # A normal Set is cheaper than sacrificing a permanent body
+            # for no better wall. Live FLIP/control conversion is separate.
+            if wall and own and not reaper_removal and not borrowed and len(row)<5 and any(
+                normal_monster(h,v) and h.level<=4 and h.code!=KURIBOH
+                and not(v.exodia_possible and h.code in EXODIA)
+                and boosted(h,v).defense>=summoned.defense for h in v.hand):
+                continue
         else:
+            if c.code==INVITATION_CODE and len(group)==1 and invitation_material(
+                    v if row==v.own else replace(v,own=row),group[0]):
+                result.append(group)
+                continue
             if any(m.card and m.card.attack >= summoned.attack for m in own):
                 continue
             pressure = sum(m.card.attack for m in own if m.card and m.in_attack and m.face_up and not m.cannot_attack)
@@ -711,6 +755,8 @@ def revival_tribute_followup(v,c):
             for group in tribute_groups(h,future,defensive=defensive):
                 if body not in group:
                     continue
+                if not defensive and h.code==INVITATION_CODE and invitation_material(future,body):
+                    return True
                 if defensive:
                     if not upper and threat>0 and card.defense>=threat>low_def and not wall_holds(v):
                         return True

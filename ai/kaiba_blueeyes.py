@@ -101,7 +101,20 @@ def search_rank(c,v):
     return hand_card_value(c,v)+c.attack/100+(25 if c.level<=4 and c.attack>threat else 0)+effect_tiebreak
 
 def counter_worth(code,v):
-    return not v.chain_is_own and bool(v.chain_code) and bool(dict(v.card_types).get(v.chain_code,0)&(2 if code==JAMMER else 4)) and (code!=SEVEN or v.life>1000) and (code!=JAMMER or bool(v.hand))
+    if v.chain_is_own or not v.chain_code or not (dict(v.card_types).get(v.chain_code,0)&(2 if code==JAMMER else 4)):
+        return False
+    if code==JAMMER:return bool(v.hand)
+    if code!=SEVEN:return True
+    if v.life<=1000:return False
+    # Protect a significant board swing, not a marginal paid hand effect
+    # by spending a second 1000 LP. Chain identities are public.
+    own_source=next((k for enemy,_,_,k in reversed(v.chain_sources) if not enemy),0)
+    if v.chain_code in COUNTERS and own_source in (17375316,44763025,42829885):
+        if v.life<=3500 or projected_incoming(v)>=v.life-1000:return False
+    # Do not pay into visible lethal just to stop a low-impact trap.
+    # Actual battle-saving counter chains remain eligible.
+    if v.life<=1500 and own_source in (17375316,44763025,42829885):return False
+    return True
 
 def negate_worth(v):
     if not v.opponent_turn or not v.battle_active or v.own_battle_protected:
@@ -375,13 +388,10 @@ def score_choices(v,choices,plan_intents=None):
                 elif a=="normal_summon" and enemy_threat(v)>c.card.attack:
                     value=80
             elif code==INVITATION and a=="normal_summon" and v.normal_available:
-                threat=enemy_threat(v)
-                target=next((m for m in v.opposing if m.face_up and m.card and m.card.attack==threat and not m.cannot_attack and not m.effect_target_restricted and not battle_out(v,m,include_hand=False)),None)
-                if target and threat>=2000 and not from_view(v).monster_negated:
-                    group=min((m for m in v.own if not m.card or m.card.attack<threat),key=lambda m:material_cost(m,v),default=None)
-                    if group:
-                        value=250
-                        if plan_intents is not None:plan_intents[c.index]={"role":"tribute","slots":(group.slot,),"enemy_slots":()}
+                group=min((m for m in v.own if invitation_material(v,m)),key=lambda m:material_cost(m,v),default=None)
+                if group is not None and invitation_lock_target(v,tuple(n for n in v.own if n!=group)) is not None:
+                    value=260
+                    if plan_intents is not None:plan_intents[c.index]={"role":"tribute","slots":(group.slot,),"enemy_slots":()}
             if a in ("normal_summon","set_monster") and c.card.level>4 and v.extra_tribute_slots:
                 options=soul_options(v,committed=True)
                 eligible=tuple(x for x in options if x[2].code==code and not (a=="normal_summon" and is_flip(c.card,v)))

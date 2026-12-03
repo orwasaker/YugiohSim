@@ -36,10 +36,8 @@ def hand_disruption_value(v,code,available=()):
     n=v.opposing_hand_count
     # When LP are scarce and a clear direct attack can remove the hand
     # for free, save paid disruption. No assumptions about hidden cards.
-    if code in (DELINQUENT_DUO,CONFISCATION) and v.life<=3000 and not v.opposing and not v.opposing_backrow and v.battle_available:
-        opportunities=attack_opportunities(v)
-        capacity=sum(live_robbins(v)+int(hat_live(v,m)) for m in opportunities)
-        if capacity>=n:return -10000
+    if code in (DELINQUENT_DUO,CONFISCATION) and v.life<=3000 and not v.opposing_backrow and v.battle_available:
+        if guaranteed_discard_capacity(v)>=n:return -10000
     # With enough cards, maximize Duo's two-card advantage before paying
     # for targeted selection. If only one card is left, use free Sentry.
     if code==DELINQUENT_DUO:
@@ -146,6 +144,38 @@ def attack_opportunities(v):
     if v.own_attacker_slot is not None:ready=tuple(set(ready)|{v.own_attacker_slot})
     return tuple(m for m in v.own if m.slot in ready and
                  any(safe_damage(v,m,t)>0 for t in attack_targets(v,m)))
+
+def guaranteed_discard_capacity(v):
+    """Count safe damage events in a single realizable battle sequence.
+    Never count every attacker against the same defender independently.
+    Unknown sets or unresolved disruptive effects are not guaranteed.
+    """
+    if v.opponent_turn or not v.battle_available or any(not t.face_up or not t.card for t in v.opposing):
+        return 0
+    robbins=live_robbins(v)
+    if not robbins and not any(hat_live(v,m) for m in v.own):return 0
+    s=initial(v)
+    if battle_restricted(s):return 0
+    result=projected_battle(s,rule_trades=True)
+    own,opp,life,enemy_life=s.own,s.opp,s.life,s.enemy_life
+    capacity=0
+    # Avoid counting through effects with unmodeled battle interruptions.
+    from ai.predictive import interrupts_battle
+    for attacker,target in result.moves:
+        m=next((m for m in own if m.slot==attacker),None)
+        t=next((t for t in opp if t.slot==target),None) if target is not None else None
+        if not m or target is not None and t is None:break
+        board=replace(v,own=own,opposing=opp,life=life,opposing_life=enemy_life)
+        if safe_damage(board,m,t)>0:
+            capacity+=robbins+int(hat_live(v,m))
+        step=attack_step(own,opp,life,enemy_life,m,t,morph_targets(initial(board)),
+                         s.own_battle_protected,metalmorph_slots(s),pendant_links(s))
+        if step.life<life or interrupts_battle(t) or (t and t.card and t.card.code in (95178994,83011278,83011277,13945283)):
+            break
+        own,opp,life,enemy_life=step.own,step.opp,step.life,step.enemy_life
+        if enemy_life<=0:break
+    return capacity
+
 
 def hat_line(v,card,*,existing=(),disabled=False,slot=None):
     """Cheapest current equip subset that permits a useful damage attack.
