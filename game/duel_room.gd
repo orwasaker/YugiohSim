@@ -405,6 +405,11 @@ func _input(event: InputEvent) -> void:
 			stop_tab_boost()
 	if not duel_cursor.active:
 		return
+	if not deck_view_id.is_empty():
+		if event is InputEventMouseButton and event.pressed and event.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]:
+			var editor_point: Vector2 = duel_cursor.get_global_transform_with_canvas().affine_inverse() * event.position
+			duel_cursor.click(editor_point)
+		return
 	if event is InputEventMouseMotion:
 		action_help.pointer_moved(event.position)
 	if event is InputEventMouseMotion and surrender_armed:
@@ -831,6 +836,7 @@ func schedule_duel_step() -> void:
 
 
 func connection_failed(message: String) -> void:
+	deck_view_id = ""
 	pending = false
 	effects.sfx.stop_music()
 	show_waiting(message)
@@ -3699,11 +3705,13 @@ func construction_face(card: Dictionary) -> Texture2D:
 func render_deck_view(data: Dictionary) -> void:
 	reset_body()
 	deck_view_id = str(data.id)
+	duel_cursor.set_active(true)
 	menu_header.hide()
 	padding(screen_margins, 0, 0)
 	construction = DeckConstruction.new()
 	body.add_child(construction)
 	construction.setup(data, duel_art, card_back, construction_face)
+	construction.add_catalogue_controls(func(button: Button): style_button(button, false, true))
 	fill_deck_popup(construction.deck_picker.get_popup(), range(deck_options.size()), 0, func(index):
 		construction.confirm_replacement(request_deck_view.bind(str(deck_options[index].id))))
 	construction.closed.connect(render_menu)

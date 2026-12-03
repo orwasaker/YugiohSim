@@ -8,17 +8,44 @@ signal page_requested(request: Dictionary)
 const Inspector = preload("res://duel_inspector.gd")
 const Art = preload("res://duel_art.gd")
 const BASE := Vector2(800, 600)
+const TYPE_XYZ := 0x800000
+const TYPE_LINK := 0x4000000
+const CARD_HOVER_GLOW := Color(1.19, 1.19, 1.19)
+const PANEL_SHADER = preload("res://deck_panel_sharpness.gdshader")
+const DOCK_WIDTH := 125.0
+const DOCK_GAP := 8.0
 const EXTRA := 0x40 | 0x2000 | 0x800000 | 0x4000000
-const FILTERS := ["all", "nor", "mag", "eff", "tra", "fus", "rit"]
-const TITLES := ["ALL", "NORMAL", "SPELL", "EFFECT", "TRAP", "FUSION", "RITUAL"]
+const FILTERS := ["all", "nor", "mag", "eff", "tra", "fus", "rit", "sync", "xyz", "pend", "link"]
+const TITLES := ["ALL", "NORMAL", "SPELL", "EFFECT", "TRAP", "FUSION", "RITUAL", "SYNCHRO", "XYZ", "PENDULUM", "LINK"]
 const ORDERS := ["name", "attack", "defense", "level", "attribute", "type"]
 const PREFIX := "../deck_c/kabegami/"
 
+var panel_material := ShaderMaterial.new()
+var rank_icon: Texture2D
+var link_icon: Texture2D
+var type_filter_sheet: Texture2D
 var stage := Control.new()
+var filter_dock := VBoxContainer.new()
+var filter_buttons: Array[Button] = []
+var show_anime := true
+var owned_only := false
+var name_query := ""
+var text_query := ""
 var shelving := Control.new()
 var browser := Control.new()
 var details := Inspector.new()
 var preview: TextureRect
+var filters: Control
+var shelf_grid: TextureRect
+var shelf_tiles: Array[Control] = []
+var catalogue_motion: Tween
+var drag_card: Dictionary = {}
+var drag_section := ""
+var drag_index := -1
+var drag_start := Vector2.ZERO
+var dragged_face: TextureRect
+var drag_face: TextureRect
+var drag_original := Color.WHITE
 var art: Art
 var deck_picker := MenuButton.new()
 var face_cache := {}
@@ -50,6 +77,13 @@ func setup(data: Dictionary, graphics: Art, cover: Texture2D, lookup: Callable) 
 	art = graphics
 	back = cover
 	face_for = lookup
+	panel_material.shader = PANEL_SHADER
+	link_icon = ImageTexture.create_from_image(Image.load_from_file(
+		ProjectSettings.globalize_path("res://assets/deck_link_rating.png")))
+	rank_icon = ImageTexture.create_from_image(Image.load_from_file(
+		ProjectSettings.globalize_path("res://assets/deck_xyz_rank.png")))
+	type_filter_sheet = ImageTexture.create_from_image(Image.load_from_file(
+		ProjectSettings.globalize_path("res://assets/deck_type_filters.png")))
 	size_flags_vertical = SIZE_EXPAND_FILL
 	size_flags_horizontal = SIZE_EXPAND_FILL
 	add_child(stage)
@@ -64,6 +98,8 @@ func setup(data: Dictionary, graphics: Art, cover: Texture2D, lookup: Callable) 
 	stage.add_child(deck_picker)
 	stage.add_child(shelving)
 	stage.add_child(browser)
+	plate(stage, "right", Rect2(769,0,31,600))
+	build_catalogue_scrollbar()
 	build_inspector()
 	action(stage, "back_1_e", "back_2_e", Rect2(60,553,95,39), "Back", leave)
 	action(stage, "export_1_e", "export_2_e", Rect2(17,55,87,23), "Export YDKE", export_deck)
@@ -75,10 +111,92 @@ func setup(data: Dictionary, graphics: Art, cover: Texture2D, lookup: Callable) 
 	build_shelves()
 	build_browser()
 
+func add_catalogue_controls(style: Callable) -> void:
+	add_child(filter_dock)
+	filter_dock.add_theme_constant_override("separation", 6)
+	var callbacks: Array[Callable] = [
+		toggle_anime,
+		toggle_owned,
+		show_search.bind(true),
+		show_search.bind(false),
+	]
+	for callback in callbacks:
+		var button := Button.new()
+		style.call(button)
+		button.clip_text = false
+		button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		button.pressed.connect(callback)
+		filter_dock.add_child(button)
+		filter_buttons.append(button)
+	update_catalogue_controls()
+	fit()
+
+
 func fit() -> void:
-	var factor := minf(size.x / BASE.x, size.y / BASE.y)
+	var layout_width := BASE.x + DOCK_WIDTH + DOCK_GAP * 2
+	var factor := minf(size.x / layout_width, size.y / BASE.y)
 	stage.scale = Vector2.ONE * factor
-	stage.position = (size - BASE * factor) / 2
+	var centered := (size - BASE * factor) / 2
+	stage.position = Vector2(minf(centered.x, size.x - layout_width * factor), centered.y)
+	filter_dock.scale = Vector2.ONE * factor
+	filter_dock.position = stage.position + Vector2(BASE.x + DOCK_GAP, 12) * factor
+	filter_dock.size.x = DOCK_WIDTH
+
+
+func toggle_anime() -> void:
+	show_anime = not show_anime
+	apply_catalogue_filters()
+
+
+func toggle_owned() -> void:
+	owned_only = not owned_only
+	apply_catalogue_filters()
+
+
+func update_catalogue_controls() -> void:
+	filter_buttons[0].text = "Anime/Manga: " + ("On" if show_anime else "Off")
+	filter_buttons[1].text = "Owned Cards" if owned_only else "All Cards"
+	filter_buttons[1].tooltip_text = "Owned cards appear in a saved deck or a bundled Training deck."
+	filter_buttons[2].text = "Search Name" if name_query.is_empty() else "Search Name (On)"
+	filter_buttons[3].text = "Search Textbox" if text_query.is_empty() else "Search Textbox (On)"
+	filter_buttons[2].tooltip_text = name_query
+	filter_buttons[3].tooltip_text = text_query
+
+
+func show_search(search_name: bool) -> void:
+	var dialog := ConfirmationDialog.new()
+	dialog.title = "Search Name" if search_name else "Search Textbox"
+	dialog.ok_button_text = "Search"
+	dialog.add_button("Clear", true, "clear")
+	var field := LineEdit.new()
+	field.placeholder_text = "Card name" if search_name else "Card text"
+	field.accessibility_name = field.placeholder_text
+	field.text = name_query if search_name else text_query
+	field.max_length = 100
+	dialog.add_child(field)
+	add_child(dialog)
+	dialog.register_text_enter(field)
+	var apply := func(query: String):
+		if search_name:
+			name_query = query.strip_edges()
+		else:
+			text_query = query.strip_edges()
+		apply_catalogue_filters()
+		dialog.queue_free()
+	dialog.confirmed.connect(func(): apply.call(field.text))
+	dialog.custom_action.connect(func(_action): apply.call(""))
+	dialog.canceled.connect(dialog.queue_free)
+	dialog.popup_centered(Vector2i(420,110))
+	field.grab_focus()
+	field.select_all()
+
+
+func apply_catalogue_filters() -> void:
+	update_catalogue_controls()
+	if not expanded:
+		toggle_catalog()
+	change_filter(category)
+
 
 func image(parent: Control, tex: Texture2D, rect: Rect2) -> TextureRect:
 	var tile := TextureRect.new()
@@ -91,7 +209,9 @@ func image(parent: Control, tex: Texture2D, rect: Rect2) -> TextureRect:
 	return tile
 
 func plate(parent: Control, file: String, rect: Rect2) -> TextureRect:
-	return image(parent, art.bitmap(PREFIX + file), rect)
+	var panel := image(parent, art.bitmap(PREFIX + file), rect)
+	panel.material = panel_material
+	return panel
 
 func label(parent: Control, value: String, rect: Rect2, pixels: int, color: Color) -> Label:
 	var item := Label.new()
@@ -109,6 +229,7 @@ func label(parent: Control, value: String, rect: Rect2, pixels: int, color: Colo
 func action(parent: Control, normal: String, hover: String, rect: Rect2, title: String, callback: Callable) -> TextureButton:
 	var b := TextureButton.new()
 	b.accessibility_name = title
+	b.tooltip_text = title
 	if normal.ends_with("_e") or normal.begins_with("yajirusi"):
 		var base := "kabegami_l_e" if normal.ends_with("_e") else "kaban2"
 		b.texture_normal = art.crop(PREFIX + base,rect)
@@ -142,13 +263,29 @@ func build_inspector() -> void:
 		meter.hide()
 	details.size = Inspector.PANEL_SIZE
 	details.picture.hide()
-	details.scroll.position = Vector2(10,388)
-	details.scroll.size = Vector2(175,133)
-	details.track.position = Vector2(191,398)
-	details.track.size = Vector2(12,132)
+	details.proportional_thumb = true
+	details.hide_spell_trap_type = true
+	details.scroll.position = Vector2(15,388)
+	details.scroll.size = Vector2(164,133)
+	details.track.position = Vector2(191,395)
+	details.track.size = Vector2(12,137)
+	for style in ["scroll", "scroll_focus"]:
+		details.track.add_theme_stylebox_override(style, StyleBoxEmpty.new())
+	var knob := details.texture_style(art.bitmap(PREFIX+"bar"), 5.0)
+	knob.set_content_margin(SIDE_LEFT, 0)
+	knob.set_content_margin(SIDE_RIGHT, 0)
+	for style in ["grabber","grabber_highlight","grabber_pressed"]:
+		details.track.add_theme_stylebox_override(style, knob)
 	for i in range(2):
-		details.arrows[i].position = Vector2(191,383 if i == 0 else 532)
-		details.arrows[i].size = Vector2(12,12)
+		var arrow := details.arrows[i]
+		var arrow_tex := art.bitmap(PREFIX + ("bar_up" if i == 0 else "bar_down"))
+		arrow.position = Vector2(191,383 if i == 0 else 532)
+		arrow.size = Vector2(12,12)
+		arrow.texture_normal = arrow_tex
+		arrow.texture_disabled = arrow_tex
+		arrow.texture_hover = arrow_tex
+		arrow.texture_pressed = arrow_tex
+	details.sync_scrollbar()
 	details.stat_divider.position.y = 523
 	details.stats.position.y = 525
 	preview = image(stage, back, Rect2(7,88,201,291))
@@ -169,52 +306,74 @@ func inspect(card: Dictionary) -> void:
 
 func build_shelves() -> void:
 	clear(shelving)
+	shelf_tiles.clear()
 	var width := 361 if expanded else 461
 	# Keep the count rail at its native width while compressing the grid.
 	var bg := PREFIX + "kabegami_c"
-	image(shelving, art.crop(bg, Rect2(0,0,38,600)), Rect2(217,0,38,600))
-	image(shelving, art.crop(bg, Rect2(38,0,423,600)), Rect2(255,0,width-38,600))
+	image(shelving, art.crop(bg, Rect2(0,0,38,600)), Rect2(217,0,38,600)).material = panel_material
+	shelf_grid = image(shelving, art.crop(bg, Rect2(38,0,423,600)), Rect2(255,0,width-38,600))
+	shelf_grid.material = panel_material
 	var counts := [0,0,0,0,0,deck.main.size(),deck.side.size(),deck.extra.size()]
 	for card in deck.main:
 		var flags := int(card.type_flags)
 		var group := 2 if flags & 2 else 3 if flags & 4 else 4 if flags & 0x80 else 0 if flags & 16 else 1
 		counts[group] += 1
-	var ys := [71,118,165,212,259,346,451,555]
+	var ys := [71,118,165,212,259,346,460,564]
 	for i in range(counts.size()):
 		var digits := str(counts[i])
 		for j in range(digits.length()):
 			var glyph := art.crop("../deck_c/font/font_big",Rect2(int(digits[j])*10,0,10,15),Color.TRANSPARENT)
-			image(shelving,glyph,Rect2(246-(digits.length()-j)*10,ys[i]+5,10,15))
+			var start_x := 233.0 - digits.length() * 5 if i >= 6 else 246.0 - digits.length() * 10
+			var y: int = ys[i] if i >= 6 else ys[i] + 5
+			image(shelving,glyph,Rect2(start_x+j*10,y,10,15))
 	for section in ["main","side","extra"]:
 		var entries: Array = deck[section]
-		var columns := maxi(10, ceili(entries.size() / 4.0)) if section == "main" else maxi(10,entries.size())
-		var step := float(width - 117) / (columns - 1)
 		for index in range(entries.size()):
-			var y := 23 + floori(float(index)/columns)*95 if section == "main" else 412 if section == "side" else 522
-			var rect := Rect2(262 + (index % columns)*step,y,48,71)
 			var card: Dictionary = entries[index]
-			var tile := image(shelving, face_texture(card), rect)
-			wire_card(tile,card,section,index)
+			var tile := image(shelving, face_texture(card), shelf_slot(section, index, width))
+			tile.set_meta("section", section)
+			tile.set_meta("index", index)
+			shelf_tiles.append(tile)
+			wire_card(tile,tile,card,section,index)
 
-func wire_card(tile: Control, card: Dictionary, section: String, index: int) -> void:
+
+func shelf_slot(section: String, index: int, width: float) -> Rect2:
+	var count: int = deck[section].size()
+	var columns := maxi(10, ceili(count / 4.0)) if section == "main" else maxi(10,count)
+	var step := (width - 117.0) / (columns - 1)
+	var y := 23 + floori(float(index)/columns)*95 if section == "main" else 412 if section == "side" else 522
+	return Rect2(262 + (index % columns)*step,y,48,71)
+
+
+func wire_card(tile: Control, face: TextureRect, card: Dictionary, section: String, index: int) -> void:
 	tile.mouse_filter = MOUSE_FILTER_STOP
-	tile.mouse_entered.connect(inspect.bind(card))
+	var normal := face.self_modulate
+	tile.mouse_entered.connect(func():
+		face.self_modulate = normal * CARD_HOVER_GLOW
+		inspect(card))
+	tile.mouse_exited.connect(func(): face.self_modulate = normal)
 	tile.gui_input.connect(func(event):
 		if event is InputEventMouseButton and event.pressed:
 			match event.button_index:
 				MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN:
 					if section == "catalog":
-						scroll_to(offset + (-1 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1))
+						wheel_catalogue(event.button_index)
 				MOUSE_BUTTON_LEFT:
-					if section == "catalog":
-						add_card(card, home_section(card))
-					else:
-						remove_card(section,index)
+					if catalogue_motion == null or not catalogue_motion.is_running():
+						if section != "catalog" or used(int(card.id)) < 3:
+							drag_card = card
+							drag_section = section
+							drag_index = index
+							drag_start = stage_point(tile.get_global_transform_with_canvas() * event.position)
+							drag_face = face
 				MOUSE_BUTTON_RIGHT:
 					show_context(card,section,index)
 			tile.accept_event())
 
+
 func build_browser() -> void:
+	if catalogue_motion != null and catalogue_motion.is_running():
+		return
 	clear(browser)
 	var x := 578 if expanded else 678
 	browser.position = Vector2(x,0)
@@ -227,44 +386,78 @@ func build_browser() -> void:
 		var y := 39 + i*56
 		var face := image(browser, thumbnail(card), Rect2(9,y,33,49))
 		if used(int(card.id)) >= 3:
-			face.modulate = Color(0.39,0.39,0.42)
+			face.self_modulate = Color(0.39,0.39,0.42)
 		var flags := int(card.type_flags)
+		var is_link := bool(flags & TYPE_LINK)
 		if expanded:
-			label(browser,str(card.name),Rect2(48,y,131,25),11,Color.WHITE)
+			var title_window := Control.new()
+			title_window.position = Vector2(48, y)
+			title_window.size = Vector2(130, 25)
+			title_window.clip_contents = true
+			title_window.mouse_filter = MOUSE_FILTER_IGNORE
+			browser.add_child(title_window)
+			label(title_window, str(card.name), Rect2(Vector2.ZERO, title_window.size), 11, Color.WHITE)
 			if flags & 1:
-				draw_stat_line(stat(card.attack)+"/"+stat(card.defense),Vector2(48,y+30))
+				var stats := stat(card.attack) if is_link else stat(card.attack)+"/"+stat(card.defense)
+				draw_stat_line(stats,Vector2(48,y+30))
 				draw_icons(card,y+28)
 			else:
 				image(browser,art.crop("../deck_c/icon/icon_zokusei",Rect2(7*16 if flags & 2 else 8*16,0,16,16),Color("#55ff00")),Rect2(109,y+28,16,16))
 		elif flags & 1:
 			draw_stat_line(stat(card.attack),Vector2(53,y+8))
-			draw_stat_line(stat(card.defense),Vector2(53,y+25))
+			if is_link:
+				draw_rating(card, Vector2(49,y+24))
+			else:
+				draw_stat_line(stat(card.defense),Vector2(53,y+25))
 		var remaining := label(browser,str(maxi(0,3-used(int(card.id)))),Rect2(29,y+31,13,18),12,Color.WHITE)
 		remaining.add_theme_constant_override("outline_size",3)
 		var hit := Control.new()
 		hit.position = Vector2(7,y)
 		hit.size = Vector2(177 if expanded else 84,50)
 		browser.add_child(hit)
-		wire_card(hit,card,"catalog",i)
-	plate(browser,"right",Rect2(769-x,0,31,600))
-	if is_instance_valid(track):
-		track.max_value = maxi(10,total)
-		track.set_value_no_signal(offset)
-		return
+		wire_card(hit,face,card,"catalog",i)
+	track.max_value = maxi(0, total - 10)
+	track.visible = total > 10
+	track.set_value_no_signal(requested_offset)
+
+
+func build_catalogue_scrollbar() -> void:
+	# Leave the two painted arrow buttons and the cyan rails exposed.
 	track = VScrollBar.new()
-	stage.add_child(track)
-	track.position = Vector2(779,52)
-	track.size = Vector2(13,533)
-	track.max_value = maxi(10,total)
-	track.page = 10
+	track.position = Vector2(781,64)
+	track.size = Vector2(10,502)
 	track.step = 1
-	track.value = offset
-	track.add_theme_stylebox_override("scroll",StyleBoxEmpty.new())
+	track.hide()
+	stage.add_child(track)
+	for style in ["scroll", "scroll_focus"]:
+		track.add_theme_stylebox_override(style, StyleBoxEmpty.new())
 	var knob := StyleBoxTexture.new()
 	knob.texture = art.bitmap(PREFIX+"bar")
+	for edge in [SIDE_TOP, SIDE_BOTTOM]:
+		knob.set_content_margin(edge, 12.0)
+	for edge in [SIDE_LEFT, SIDE_RIGHT]:
+		knob.set_content_margin(edge, 0.0)
 	for style in ["grabber","grabber_highlight","grabber_pressed"]:
-		track.add_theme_stylebox_override(style,knob)
+		track.add_theme_stylebox_override(style, knob)
 	track.value_changed.connect(func(value): scroll_to(int(value)))
+	track.gui_input.connect(func(event: InputEvent):
+		if event is InputEventMouseButton and event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+			wheel_catalogue(event.button_index)
+			track.accept_event())
+	for direction: int in [-1, 1]:
+		var arrow := Button.new()
+		arrow.accessibility_name = "Scroll catalogue up" if direction < 0 else "Scroll catalogue down"
+		arrow.position = Vector2(780, 52 if direction < 0 else 567)
+		arrow.size = Vector2(12, 12)
+		arrow.flat = true
+		arrow.pressed.connect(func(): scroll_to(requested_offset + direction))
+		stage.add_child(arrow)
+
+
+func wheel_catalogue(button: MouseButton) -> void:
+	var rows := maxi(1, ceili(float(total - 10) / 180.0))
+	scroll_to(requested_offset + (-rows if button == MOUSE_BUTTON_WHEEL_UP else rows))
+
 
 func face_texture(card: Dictionary) -> Texture2D:
 	var code := int(card.id)
@@ -315,18 +508,60 @@ func draw_icons(card: Dictionary,y: int) -> void:
 		var cell := roundi(log(race)/log(2))
 		if cell < 26:
 			image(browser,art.race_icon(cell),Rect2(129,y,16,16))
-	image(browser,art.bitmap("../deck_c/icon/icon_star",Color("#55ff00")),Rect2(147,y,19,16))
-	label(browser,"×"+str(int(card.level)),Rect2(159,y,25,17),11,Color.SKY_BLUE)
+	draw_rating(card, Vector2(147,y))
+
+
+func draw_rating(card: Dictionary, origin: Vector2) -> void:
+	var flags := int(card.type_flags)
+	if flags & TYPE_LINK:
+		image(browser, link_icon, Rect2(origin, Vector2(17,16)))
+	elif flags & TYPE_XYZ:
+		image(browser, rank_icon, Rect2(origin, Vector2(19,16)))
+	else:
+		var icon := art.bitmap("../deck_c/icon/icon_star", Color("#55ff00"))
+		image(browser, icon, Rect2(origin, Vector2(19,16)))
+	var number_x := 18 if flags & TYPE_LINK else 19
+	label(browser, str(int(card.level)), Rect2(origin + Vector2(number_x,0), Vector2(15,17)),
+		11, Color.SKY_BLUE)
+
 
 func build_filters() -> void:
-	plate(browser,"filter_mini",Rect2(44,0,106,34))
-	for i in range(7):
-		var pos := Vector2(49,6) if i == 0 else Vector2(74+floori((i-1)/2.0)*25,6+((i-1)%2)*12)
-		var stem := "f_"+str(FILTERS[i])
-		var b := action(browser,stem+"_1",stem+"_2",Rect2(pos,Vector2(24,23 if i==0 else 11)),TITLES[i],change_filter.bind(i))
-		b.mouse_entered.connect(func(): filter_word.hide())
-		b.mouse_exited.connect(func(): filter_word.show())
-	filter_word = label(browser,TITLES[category],Rect2(53,9,87,16),11,Color.WHITE)
+	filters = Control.new()
+	browser.add_child(filters)
+	plate(filters,"filter_mini",Rect2(44,0,106,34))
+	var inset := ColorRect.new()
+	inset.position = Vector2(49,6)
+	inset.size = Vector2(99,23)
+	inset.color = Color("#181c36")
+	inset.mouse_filter = MOUSE_FILTER_IGNORE
+	filters.add_child(inset)
+	for i in range(FILTERS.size()):
+		var pos := Vector2(49,6) if i == 0 else Vector2(69+floori((i-1)/2.0)*16,6+((i-1)%2)*12)
+		var cell := Rect2(pos, Vector2(19,23) if i == 0 else Vector2(15,11))
+		var button: TextureButton
+		if i < 7:
+			var stem := "f_"+str(FILTERS[i])
+			button = action(filters,stem+"_1",stem+"_2",cell,TITLES[i],change_filter.bind(i))
+		else:
+			var sprite := AtlasTexture.new()
+			sprite.atlas = type_filter_sheet
+			sprite.region = Rect2(12,23+(i-7)*142,360,110)
+			sprite.filter_clip = true
+			button = TextureButton.new()
+			button.texture_normal = sprite
+			button.ignore_texture_size = true
+			button.stretch_mode = TextureButton.STRETCH_SCALE
+			button.position = cell.position
+			button.size = cell.size
+			button.accessibility_name = TITLES[i]
+			button.tooltip_text = TITLES[i]
+			button.mouse_entered.connect(func(): button.self_modulate = CARD_HOVER_GLOW)
+			button.mouse_exited.connect(func(): button.self_modulate = Color.WHITE)
+			button.pressed.connect(change_filter.bind(i))
+			filters.add_child(button)
+		button.mouse_entered.connect(func(): filter_word.hide())
+		button.mouse_exited.connect(func(): filter_word.show())
+	filter_word = label(filters,TITLES[category],Rect2(53,9,87,16),11,Color.WHITE)
 	filter_word.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	var dark := StyleBoxFlat.new()
 	dark.bg_color = Color("#171324")
@@ -335,16 +570,45 @@ func build_filters() -> void:
 	var sort_button := TextureButton.new()
 	sort_button.texture_normal = art.crop("../deck_c/icon/icon_sort",Rect2([0,1,2,5,4,3][ordering]*35,0,35,34))
 	sort_button.position = Vector2(147,0)
-	sort_button.accessibility_name = "Sort by "+str(ORDERS[ordering])
-	browser.add_child(sort_button)
+	sort_button.accessibility_name = "Sort by "+str(ORDERS[ordering]).capitalize()
+	sort_button.tooltip_text = sort_button.accessibility_name
+	filters.add_child(sort_button)
 	sort_button.pressed.connect(func():
 		ordering = (ordering+1)%ORDERS.size()
 		change_filter(category))
 
 func toggle_catalog() -> void:
-	expanded = not expanded
-	build_shelves()
-	build_browser()
+	if catalogue_motion != null and catalogue_motion.is_running():
+		return
+	var opening := not expanded
+	catalogue_motion = create_tween().set_trans(Tween.TRANS_LINEAR)
+	if opening:
+		expanded = true
+		var animation := catalogue_motion
+		catalogue_motion = null
+		build_browser()
+		catalogue_motion = animation
+		browser.position.x = 678
+		filters.position.y = -34
+	else:
+		catalogue_motion.tween_property(filters, "position:y", -34.0, 0.13)
+	var target_x := 578.0 if opening else 678.0
+	catalogue_motion.tween_method(place_catalogue, browser.position.x, target_x, 0.23)
+	if opening:
+		catalogue_motion.tween_property(filters, "position:y", 0.0, 0.13)
+	catalogue_motion.finished.connect(func():
+		catalogue_motion = null
+		expanded = opening
+		build_browser())
+
+
+func place_catalogue(x: float) -> void:
+	browser.position.x = x
+	var width := x - 217.0
+	shelf_grid.size.x = width - 38.0
+	for tile in shelf_tiles:
+		tile.position = shelf_slot(str(tile.get_meta("section")), int(tile.get_meta("index")), width).position
+
 
 func change_filter(index: int) -> void:
 	category = index
@@ -356,13 +620,18 @@ func change_filter(index: int) -> void:
 
 func scroll_to(value: int) -> void:
 	requested_offset = clampi(value,0,maxi(0,total-10))
+	track.set_value_no_signal(requested_offset)
 	if not waiting and requested_offset != offset:
 		request_page()
 
 func request_page() -> void:
 	serial += 1
 	waiting = true
-	page_requested.emit({"command":"construction_page","serial":serial,"category":FILTERS[category],"order":ORDERS[ordering],"offset":requested_offset})
+	page_requested.emit({
+		"command": "construction_page", "serial": serial, "category": FILTERS[category],
+		"order": ORDERS[ordering], "offset": requested_offset, "show_anime": show_anime,
+		"owned_only": owned_only, "name_query": name_query, "text_query": text_query,
+	})
 
 func receive_page(data: Dictionary) -> void:
 	if int(data.serial) != serial:
@@ -396,6 +665,91 @@ func remove_card(section: String,index: int) -> void:
 	deck[section].remove_at(index)
 	changed()
 
+func stage_point(viewport_point: Vector2) -> Vector2:
+	return stage.get_global_transform_with_canvas().affine_inverse() * viewport_point
+
+
+func _input(event: InputEvent) -> void:
+	if drag_card.is_empty():
+		return
+	if event is InputEventMouseMotion:
+		var point := stage_point(event.position)
+		if not is_instance_valid(dragged_face) and point.distance_to(drag_start) >= 5.0:
+			dragged_face = image(stage, face_texture(drag_card), Rect2(point, Vector2(48,71)))
+			dragged_face.z_index = 5
+			var outline := ReferenceRect.new()
+			outline.editor_only = false
+			outline.border_color = Color.GOLD
+			outline.border_width = 1.5
+			outline.mouse_filter = MOUSE_FILTER_IGNORE
+			outline.size = dragged_face.size
+			dragged_face.add_child(outline)
+			if drag_section != "catalog" and is_instance_valid(drag_face):
+				drag_original = drag_face.modulate
+				drag_face.modulate.a = 0.35
+		if is_instance_valid(dragged_face):
+			dragged_face.position = point - dragged_face.size * 0.5
+	elif event is InputEventMouseButton:
+		if event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
+			finish_drag(stage_point(event.position))
+		elif event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:
+			cancel_drag()
+			get_viewport().set_input_as_handled()
+
+
+func cancel_drag() -> void:
+	if is_instance_valid(dragged_face):
+		dragged_face.queue_free()
+		dragged_face = null
+		if drag_section != "catalog" and is_instance_valid(drag_face):
+			drag_face.modulate = drag_original
+	drag_card = {}
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		cancel_drag()
+
+
+func finish_drag(point: Vector2) -> void:
+	var moved := is_instance_valid(dragged_face)
+	var card := drag_card
+	cancel_drag()
+	if not moved or not Rect2(Vector2.ZERO, BASE).has_point(point):
+		return
+	if point.x >= browser.position.x and point.y >= 37.0:
+		if drag_section != "catalog":
+			remove_card(drag_section, drag_index)
+		return
+	if point.x < 255 or point.x >= browser.position.x:
+		return
+	var section := "main" if point.y < 392 else "side" if point.y < 497 else "extra"
+	if section != "side" and section != home_section(card):
+		return
+	if drag_section == "catalog" and used(int(card.id)) >= 3:
+		return
+	if section != drag_section and deck[section].size() >= (60 if section == "main" else 15):
+		return
+	var insertion: int = deck[section].size()
+	# Place before the card under the pointer, or append in free space.
+	for i in range(deck[section].size()-1, -1, -1):
+		if shelf_slot(section, i, browser.position.x - 217.0).has_point(point):
+			insertion = i
+			break
+	if drag_section != "catalog":
+		deck[drag_section].remove_at(drag_index)
+		if section == drag_section and insertion > drag_index:
+			insertion -= 1
+	deck[section].insert(insertion, card)
+	changed()
+	for tile in shelf_tiles:
+		if tile.get_meta("section") == section and tile.get_meta("index") == insertion:
+			var destination := tile.position
+			tile.position = point - tile.size * 0.5
+			create_tween().tween_property(tile, "position", destination, 0.10)
+			break
+
+
 func changed() -> void:
 	dirty = true
 	build_shelves()
@@ -409,6 +763,9 @@ func show_context(card: Dictionary, section: String,index: int) -> void:
 	if section == "catalog":
 		context.add_item("Add to Side Deck",0)
 		context.set_item_disabled(0,used(int(card.id))>=3 or deck.side.size()>=15)
+		var home := home_section(card)
+		context.add_item("Add to "+home.capitalize()+" Deck",3)
+		context.set_item_disabled(1,used(int(card.id))>=3 or deck[home].size()>=(60 if home=="main" else 15))
 	else:
 		var target := home_section(card) if section=="side" else "side"
 		context.add_item("Move to "+target.capitalize()+" Deck",1)
@@ -418,7 +775,9 @@ func show_context(card: Dictionary, section: String,index: int) -> void:
 	context.popup()
 
 func context_choice(id: int) -> void:
-	if id == 0:
+	if id == 3:
+		add_card(context_card,home_section(context_card))
+	elif id == 0:
 		add_card(context_card,"side")
 	elif id == 2:
 		remove_card(context_section,context_index)

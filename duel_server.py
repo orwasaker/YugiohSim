@@ -8,12 +8,14 @@ import secrets
 import socket
 
 from engine.core import Core
-from engine.playable import PlayableDuel, deck_menu, deck_view, construction_card
+from engine.playable import PlayableDuel, deck_menu, deck_view, construction_card, construction_owned_codes
 from engine.ydke_decks import load_library, import_deck
 from engine.resources import DEFAULT_INSTALL, UPDATE_PATH, Resources
 
 
 MAX_COMMAND = 4096
+RUSH_DUEL_FLAG = 0x200
+ANIME_MANGA_FLAG = 0x4
 
 
 def write(stream, message):
@@ -43,6 +45,7 @@ def serve(stream, core, resources, token, test_seed):
     previous_decks = None
     previous_classic_field_spells = True
     catalog_orders = {}
+    owned_codes = None
     starts = 0
     try:
         while (request := read(stream)) is not None:
@@ -69,6 +72,7 @@ def serve(stream, core, resources, token, test_seed):
                 elif command == "import_ydke" and duel is None:
                     try:
                         key = import_deck(request.get('name'), request.get('ydke'), resources)
+                        owned_codes = None
                         response = {'type': 'menu', 'decks': deck_menu(), 'imported_id': key}
                     except ValueError as error:
                         response = {'type': 'import_error', 'message': str(error)}
@@ -76,20 +80,34 @@ def serve(stream, core, resources, token, test_seed):
                     category = request.get("category", "all")
                     order = request.get("order", "name")
                     masks = {"all": 0, "nor": 0x10, "eff": 0x20, "fus": 0x40,
-                             "mag": 2, "tra": 4, "rit": 0x80}
+                             "mag": 2, "tra": 4, "rit": 0x80, "sync": 0x2000,
+                             "xyz": 0x800000, "pend": 0x1000000, "link": 0x4000000}
                     if category not in masks or order not in ("name", "attack", "defense", "level", "attribute", "type"):
                         raise ValueError("Invalid catalogue filter.")
                     if (category, order) not in catalog_orders:
                         mask = masks[category]
                         cards = [c for c in resources.cards.values()
-                                 if c.type & 7 and not c.type & 0x4000 and (not mask or c.type & mask)]
+                                 if c.type & 7 and not c.type & 0x4000 and not c.ot & RUSH_DUEL_FLAG
+                                 and (not mask or c.type & mask)]
                         def sort_key(c):
                             rank = 0 if order == "name" else getattr(c, order)
                             if order == "level":
                                 rank &= 255
                             return (-rank, c.name.casefold(), c.code)
                         catalog_orders[category, order] = [c.code for c in sorted(cards, key=sort_key)]
-                    codes = catalog_orders[category, order]
+                    show_anime = request.get("show_anime", True)
+                    owned_only = request.get("owned_only", False)
+                    name_query = " ".join(str(request.get("name_query", "")).casefold().split())
+                    text_query = " ".join(str(request.get("text_query", "")).casefold().split())
+                    if owned_only and owned_codes is None:
+                        owned_codes = construction_owned_codes(resources)
+                    codes = [
+                        code for code in catalog_orders[category, order]
+                        if (not owned_only or code in owned_codes)
+                        and (show_anime or not resources.cards[code].ot & ANIME_MANGA_FLAG)
+                        and (not name_query or name_query in " ".join(resources.cards[code].name.casefold().split()))
+                        and (not text_query or text_query in " ".join(resources.cards[code].description.casefold().split()))
+                    ]
                     start = max(0, min(int(request.get("offset", 0)), len(codes) - 10))
                     response = {"type": "construction_page", "serial": request.get("serial"), "offset": start,
                                 "total": len(codes), "cards": [construction_card(resources, code)
@@ -118,6 +136,7 @@ def serve(stream, core, resources, token, test_seed):
                         duel.close()
                         duel = None
                     load_library(resources)
+                    owned_codes = None
                     response = {"type": "menu", "decks": deck_menu()}
                 elif duel and command == "act":
                     response = duel.act(request.get("prompt"), request.get("action"), request.get("slots"))

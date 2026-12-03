@@ -26,6 +26,8 @@ var shown_card: Dictionary = {}
 var reveal_progress := 0.0
 var scroll_animation: Tween
 var field_pixel_width := 0.0
+var proportional_thumb := false
+var hide_spell_trap_type := false
 
 
 func setup(art: Art) -> void:
@@ -171,14 +173,15 @@ func show_card(card, face: Texture2D) -> void:
 	stat_divider.visible = has_stats
 	if has_stats:
 		stats.push_paragraph(HORIZONTAL_ALIGNMENT_RIGHT)
+		var link := bool(int(details.type_flags) & 0x4000000)
 		stats.push_color(STAT_LABEL_COLOR)
-		stats.add_text("ATK/")
+		stats.add_text("ATK " if link else "ATK/")
 		stats.pop()
-		stats.add_text("%s " % stat_value(int(details.attack)))
+		stats.add_text(stat_value(int(details.attack)))
 		stats.push_color(STAT_LABEL_COLOR)
-		stats.add_text("DEF/")
+		stats.add_text("  LINK " if link else " DEF/")
 		stats.pop()
-		stats.add_text(stat_value(int(details.defense)))
+		stats.add_text(str(int(details.get("level", 0))) if link else stat_value(int(details.defense)))
 		stats.pop()
 	if (details.get("id") == shown_card.get("id") and details.get("description") == shown_card.get("description")
 			and description.get_total_character_count() > 0):
@@ -198,10 +201,11 @@ func show_card(card, face: Texture2D) -> void:
 	description.pop()
 	description.pop()
 	description.add_text("\n")
-	description.push_color(TYPE_COLOR)
-	description.add_text("[%s]" % str(details.get("type_line", "Monster")))
-	description.pop()
-	description.add_text("\n" + str(details.description))
+	if not hide_spell_trap_type or not (int(details.get("type_flags", 0)) & 6):
+		description.push_color(TYPE_COLOR)
+		description.add_text("[%s]\n" % str(details.get("type_line", "Monster")))
+		description.pop()
+	description.add_text(str(details.description))
 	description.visible_characters = 0
 	reveal_progress = 0.0
 	set_process(true)
@@ -231,7 +235,13 @@ func texture_style(texture: Texture2D, vertical_margin := 0.0) -> StyleBoxTextur
 func sync_scrollbar() -> void:
 	var scrollbar := scroll.get_v_scroll_bar()
 	var limit := maxf(0.0, scrollbar.max_value - scrollbar.page)
-	track.max_value = limit
+	if proportional_thumb:
+		track.set_block_signals(true)
+		track.max_value = scrollbar.max_value
+		track.page = scrollbar.page
+		track.set_block_signals(false)
+	else:
+		track.max_value = limit
 	track.set_value_no_signal(scrollbar.value)
 	track.visible = limit > 0.0
 	arrows[0].disabled = scrollbar.value <= 0.0
@@ -244,4 +254,4 @@ func turn_line(direction: int) -> void:
 	var scrollbar := scroll.get_v_scroll_bar()
 	scroll_animation = create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 	scroll_animation.tween_property(scrollbar, "value", clampf(scrollbar.value + direction * LINE_STEP,
-		0.0, track.max_value), 0.12)
+		0.0, maxf(0.0, scrollbar.max_value - scrollbar.page)), 0.12)

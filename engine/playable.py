@@ -147,6 +147,16 @@ def deck_menu():
                 for key,entry in IMPORTED.items()]
 
 
+def construction_owned_codes(resources):
+    """Use the local deck library as the ownership source."""
+    entries = read_entries()
+    codes = {code for entry in entries.values()
+             for section in ("main", "extra", "side") for code in entry[section]}
+    mains, extras, _ = make_decks(tuple(TRAINING_DECK_INFO), resources, Random(0))
+    codes.update(code for deck in (*mains, *extras) for code in deck)
+    return codes
+
+
 def construction_card(resources, code):
     card = resources.cards.get(code)
     if card is None:
