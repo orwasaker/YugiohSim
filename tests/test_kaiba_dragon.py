@@ -41,4 +41,34 @@ class DragonPolicy(unittest.TestCase):
         shared_dragon_preferences(v,r)
         self.assertEqual(max(r,key=lambda x:x.score).choice.index,0)
 
+    def test_snatch_does_not_spend_on_weak_tribute_in_main2(self):
+        invitation=Card(INVITATION,1500,1800,5)
+        v=view(own=(Monster(0,Card(87564352,2500,800,4),True,True),
+                    Monster(1,Card(5053103,2200,1500,4),True,True)),
+               opposing=(Monster(0,RAT,True,False),),
+               hand=(invitation,BARREL,SNATCH_CARD),normal_available=True,
+               main_phase_2=True,life=6950,opposing_life=5850)
+        self.assertLess(snatch_rank(v.opposing[0],v),0)
+
+    def test_snatch_weak_victim_for_worthwhile_boss(self):
+        skull=Card(70781052,2500,1200,6)
+        v=view(own=(Monster(0,VORSE,True,True),),
+               opposing=(Monster(0,RAT,True,False),),
+               hand=(skull,SNATCH_CARD),normal_available=True,main_phase_2=True)
+        self.assertGreater(snatch_rank(v.opposing[0],v),0)
+
+    def test_snatch_weak_victim_if_immediate_lethal(self):
+        v=view(own=(Monster(0,VORSE,True,True),),
+               opposing=(Monster(0,RAT,True,False),),
+               battle_available=True,opposing_life=1800)
+        self.assertGreater(snatch_rank(v.opposing[0],v),0)
+
+    def test_no_invitation_special_bonus_against_empty_field(self):
+        invitation=Card(INVITATION,1500,1800,5)
+        v=view(own=(Monster(0,VORSE,True,True),),
+               hand=(invitation,),normal_available=True)
+        choices=(Choice(0,"normal_summon",invitation),Choice(1,"end_phase"))
+        result=score_choices(v,choices)
+        self.assertLess(next(item.score for item in result if item.choice.index==0),0)
+
 if __name__=="__main__":unittest.main()
