@@ -147,6 +147,21 @@ def deck_menu():
                 for key,entry in IMPORTED.items()]
 
 
+def construction_card(resources, code):
+    card = resources.cards.get(code)
+    if card is None:
+        details = {"id": code, "name": f"Unknown card {code}", "description": "Card missing from the installed database.",
+                   "image": "", "type_flags": 0, "type_line": "Unknown"}
+    else:
+        details = {"id": code, "name": card.name, "description": card.description,
+                   "attack": card.attack, "defense": card.defense, "level": card.level & 0xFF,
+                   "image": resources.card_image(code),
+                   "artwork_selected": resources.artwork.selected_path(code) is not None,
+                   "attribute": getattr(card, "attribute", 0), "race": card.race,
+                   "type_flags": card.type, "type_line": card_type_line(card.type, card.race)}
+    return details
+
+
 def deck_view(resources, key):
     """Read-only deck contents, using the same artwork catalog as the duel."""
     if not isinstance(key, str):
@@ -175,21 +190,13 @@ def deck_view(resources, key):
             return 0 if flags & 1 else 1 if flags & 2 else 2 if flags & 4 else 3
         result = []
         for code in sorted(counts, key=category):
-            card = resources.cards.get(code)
-            if card is None:
-                details = {"id": code, "name": f"Unknown card {code}", "description": "Card missing from the installed database.",
-                           "image": "", "type_flags": 0, "type_line": "Unknown"}
-            else:
-                details = {"id": code, "name": card.name, "description": card.description,
-                           "attack": card.attack, "defense": card.defense, "level": card.level & 0xFF,
-                           "image": resources.card_image(code),
-                           "artwork_selected": resources.artwork.selected_path(code) is not None,
-                           "type_flags": card.type, "type_line": card_type_line(card.type, card.race)}
+            details = construction_card(resources, code)
             result.extend(details.copy() for _ in range(counts[code]))
         return result
 
     return {"type": "deck_view", "id": key, "name": name,
-            "main": section(main), "extra": section(extra)}
+            "main": section(main), "extra": section(extra),
+            "side": section(IMPORTED[key].get("side", []) if key in IMPORTED else read_entries().get(key, {}).get("side", []))}
 
 
 class PlayableDuel:

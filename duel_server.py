@@ -8,7 +8,7 @@ import secrets
 import socket
 
 from engine.core import Core
-from engine.playable import PlayableDuel, deck_menu, deck_view
+from engine.playable import PlayableDuel, deck_menu, deck_view, construction_card
 from engine.ydke_decks import load_library, import_deck
 from engine.resources import DEFAULT_INSTALL, UPDATE_PATH, Resources
 
@@ -42,6 +42,7 @@ def serve(stream, core, resources, token, test_seed):
     duel = None
     previous_decks = None
     previous_classic_field_spells = True
+    catalog_orders = {}
     starts = 0
     try:
         while (request := read(stream)) is not None:
@@ -71,6 +72,28 @@ def serve(stream, core, resources, token, test_seed):
                         response = {'type': 'menu', 'decks': deck_menu(), 'imported_id': key}
                     except ValueError as error:
                         response = {'type': 'import_error', 'message': str(error)}
+                elif command == "construction_page" and duel is None:
+                    category = request.get("category", "all")
+                    order = request.get("order", "name")
+                    masks = {"all": 0, "nor": 0x10, "eff": 0x20, "fus": 0x40,
+                             "mag": 2, "tra": 4, "rit": 0x80}
+                    if category not in masks or order not in ("name", "attack", "defense", "level", "attribute", "type"):
+                        raise ValueError("Invalid catalogue filter.")
+                    if (category, order) not in catalog_orders:
+                        mask = masks[category]
+                        cards = [c for c in resources.cards.values()
+                                 if c.type & 7 and not c.type & 0x4000 and (not mask or c.type & mask)]
+                        def sort_key(c):
+                            rank = 0 if order == "name" else getattr(c, order)
+                            if order == "level":
+                                rank &= 255
+                            return (-rank, c.name.casefold(), c.code)
+                        catalog_orders[category, order] = [c.code for c in sorted(cards, key=sort_key)]
+                    codes = catalog_orders[category, order]
+                    start = max(0, min(int(request.get("offset", 0)), len(codes) - 10))
+                    response = {"type": "construction_page", "serial": request.get("serial"), "offset": start,
+                                "total": len(codes), "cards": [construction_card(resources, code)
+                                                              for code in codes[start:start + 10]]}
                 elif command == "deck_view" and duel is None:
                     try:
                         response = deck_view(resources, request.get("id"))
