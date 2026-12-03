@@ -78,6 +78,25 @@ class EquipPolicy(unittest.TestCase):
                 ScoredChoice(Choice(1,"normal_summon",V),{"base":220})]
         equip_development(v,result,"kaiba_equip")
         self.assertLess(result[0].score,result[1].score)
+    def test_borrowed_facedown_material_before_battle(self):
+        from ai.decks.yugi_set1 import summon_policy
+        sword=Card(50005633,2000,1600,6)
+        bug=Card(54652250,450,600,2)
+        v=view(own=(Monster(0,M,True,True),Monster(1,bug,False,False)),
+               hand=(sword,),stolen_slots=(1,),normal_available=True,battle_available=True)
+        choices=(Choice(0,"normal_summon",sword),Choice(1,"battle_phase"))
+        intents={}
+        self.assertGreater(summon_policy(choices[0],v,choices,{}, {1:124},intents),124)
+        self.assertEqual(intents[0]["slots"],(1,))
+
+    def test_borrowed_stronger_attacker_used_before_tribute(self):
+        from ai.decks.yugi_set1 import summon_policy
+        sword=Card(50005633,2000,1600,6)
+        v=view(own=(Monster(0,M,True,True),Monster(1,B,True,True)),
+               hand=(sword,),stolen_slots=(1,),normal_available=True,battle_available=True)
+        choices=(Choice(0,"normal_summon",sword),Choice(1,"battle_phase"))
+        self.assertLess(summon_policy(choices[0],v,choices,{}, {1:124},{}),0)
+
     def test_combo_activation(self):
         v=view(hand=(S,S),own=(Monster(0,M,True,True),),opposing=(Monster(0,B,True,True),))
         self.assertGreater(combo_preferences(v,v.own[0],S.code),0)
