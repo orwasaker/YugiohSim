@@ -730,7 +730,10 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion:
 		var point := stage_point(event.position)
 		if not is_instance_valid(dragged_face) and point.distance_to(drag_start) >= 5.0:
-			dragged_face = image(stage, face_texture(drag_card), Rect2(point, Vector2(48,71)))
+			if not is_instance_valid(drag_face):
+				cancel_drag()
+				return
+			dragged_face = image(stage, drag_face.texture, Rect2(point, drag_face.size))
 			dragged_face.z_index = 5
 			var outline := ReferenceRect.new()
 			outline.editor_only = false
