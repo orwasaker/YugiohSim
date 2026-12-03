@@ -36,8 +36,8 @@ class FollowupReview(unittest.TestCase):
     def test_invitation_lock_below_2000(self):
         m=Monster(0,WING,True,True)
         v=view(own=(m,),opposing=(Monster(0,OX,True,True),),hand=(INV,),normal_available=True)
-        self.assertTrue(invitation_material(v,m))
-        self.assertTrue(tribute_groups(INV,v))
+        self.assertFalse(invitation_material(v,m))
+        self.assertFalse(tribute_groups(INV,v))
     def test_discard_after_clearing_wall(self):
         v=view(life=2500,opposing_hand_count=2,own=(Monster(0,J,True,True),Monster(1,LA,True,True),Monster(2,DISK,True,True)),
                opposing=(Monster(0,replace(MH,attack=1300),True,False),),

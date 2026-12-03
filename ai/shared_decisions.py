@@ -683,23 +683,22 @@ def apply_shared_preferences(v,ranked,profile=None):
                 for i,item in enumerate(result):
                     if item.choice.action in ("normal_summon","set_monster") and item.choice.card and item.choice.card.code in used:
                         result[i]=_with_score(item,min(item.score,bp-.02),"retain_borrowed_fusion_material")
-    # Invitation uses ordinary tribute scoring. Only the single-threat
-    # control exception permits a weak attack-position summon. Never
-    # resurrect an invalid Level 5+ material plan in another pilot.
+    # Invitation has no effect-based summon bonus. Retain the previous
+    # Level 5+ material restriction; ordinary upgrades remain legal.
     if not v.extra_tribute_slots and not v.opponent_turn and v.normal_available:
-        from ai.early_rules import INVITATION_CODE, invitation_material
-        normals=[x for x in result if x.choice.action=="normal_summon" and x.choice.card
-                 and x.choice.card.code==INVITATION_CODE]
-        lock=any(invitation_material(v,m) for m in v.own)
-        normal_score=max((x.score for x in normals),default=-10000)
+        from ai.early_rules import INVITATION_CODE
         for i,item in enumerate(result):
             c=item.choice
             if not c.card or c.card.code!=INVITATION_CODE or c.action not in ("normal_summon","set_monster"):continue
             groups=tribute_groups(c.card,v,defensive=c.action=="set_monster")
             if not groups:
                 result[i]=_with_score(item,min(item.score,-10000),"invitation_requires_cheap_tribute")
-            elif lock and c.action=="set_monster" and normal_score>0:
-                result[i]=_with_score(item,min(item.score,normal_score-.01),"invitation_lock_prefers_attack_position")
+                continue
+            stronger=[x.score for x in result if x.choice.action=="normal_summon" and x.choice.card
+                      and 5<=x.choice.card.level<=6 and boosted(x.choice.card,v).attack>boosted(c.card,v).attack
+                      and x.score>0 and tribute_groups(x.choice.card,v)]
+            if stronger:
+                result[i]=_with_score(item,min(item.score,max(stronger)-.01),"prefer_stronger_ordinary_tribute")
     if v.extra_tribute_slots and not v.opponent_turn:
         from ai.kaiba_blueeyes import soul_options
         options=soul_options(v,committed=True)

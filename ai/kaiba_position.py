@@ -53,13 +53,18 @@ def block_target_rank(v,target):
         or target.effect_target_restricted or target.battle_protection
         or pending_removed(v,target)):
         return -10000
+    if target.card.attack<=1000 or target.card.code in (26202165,78010363,95178994):return -10000
+    # Only the strongest publicly known opponent monster warrants
+    # spending the spell. Unknown sets do not reveal their ATK.
+    if any(m.face_up and m.card and m.card.attack>target.card.attack for m in v.opposing):return -10000
     if battle_restricted(initial(v)):return -10000
     # Block Attack changes position now; it does not prevent next-turn
     # manual position changes. Don't pretend that it is lasting defense.
     turned=replace(target,in_attack=False)
     if target.card.defense>=target.card.attack:return -10000
     value=-10000
-    for state in attack_preparations(v):
+    # Develop the attacker first, then reconsider the spell.
+    for state in (next(attack_preparations(v)),):
         if not any(a.card and a.face_up and a.in_attack and not a.cannot_attack
                    and a.card.attack<=target.card.attack and beats(a.card.attack,turned,a.slot)
                    for a in state.own):continue
@@ -80,6 +85,9 @@ def share_material_rank(v,body):
     if v.exodia_possible and body.card and body.card.code in EXODIA:return -10000
     cost=material_cost(body,v)
     borrowed=temporary_tribute(v,body)
+    preserve_germ=bool(body.card and body.card.code==95178994 and not borrowed and
+                       dict(v.own_deck_counts).get(95178994,0)>=2 and not body.disabled
+                       and not from_view(v).monster_negated)
     if not v.opposing:return -cost
     # Unknown opponent sets may be released instead of a visible boss.
     # No hidden identity or assumed tribute preference is used.
@@ -97,6 +105,9 @@ def share_material_rank(v,body):
         emergency=baseline>=v.life>incoming
         if emergency:
             values.append(1050+min(30,(baseline-incoming)/100))
+            continue
+        if preserve_germ:
+            values.append(-10000)
             continue
         if borrowed:
             # Convert expiring control into a second permanent removal.
@@ -135,11 +146,19 @@ def doomed_target_rank(v,target):
                    equip_links=tuple(link for link in v.equip_links if not link[1] or link[2]!=target.slot))
     if before and before.enemy_life>0 and projected_battle(initial(future),rule_trades=True).enemy_life<=0:
         return 1070
-    if projected_incoming(v)>=v.life>projected_incoming(future):return 1020
+    if projected_incoming(v)>=v.life>projected_incoming(future):
+        return 1020+min(35,(target.card.attack if target.card else 0)/200)
     if not target.face_up or not target.card:return -10000
     dangerous=target.card.code in DANGEROUS and not target.disabled and not from_view(v).monster_negated
     if battle_out(v,target) and not dangerous:return -10000
     if spell_ready(BLOCK_ATTACK,v) and block_target_rank(v,target)>0 and not dangerous:return -10000
+    if not dangerous and v.battle_available and not battle_restricted(initial(v)):
+        from ai.kaiba_equip import best_combo
+        for state in attack_preparations(v):
+            for m in state.own:
+                if not m.card or not m.face_up or not m.in_attack or m.cannot_attack or m.effect_target_restricted:continue
+                attack,group=best_combo(v,m.card,target.card.attack if target.in_attack else target.card.defense)
+                if group and len(group)==1 and beats(attack,target,m.slot):return -10000
     if before and before.enemy_life<=0:return -10000
     # Direct targeted destruction is worth a discard for a real obstacle,
     # including a high-DEF or battle-indestructible monster.

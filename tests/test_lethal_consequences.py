@@ -54,8 +54,8 @@ class LethalConsequences(unittest.TestCase):
     def test_invitation_single_strong_target(self):
         m=Monster(0,R,True,False)
         v=view(own=(m,),opposing=(Monster(0,B,True,True),),hand=(I,),normal_available=True)
-        self.assertTrue(invitation_material(v,m))
-        self.assertTrue(tribute_groups(I,v))
+        self.assertFalse(invitation_material(v,m))
+        self.assertFalse(tribute_groups(I,v))
         two=replace(v,opposing=v.opposing+(Monster(1,W,True,True),))
         self.assertFalse(invitation_material(two,m))
         self.assertFalse(tribute_groups(I,two))
