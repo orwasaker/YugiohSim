@@ -78,6 +78,14 @@ def search_rank(c,v):
         return -10000
     threat=enemy_threat(v)
     own=max((m.card.attack for m in v.own if m.card and m.face_up and m.in_attack),default=0)
+    from ai.kaiba_deck_destruction import NEEDLE, MORPH, morph_on, crush_material_rank
+    if c.code==NEEDLE and v.opposing_deck_count<=10:
+        return 160
+    if c.code==MORPH and morph_on(v):
+        return 110
+    if any(code in v.crush_card_codes for code in v.own_backrow) or any(h.code in v.crush_card_codes for h in v.hand):
+        if crush_material_rank(c,v)>0:
+            return 100+crush_material_rank(c,v)/10
     if c.code==JAR:
         return 95 if jar_on(v) else 20
     if c.code in RECRUITERS:
@@ -101,6 +109,13 @@ def negate_worth(v):
     if d and d.card:
         if not d.face_up and d.card.code==JAR and jar_on(v,d.slot):
             return False
+        if not d.face_up and not d.disabled and not from_view(v).monster_negated:
+            from ai.kaiba_deck_destruction import NEEDLE, MORPH
+            if d.card.code in (NEEDLE,MORPH):
+                # The set FLIP is expendable. Only stop a battle phase
+                # threatening immediate defeat from subsequent attacks.
+                if sum(t.card.attack for t in remaining_enemy(v)) < v.life:
+                    return False
         card=d.card if d.face_up else boosted(d.card,v)
         if not d.in_attack and a.card.attack<=card.defense:
             return False

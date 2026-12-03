@@ -18,7 +18,7 @@ from ai.exodia import EXODIA, EXODIA_PROFILE, bias_exodia_order
 
 from .beatdown_match import (
     BIG_EYE, DECK_LISTS, DRAW, FACE_UP, FLIP_SUMMONING, HINT, IN_ATTACK, MOVE, POS_CHANGE, SHUFFLE_HAND, NormalMonsterState,
-    FUSION_MATERIAL_HINT, RELEASE_SELECTION_HINT, SHARE_THE_PAIN, TYPE_FUSION, make_decks, scoped_choices,
+    FUSION_MATERIAL_HINT, RELEASE_SELECTION_HINT, SHARE_THE_PAIN, TYPE_FUSION, make_decks, scoped_choices, historical_main,
 )
 from .core import (
     AWAITING, CONTINUE, Duel, LOCATION_DECK, LOCATION_EXTRA, LOCATION_GRAVE, LOCATION_HAND,
@@ -156,6 +156,7 @@ def deck_view(resources, key):
         name, main, extra = entry["name"], entry["main"], entry["extra"]
     elif key in KAIBA_DECKS or key in YUGI_DECKS:
         name, _, main, extra = (KAIBA_DECKS if key in KAIBA_DECKS else YUGI_DECKS)[key]
+        main=historical_main(main,resources)
     elif key in TRAINING_DECK_INFO:
         name = TRAINING_DECK_INFO[key][0]
         # The training fixtures contain generated substitutions, including
@@ -858,7 +859,7 @@ class PlayableDuel:
             fresh = [location for location in targets if location not in self.confirmed_targets]
             self.confirmed_targets.difference_update(targets)
             if fresh:
-                self.visual_events.append({"type": "effect_targets", "player": self.turn_player, "locations": fresh})
+                self.record_effect_selection(self.turn_player,fresh)
         elif kind == CHAIN_SOLVING:
             self.activating_code = None
             if len(self.chain_visual_links) > 1 and not self.chain_presented:
@@ -1136,6 +1137,10 @@ class PlayableDuel:
                          "source_spell": self.resolving_spell}
                 if old_location == LOCATION_SZONE and reason & REASON_LOST_TARGET:
                     event["lost_equip_target"] = True
+                # Trap Master / Reaper reveal the selected card before
+                # destruction, including the opponent's previously hidden set.
+                if old_location==LOCATION_SZONE and not previous & FACE_UP and self.resolving_code in (46461247,33066139):
+                    event["reveal_before_destroy"]=self.describe(state.cards[code])
                 if location == LOCATION_GRAVE:
                     card = self.describe(state.graves[player][-1])
                     self.events.append(f"{card['name']} went to the Graveyard.")
@@ -1430,6 +1435,15 @@ class PlayableDuel:
 
     def record_monster_activation(self, code, player, location, slot, effect="effect"):
         self.visual_events.append(self.monster_activation_event(code, player, location, slot, effect))
+
+    def record_effect_selection(self,player,locations):
+        # The selected grave card is displayed on top before the target
+        # flash. This is purely visual: native grave indices are unchanged.
+        for seat,zone,slot in locations:
+            if zone==LOCATION_GRAVE and 0<=slot<len(self.state.graves[seat]):
+                self.record_grave_rise(seat,self.state.graves[seat][slot].code,slot)
+        if locations:
+            self.visual_events.append({"type":"effect_targets","player":player,"locations":list(locations)})
 
     def record_grave_rise(self, player, code, slot):
         grave = self.state.graves[player]
@@ -1906,6 +1920,8 @@ class PlayableDuel:
                                opposing_deck_count=self.deck_sizes[1-player],
                                extra_cards=self.ai_extra_by_seat[player],
                                card_types=tuple((code, self.resources.cards[code].type) for code in self.state.cards),
+                               card_attributes=tuple((code,self.resources.cards[code].attribute) for code in self.state.cards),
+                               crush_card_codes=tuple(code for code in self.state.cards if self.is_crush_card(code)),
                                original_attacks=tuple((code, self.resources.cards[code].attack) for code in self.state.cards),
                                original_defenses=tuple((code,self.resources.cards[code].defense) for code in self.state.cards),
                                relinquished_used_slots=tuple(slot for seat,slot in self.ai_relinquished_used if seat==player),
@@ -2103,11 +2119,22 @@ class PlayableDuel:
                 order=sorted(candidates,key=lambda i:recruiter_rank(self.state.cards[raw.candidate_codes[i]],view,source) if source in (83011278,95178994) else search_rank(self.state.cards[raw.candidate_codes[i]],view),reverse=True)
                 count=max(lo,min(hi,5-len(view.own))) if source==95178994 else max(lo,min(1,hi))
                 slots=tuple(order[:count])
+        if raw.label == "select_group" and (self.resolving_code or self.activating_code) in view.crush_card_codes and raw.targets and all(t[:2]==(player,LOCATION_MZONE) for t in raw.targets):
+            # Some core/script versions use a group prompt for a single
+            # tribute cost. Rank the actual legal candidates, not deck IDs.
+            from ai.kaiba_deck_destruction import crush_material_rank
+            from ai.early_rules import material_cost
+            row={monster.slot:monster for monster in view.own}
+            lo,hi=raw.selection_bounds
+            def crush_cost(i):
+                monster=row.get(raw.targets[i][2])
+                if monster is None:
+                    return -10000
+                rank=crush_material_rank(monster.card,view)
+                return rank if rank>0 else 100-material_cost(monster,view)
+            slots=tuple(sorted(range(len(raw.targets)),key=crush_cost,reverse=True)[:max(lo,min(1,hi))])
         if raw.label == "discard_group":
-            if self.ai_profiles[player] in RULE_PILOTS and self.ai_policies[player] == "current":
-                slots = best_discards(view, (target[2] for target in raw.targets), raw.selection_count)
-            else:
-                slots = tuple(sorted((target[2] for target in raw.targets), key=lambda slot: utility(view.hand[slot], view, self.ai_profiles[player]))[:raw.selection_count])
+            slots = best_discards(view, (target[2] for target in raw.targets), raw.selection_count)
         return replace(choice, card=card, slot=raw.target[2] if raw.target else choice.slot, slots=slots, source_code=raw.code if raw.label == "select_option" or (raw.origin and raw.origin[0] == player) else 0,
                        target_zone=raw.target[1] if raw.target else 0,
                        origin_zone=raw.origin[1] if raw.origin else 0,
@@ -2309,12 +2336,13 @@ class PlayableDuel:
                     if location and location[:2] == (1-player, LOCATION_MZONE):
                         self.ai_removal_targets.add((player,location[2]))
             self.confirmed_targets.update(locations)
-            on_board = [target for target in locations if player != 0 or target[1] != LOCATION_GRAVE]
-            if on_board:
-                self.visual_events.append({"type": "effect_targets", "player": player, "locations": on_board})
-        if player == 0 and choice.action == "select_group":
-            self.confirmed_targets.update(raw.targets[index] for index in (choice.slots if self.self_play else slots)
-                                          if raw.targets[index][1] == LOCATION_GRAVE)
+            self.record_effect_selection(player,[target for target in locations if target is not None])
+        if choice.action == "select_group" and not self.fusion_material_prompt:
+            picked=choice.slots if self.is_ai(player) else (slots or ())
+            grave_targets=[raw.targets[index] for index in picked if raw.targets[index][1]==LOCATION_GRAVE]
+            self.confirmed_targets.update(grave_targets)
+            if grave_targets:
+                self.record_effect_selection(player,grave_targets)
         if choice.action in ("hand_to_deck_target", "hand_to_deck_group", "opponent_hand_target"):
             picked = choice.slots if self.is_ai(player) else slots
             locations = [target for target in raw.targets if target[2] in picked] if raw.targets else [raw.target]

@@ -453,6 +453,9 @@ def preparation_priority(item,outcomes,predictions,view,battle_score):
 
 
 def score_choices(view,choices,profile,planning=False,diagnostics=None,plan_intents=None):
+    if profile == "kaiba_deck":
+        from ai.kaiba_deck_destruction import score_choices as mill
+        return mill(view,choices,plan_intents)
     if profile == "kaiba_blueeyes":
         from ai.kaiba_blueeyes import score_choices as blueeyes
         return blueeyes(view,choices,plan_intents)

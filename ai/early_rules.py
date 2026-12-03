@@ -7,7 +7,7 @@ from ai.floodgates import from_view, card_activation_state, delayed_spell_value
 
 HANE_HANE = 7089711
 TRAP_MASTER = 46461247
-RULE_PILOTS = frozenset({"yugi_cpu01", "yugi_cpu02", "yugi_cpu03", "yugi_cpu04", "yugi_cpuj", "yugi_cpujj", "yugi_cpuk", "yugi_cpukk", "kaiba_blueeyes"})
+RULE_PILOTS = frozenset({"yugi_cpu01", "yugi_cpu02", "yugi_cpu03", "yugi_cpu04", "yugi_cpuj", "yugi_cpujj", "yugi_cpuk", "yugi_cpukk", "kaiba_blueeyes", "kaiba_deck"})
 REAPER = 33066139
 BACKROW_FLIPS = frozenset({TRAP_MASTER, REAPER})
 KURIBOH = 40640057
@@ -373,9 +373,19 @@ def on_defensive(v, exclude=()):
         or projected_incoming(v) > 0)
 
 
+# Major swing cards outrank ordinary monsters during discard decisions.
+PROTECTED_DISCARDS = {RAIGEKI, DARK_HOLE, CHANGE, REBORN, 83764719, POT, CHARITY,
+                      45986603, 70828912, 18144507, 19613556, MIRROR_FORCE, SWORDS,
+                      511000824, 511000825, 83555666, 57728570}
+
+def protected_discard(c,v):
+    return c.code in PROTECTED_DISCARDS or c.code in v.crush_card_codes
+
 def hand_card_value(c, v):
     if c.code in EXODIA:
         return 10000 if v.exodia_possible else 8
+    if protected_discard(c,v):
+        return max(120,SPELL_VALUES.get(c.code,0))
     if c.code in SPELL_VALUES:
         return SPELL_VALUES[c.code]
     if v.extra_cards:
@@ -421,6 +431,17 @@ def discard_cost(indices, v):
         if fusion_options(v, next_turn=v.opponent_turn) and not fusion_options(
                 replace(v, hand=tuple(kept)), next_turn=v.opponent_turn):
             cost += 65
+    # Resource and combo bonuses must never outweigh a game-changing
+    # spell. An already-achievable alternate win remains more important.
+    cost += 1500*sum(protected_discard(c,v) for c in lost)
+    # The sole exception is keeping a summon that wins THIS turn on an
+    # empty enemy board. Penalize losing every available lethal summon,
+    # rather than making powerful spells cheap whenever lethal exists.
+    if not v.opposing and v.normal_available and v.battle_available and not v.opponent_turn and not v.main_phase_2:
+        from ai.decks.yugi_set1 import clear_lethal
+        empty_hand=replace(v,hand=())
+        if not clear_lethal(empty_hand,()) and clear_lethal(v,()) and not clear_lethal(replace(v,hand=tuple(kept)),()):
+            cost+=2500
     return cost
 
 

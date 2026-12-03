@@ -1359,6 +1359,10 @@ func animate_effect_destruction(events: Array, departing_spell: Dictionary, burn
 		if int(event.location) == 4:
 			cancel_stat_change(int(event.player), int(event.slot))
 		var art := effect_target_art([event.player, event.location, event.slot])
+		if art != null and event.has("reveal_before_destroy"):
+			var face := card_texture(event.reveal_before_destroy)
+			if face != null and art.texture != face:
+				await effects.turn_card(art, face, art.rotation, 0.290, Callable(), 0.290, true)
 		var tile: Control = ui_buttons.get("field:%d:%d" % [int(event.player), int(event.slot)]) if int(event.location) == 4 else null
 		var caption := tile.find_child("CardCaption", true, false) as Control if tile != null else null
 		var on_grave := advance_grave_pile.bind(event, during_tribute) if event.has("grave_player") else Callable()
@@ -2482,8 +2486,10 @@ func animate_effect_targets(locations: Array, hand_selection := false, banish_ta
 		if art == null or (hand_selection and art.texture == card_back):
 			continue
 		if int(location[1]) == 16:
-			var grave: Array = snapshot.grave[int(location[0])]
-			if int(location[2]) < grave.size() - 1:
+			var seat := int(location[0])
+			var grave: Array = displayed_grave_cards[seat]
+			var featured: Dictionary = displayed_grave_tops.get(seat, {})
+			if int(featured.get("slot", -1)) != int(location[2]) and int(location[2]) < grave.size() - 1:
 				var face := card_texture(grave[int(location[2])])
 				if face != null:
 					var raised := effects.card_sprite(face, effects.center_of(art), art.size.y, art.size.x)

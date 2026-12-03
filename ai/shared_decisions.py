@@ -510,4 +510,11 @@ def apply_shared_preferences(v,ranked):
     _retained_pronged_plan(v,result)
     from ai.kaiba_blueeyes import shared_kaiba_preferences
     shared_kaiba_preferences(v,result)
+    from ai.kaiba_deck_destruction import mill_preferences, reserve_spell_zone
+    mill_preferences(v,result)
+    reserve_spell_zone(v,result)
+    from ai.early_rules import discard_cost
+    for i,item in enumerate(result):
+        if item.choice.action=="discard" and item.choice.slot is not None and 0<=item.choice.slot<len(v.hand):
+            result[i]=_with_score(item,-discard_cost((item.choice.slot,),v),"protect_major_discard_resources")
     return result

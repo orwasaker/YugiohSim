@@ -120,6 +120,8 @@ class Observation:
     damage_step: bool = False
     battle_damage_resolved: bool = False
     classic_field_spells: bool = True
+    crush_card_codes: tuple[int, ...] = (57728570,)
+    card_attributes: tuple[tuple[int,int], ...] = ()
 
 
 @dataclass(frozen=True)

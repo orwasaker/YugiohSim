@@ -303,11 +303,7 @@ def scoped_choices(view, player, actions, pending_tribute=False, selection_hint=
 from .ydke_decks import IMPORTED, validate_deck
 
 
-def make_decks(names, resources, rng):
-    decks = []
-    extra_decks = []
-    cards = {}
-    shuffle = {name: Random(rng.getrandbits(64)) for name in sorted(set(names))}
+def historical_crush_id(resources):
     # Resolve the installed historical print by its effect, not the modern passcode.
     crush_candidates = [card.code for card in resources.cards.values()
                         if card.code != 57728570 and card.type == 0x4
@@ -316,7 +312,25 @@ def make_decks(names, resources, rng):
                         and ('3rd turn' in card.description.lower() or 'third turn' in card.description.lower()
                              or '3 turns' in card.description.lower())
                         and resources.script_bytes(card.script_name) is not None]
-    pre_errata_crush = min(crush_candidates, default=None)
+    return min(crush_candidates, default=None)
+
+
+def historical_main(deck,resources,crush=None):
+    if 57728570 not in deck:
+        return list(deck)
+    if crush is None:
+        crush=historical_crush_id(resources)
+    if crush is None:
+        raise ValueError("The installed card database has no supported pre-errata Crush Card Virus script.")
+    return [crush if code==57728570 else code for code in deck]
+
+
+def make_decks(names, resources, rng):
+    decks = []
+    extra_decks = []
+    cards = {}
+    shuffle = {name: Random(rng.getrandbits(64)) for name in sorted(set(names))}
+    pre_errata_crush = historical_crush_id(resources)
     for name in names:
         if name in IMPORTED:
             entry = IMPORTED[name]
@@ -375,6 +389,8 @@ def make_decks(names, resources, rng):
                 removed = {INJECTION_FAIRY_LILY, GRACEFUL_DICE, SORCIERE_DE_FLEUR,
                            DARK_MAGICIAN, MALEVOLENT_NUZZLER}
                 deck = [code for code in deck if code not in removed]
+        if name in KAIBA_DECKS or name in YUGI_DECKS:
+            deck=historical_main(deck,resources,pre_errata_crush)
         expected_size = 46 + int(pre_errata_crush is not None) if name == "balanced" else 40
         if len(deck) != expected_size or max(Counter(deck).values()) > 3:
             raise RuntimeError(f"Invalid {name} fixture deck size or copy count.")
