@@ -522,6 +522,8 @@ def apply_shared_preferences(v,ranked,profile=None):
     apply_search_preferences(v,result,profile)
     from ai.kaiba_fusion import shared_fusion_preferences
     shared_fusion_preferences(v,result)
+    from ai.kaiba_original import shared_original_preferences
+    shared_original_preferences(v,result,profile=profile)
     from ai.early_rules import discard_cost
     for i,item in enumerate(result):
         if item.choice.action=="discard" and item.choice.slot is not None and 0<=item.choice.slot<len(v.hand):

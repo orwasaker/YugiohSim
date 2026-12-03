@@ -2126,6 +2126,12 @@ class PlayableDuel:
                 order=sorted(candidates,key=lambda i:recruiter_rank(self.state.cards[raw.candidate_codes[i]],view,source) if source in (83011278,95178994) else search_rank(self.state.cards[raw.candidate_codes[i]],view,self.ai_profiles[player],source,available),reverse=True)
                 count=max(lo,min(hi,5-len(view.own))) if source==95178994 else max(lo,min(1,hi))
                 slots=tuple(order[:count])
+        if raw.label == "select_group" and view.effect_code==54912977 and raw.targets and all(t[:2]==(1-player,LOCATION_MZONE) for t in raw.targets):
+            from ai.kaiba_original import redirect_rank
+            lo,hi=raw.selection_bounds
+            row={m.slot:m for m in view.opposing}
+            slots=tuple(sorted(range(len(raw.targets)),
+                         key=lambda i:redirect_rank(view,row.get(raw.targets[i][2])),reverse=True)[:lo])
         if raw.label == "select_group" and (self.resolving_code or self.activating_code)==31786629 and raw.targets and all(t[:2]==(player,LOCATION_DECK) for t in raw.targets):
             lo,hi=raw.selection_bounds
             candidates=tuple(i for i,code in enumerate(raw.candidate_codes) if code==31786629)

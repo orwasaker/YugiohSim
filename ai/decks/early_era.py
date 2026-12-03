@@ -284,9 +284,8 @@ def tactical(c,v,profile,mandatory):
             return 20
         if code==POLY:return 20
         if code==MESMERIC_CONTROL:
-            strong=max((m.card.attack for m in v.own if m.card and m.face_up and m.in_attack and not m.cannot_attack),default=0)
-            weak=any(m.card and m.face_up and m.in_attack and m.card.attack<=2200 and m.card.attack<strong for m in v.opposing)
-            return 45 if strong>2200 and weak else -10000
+            from ai.kaiba_original import mesmeric_rank
+            return mesmeric_rank(v)
         if code==25880422:
             # Merely rotating a monster does not stop its next-turn attacks.
             # Use Block Attack to win a battle we otherwise couldn't, or
@@ -441,6 +440,9 @@ def preparation_priority(item,outcomes,predictions,view,battle_score):
 
 
 def score_choices(view,choices,profile,planning=False,diagnostics=None,plan_intents=None):
+    if profile == "kaiba_gensaku":
+        from ai.kaiba_original import score_choices as original
+        return original(view,choices,plan_intents)
     if profile == "kaiba_fusion":
         from ai.kaiba_fusion import score_choices as fusion
         return fusion(view,choices,plan_intents)

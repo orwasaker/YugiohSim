@@ -284,6 +284,73 @@ def ready_metal_battle(v,result):
                     result[i]=ScoredChoice(c,{"prepare_attack_with_ready_metalmorph":score})
 
 
+def known_equip_lethal(v,choices=()):
+    """Bounded public-info lethal check before increasing the opponent's LP.
+
+    Try legal low-level Normal Summons and known available spell boosts.
+    The direct-attack case can distribute equipment among the existing
+    attackers. For battles against known monsters, compare each candidate
+    receiving all legal boosts, not hidden opponent cards.
+    """
+    if not v.battle_available or v.main_phase_2 or v.opponent_turn or any(t.card is None for t in v.opposing):
+        return False
+    boards=[v]
+    if v.normal_available and len(v.own)<5:
+        slot=next(i for i in range(5) if all(m.slot!=i for m in v.own))
+        for c in choices:
+            if c.action=="normal_summon" and c.card and c.card.level<=4 and c.card.code!=KURIBOH and not is_flip(c.card,v) and not (
+                    v.exodia_possible and c.card.code in EXODIA):
+                hand=list(v.hand)
+                if c.card not in hand:continue
+                hand.remove(c.card)
+                boards.append(replace(v,own=v.own+(Monster(slot,boosted(c.card,v),True,True),),
+                                      hand=tuple(hand),normal_available=False))
+    for board in boards:
+        state=initial(board)
+        if battle_restricted(state):continue
+        before=projected_battle(state,rule_trades=True)
+        if before.enemy_life<=0:return True
+        codes=usable_equips(board)
+        if not codes:continue
+        targets=tuple(m for m in board.own if m.card and m.face_up and m.in_attack and not m.cannot_attack and not m.effect_target_restricted
+                      and (m.slot not in board.stolen_slots or m.slot in board.equipped_control_slots))
+        # Try all boosts on each attacker. For direct attacks, additionally
+        # greedily allocate each equip by its marginal ATK contribution.
+        for m in targets:
+            _,group=best_combo(board,m.card,codes=codes,disabled=m.disabled,
+                               existing=tuple(k for _,enemy,slot,k in board.equip_links if not enemy and slot==m.slot))
+            after=state
+            for code in group:
+                body=next(x for x in after.own if x.slot==m.slot)
+                after=equip_transition(after,code,body)
+            if group and projected_battle(after,rule_trades=True).enemy_life<=0:return True
+        if not board.opposing and targets:
+            after=state
+            for code in codes:
+                eligible=[m for m in after.own if m.slot in {t.slot for t in targets} and not m.cannot_direct_attack]
+                if not eligible:break
+                def gain(m):
+                    existing=tuple(k for _,enemy,slot,k in after.equips if not enemy and slot==m.slot)
+                    return equip_boost(board,m.card,code,disabled=m.disabled,existing=existing)
+                m=max(eligible,key=gain)
+                if gain(m)>0:after=equip_transition(after,code,m)
+            if projected_battle(after,rule_trades=True).enemy_life<=0:return True
+    return False
+
+def upstart_value(v,choices=()):
+    if v.deck_count<=1:
+        return -10000
+    if not v.battle_available or v.main_phase_2 or v.opponent_turn:
+        return 1180
+    # If existing cards already offer lethal, don't give it away for a
+    # random draw. LP-dependent Megamorph is recalculated by change_life.
+    if known_equip_lethal(v,choices):
+        changed=change_life(initial(v),enemy_life=v.opposing_life+1000)
+        future=replace(v,opposing_life=v.opposing_life+1000,own=changed.own,opposing=changed.opp)
+        if not known_equip_lethal(future,choices):
+            return -10000
+    return 1180
+
 def shared_equip_preferences(v,result,profile=None):
     voluntary=any(i.choice.action in VOLUNTARY for i in result)
     # Native equip choices may no longer list the spell in hand during
@@ -313,13 +380,7 @@ def shared_equip_preferences(v,result,profile=None):
             m=next((m for m in v.own if m.slot==c.slot),None) if not c.opposing_target else None
             value=metal_rank(v,m)
         elif code==UPSTART and a=="activate" and voluntary:
-            value=-10000
-            if v.deck_count>1 and not card_activation_state(c,v):
-                state=initial(v)
-                before=projected_battle(state,rule_trades=True) if v.battle_available else None
-                after=projected_battle(change_life(state,enemy_life=v.opposing_life+1000),rule_trades=True) if before else None
-                if before is None or before.enemy_life>0 or after.enemy_life<=0:
-                    value=1180
+            value=-10000 if card_activation_state(c,v) else upstart_value(v,tuple(j.choice for j in result))
         elif a in ("yes","no") and (c.source_code==NUZZLER or v.effect_code==NUZZLER):
             # Optional 500 LP recycle: preserve a vital out, not a routine
             # draw lock when the hand already has adequate equipment.

@@ -68,7 +68,7 @@ def reserve_spell_zone(v,result):
 def crush_material_rank(c,v):
     if not c:
         return -10000
-    if c.code==SANGAN:
+    if c.code==SANGAN and c.attack<=1000:
         return 1000
     # Actual current ATK is checked on field; printed ATK for searches.
     attr=dict(v.card_attributes).get(c.code,0)
