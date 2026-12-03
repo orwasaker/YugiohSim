@@ -64,4 +64,51 @@ class MillPolicy(unittest.TestCase):
         resources=SimpleNamespace(cards={old.code:old,modern.code:modern},script_bytes=lambda name:b"script")
         self.assertEqual(historical_main([modern.code,BEAVER.code],resources),[old.code,BEAVER.code])
 
+class MorphingJarContext(unittest.TestCase):
+    def priority(self, v, mill=False):
+        from ai.early_rules import morphing_jar_priority
+        return morphing_jar_priority(v, mill=mill, slot=0)
+
+    def test_refill_with_one_card_against_empty_hand(self):
+        v=view(hand=(BEAVER,), opposing_hand_count=0)
+        self.assertGreater(self.priority(v),0)
+
+    def test_board_control_more_important_than_enemy_hand_count(self):
+        jar=Monster(0,JAR,False,False)
+        monster=Monster(1,ELF,True,True)
+        v=view(own=(jar,),hand=(BEAVER,),opposing_hand_count=0)
+        behind=replace(v,opposing=(monster,))
+        ahead=replace(v,own=(jar,monster))
+        self.assertGreater(self.priority(behind),self.priority(v))
+        self.assertLess(self.priority(ahead),0)
+        self.assertGreater(self.priority(behind),self.priority(replace(v,opposing_hand_count=5)))
+
+    def test_mill_exception_in_winning_position(self):
+        v=view(own=(Monster(0,JAR,False,False),Monster(1,ELF,True,True)),
+               hand=(BEAVER,BEAVER),opposing_hand_count=0,opposing_deck_count=8)
+        self.assertLess(self.priority(v),0)
+        self.assertGreater(self.priority(v,mill=True),0)
+
+    def test_immediate_deckout_and_self_deckout(self):
+        v=view(deck_count=10,opposing_deck_count=4)
+        self.assertGreater(self.priority(v),10000)
+        self.assertLess(self.priority(replace(v,deck_count=4)),0)
+        self.assertLess(self.priority(replace(v,deck_count=5,opposing_deck_count=5)),0)
+
+    def test_do_not_refresh_when_direct_lethal_available(self):
+        v=view(own=(Monster(0,JAR,False,False),Monster(1,ELF,True,True)),
+               hand=(BEAVER,),opposing_life=1500,battle_available=True,opposing_hand_count=0)
+        self.assertLess(self.priority(v),0)
+        self.assertLess(self.priority(v,mill=True),0)
+
+    def test_rule_pilot_uses_shared_priority(self):
+        from ai.decks.yugi_set1 import score_choices
+        v=view(own=(Monster(0,JAR,False,False),),hand=(BEAVER,),opposing_hand_count=0)
+        choices=(Choice(0,"reposition",JAR,slot=0),Choice(1,"end_phase"))
+        scores=score_choices(v,choices)
+        self.assertGreater(next(i.score for i in scores if i.choice.index==0),0)
+        v=replace(v,own=v.own+(Monster(1,ELF,True,True),))
+        scores=score_choices(v,choices)
+        self.assertLess(next(i.score for i in scores if i.choice.index==0),0)
+
 if __name__=="__main__":unittest.main()
