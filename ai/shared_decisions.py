@@ -508,4 +508,6 @@ def apply_shared_preferences(v,ranked):
     for i,(score,reason) in defense_preferences(v,result).items():
         result[i]=_with_score(result[i],score,reason)
     _retained_pronged_plan(v,result)
+    from ai.kaiba_blueeyes import shared_kaiba_preferences
+    shared_kaiba_preferences(v,result)
     return result

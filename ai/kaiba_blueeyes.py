@@ -1,0 +1,375 @@
+"""Kaiba's first rule-driven pilot. Native legal candidates remain authoritative."""
+from dataclasses import replace
+from ai.observation import Monster
+from ai.early_rules import *
+from ai.early_defense import remaining_enemy, incoming_damage, pending_removed
+from ai.predictive import initial, projected_battle, battle_restricted, equip_transition, combat_value
+from ai.floodgates import from_view, card_activation_state
+from ai.backrow_removal import worthwhile_opposing_backrow, removal_target_value
+
+TOMATO=83011278
+GERM=95178994
+RECRUITERS={TOMATO,GERM}
+SEARCHERS={26202165,78010363}
+JAR=34124316
+BLUE=89631139
+INVITATION=52675689
+JAMMER=77414722
+SEVEN=3819470
+NEGATE=14315573
+RING=511000824
+RINGS={RING,511000825,83555666}
+SNATCH=45986603
+PREMATURE=70828912
+REBIRTH={83764718,83764719,PREMATURE}
+SOUL=68005187
+MEGA=22046459
+SHALLOW=43434803
+DUSTER=18144507
+STORM=19613556
+NOBLEMAN=71044499
+COUNTERS={JAMMER,SEVEN}
+TRAPS=COUNTERS|{NEGATE}|RINGS
+SPELLS=REBIRTH|{SNATCH,SOUL,MEGA,SHALLOW,DUSTER,STORM,NOBLEMAN}
+def jar_on(v,slot=None):
+    """One shared boolean for every decision involving Cyber Jar."""
+    if from_view(v).monster_negated or not v.opposing or v.deck_count<5:
+        return False
+    own=tuple(m for m in v.own if m.slot!=slot)
+    if any(m.card and m.face_up and m.in_attack and not m.cannot_attack for m in own) and v.battle_available and all(m.card for m in v.opposing):
+        if projected_battle(initial(v),rule_trades=True).enemy_life<=0:
+            return False
+    friendly=sum(combat_value(m) for m in own)
+    enemy=sum(combat_value(m) for m in v.opposing)
+    own_atk=max((m.card.attack for m in own if m.card and m.face_up),default=0)
+    threat=enemy_threat(v)
+    # Favor a reset if behind on board or about to be overrun, rather
+    # than destroying an established dominant monster for a fresh hand.
+    if own_atk>threat and threat>0 and any(m.card and m.face_up and m.in_attack and not m.cannot_attack and
+            all(t.face_up and t.card and beats(m.card.attack,t,m.slot) for t in v.opposing) for m in own):
+        return False
+    if own_atk>threat and friendly>=enemy and threat>0:
+        return False
+    if not own:
+        return True
+    if enemy>friendly+1.5 or threat>own_atk and not any(m.card and not m.in_attack and m.card.defense>=threat for m in own):
+        return True
+    return enemy>friendly and v.opposing_hand_count>len(v.hand)+2
+
+def recruiter_rank(c,v,source):
+    if not c:
+        return -10000
+    if source==GERM:
+        return 100 if c.code==GERM else -10000
+    # A face-up Special Summon never activates a FLIP effect.
+    if is_flip(c,v):
+        return c.attack/100-100
+    remaining=remaining_enemy(v)
+    if c.code in RECRUITERS:
+        return 100+c.attack/100+(60 if any(m.card.attack>c.attack for m in remaining) else 0)+(15 if BLUE in [h.code for h in v.hand] and c.code==GERM else 0)
+    if c.code in SEARCHERS:
+        return 75+c.attack/100
+    if any(beats(c.attack,m) for m in v.opposing):
+        return 80+c.attack/100
+    return 40+c.attack/100
+
+def search_rank(c,v):
+    if not c:
+        return -10000
+    threat=enemy_threat(v)
+    own=max((m.card.attack for m in v.own if m.card and m.face_up and m.in_attack),default=0)
+    if c.code==JAR:
+        return 95 if jar_on(v) else 20
+    if c.code in RECRUITERS:
+        return 85 if threat>own or any(h.code==BLUE for h in v.hand) else 65
+    if c.code in SEARCHERS:
+        return 65
+    if threat>own and c.defense>=threat and c.defense>c.attack:
+        return 90+c.defense/1000
+    return hand_card_value(c,v)+c.attack/100+(25 if c.level<=4 and c.attack>threat else 0)
+
+def counter_worth(code,v):
+    return not v.chain_is_own and bool(v.chain_code) and bool(dict(v.card_types).get(v.chain_code,0)&(2 if code==JAMMER else 4)) and (code!=SEVEN or v.life>1000) and (code!=JAMMER or bool(v.hand))
+
+def negate_worth(v):
+    if not v.opponent_turn or not v.battle_active or v.own_battle_protected:
+        return False
+    a=next((m for m in v.opposing if m.slot==v.incoming_attacker_slot),None)
+    d=next((m for m in v.own if m.slot==v.incoming_target_slot),None)
+    if not a or not a.card:
+        return False
+    if d and d.card:
+        if not d.face_up and d.card.code==JAR and jar_on(v,d.slot):
+            return False
+        card=d.card if d.face_up else boosted(d.card,v)
+        if not d.in_attack and a.card.attack<=card.defense:
+            return False
+        if d.card.code in RECRUITERS and a.card.attack> (card.attack if d.in_attack else card.defense) and not from_view(v).monster_negated and incoming_damage(v)<v.life:
+            return False
+        if d.in_attack and a.card.attack<d.card.attack:
+            return False
+        return a.card.attack>(card.attack if d.in_attack else card.defense) or d.in_attack and a.card.attack==card.attack
+    return a.card.attack>0
+
+def ring_rank(m,v,code):
+    if not m or not m.card or not m.face_up or not removable(m) or pending_removed(v,m):
+        return -10000
+    atk=m.card.attack
+    if code not in (RING,511000825):
+        # Modern version has different damage and targeting restrictions.
+        if not v.opponent_turn or atk>v.opposing_life:
+            return -10000
+        atk=dict(v.original_attacks).get(m.card.code,atk)
+    if atk>=v.life:
+        return -10000
+    if atk>=v.opposing_life:
+        return 1300+atk/100
+    if atk<1600 or defensive_out_for_ring(v,m):
+        return -10000
+    return 850+atk/100 if m.in_attack and atk>max(1500,v.life/5) else -10000
+
+def defensive_out_for_ring(v,m):
+    from ai.early_defense import defensive_out
+    return defensive_out(v,m,exclude=tuple(RINGS),include_delayed=True)
+
+def soul_options(v):
+    if not v.normal_available or v.opponent_turn or v.extra_tribute_slots:
+        return ()
+    result=[]
+    for target in v.opposing:
+        if target.effect_target_restricted:
+            continue
+        row=tuple(m for m in v.opposing if m!=target)
+        for h in v.hand:
+            if not normal_monster(h,v) or h.level<=4 or is_flip(h,v):
+                continue
+            need=2 if h.level>=7 else 1
+            if len(v.own)<need-1:
+                continue
+            from itertools import combinations
+            for group in combinations(v.own,need-1):
+                card=boosted(h,v)
+                if any(m.card and m.card.attack>=card.attack and m.slot not in v.stolen_slots for m in group):
+                    continue
+                remaining=tuple(m for m in v.own if m not in group)
+                if len(remaining)>=5:
+                    continue
+                slot=next(i for i in range(5) if all(m.slot!=i for m in remaining))
+                future=replace(v,own=remaining+(Monster(slot,card,True,True),),opposing=row,normal_available=False,battle_available=False)
+                if projected_incoming(future)>projected_incoming(v):
+                    continue
+                # Taking a worthwhile opposing monster as a tribute is
+                # permanent removal, but skipping battle has a real cost.
+                if v.battle_available and projected_battle(initial(v),rule_trades=True).enemy_life<=0:
+                    continue
+                if target.card and target.card.attack<1400 and card.attack<2000:
+                    continue
+                if any(m.card and m.in_attack and m.face_up and beats(m.card.attack,target) for m in v.own) and card.attack<2000:
+                    continue
+                result.append((card.attack/100+(target_stat(target) or 1000)/100-sum(max(0,material_cost(m,v)) for m in group)/5,target,h,group))
+    return tuple(sorted(result,key=lambda x:x[0],reverse=True))
+
+def snatch_rank(m,v):
+    if not m or not m.face_up or not m.card or m.effect_target_restricted or len(v.own)>=5:
+        return -10000
+    from ai.early_fusion import supplied_fusion
+    fusion=supplied_fusion(v,m.card,borrowed=True,source_slot=m.slot) if v.extra_cards else ()
+    tribute=tribute_followup(v,m.card,borrowed=True)
+    if m.card.attack<1400 and not tribute and not fusion:
+        return -10000
+    return 750+m.card.attack/100+(100 if tribute or fusion else 0)
+
+def revival_rank(c,v,code):
+    from ai.decks.yugi_set1 import revive_rank
+    if not c or code==PREMATURE and v.life<=800:
+        return -10000
+    if c.code==JAR:
+        return -10000
+    if code==PREMATURE:
+        v=replace(v,life=v.life-800)
+    return revive_rank(c,v)
+
+def shallow_rank(c,v):
+    if not c:return -10000
+    if c.code==JAR and jar_on(v):
+        return 120
+    if c.code in RECRUITERS|SEARCHERS:
+        return 75
+    return max(c.defense,c.attack*.7)/100
+
+def mega_rank(m,v,enemy):
+    if not m or not m.card or not m.face_up or m.effect_target_restricted or v.life==v.opposing_life:
+        return -10000
+    if enemy!=(v.life>v.opposing_life):
+        return -10000
+    old=m.card.attack
+    new=dict(v.original_attacks).get(m.card.code,old)*(2 if not enemy else .5)
+    if v.battle_available and all(t.card for t in v.opposing):
+        state=initial(v)
+        before=projected_battle(state,rule_trades=True)
+        after=projected_battle(equip_transition(state,MEGA,m,enemy),rule_trades=True)
+        if before.enemy_life>0 and after.enemy_life<=0:
+            return 1060
+        if before.enemy_life<=0 or after.life<=0:
+            return -10000
+        # The rollout updates Megamorph after each hit as LP changes.
+        if after.life>=before.life and (len(after.opp)<len(before.opp) or before.enemy_life-after.enemy_life>=1000) and len(after.own)>=len(before.own):
+            return 740+abs(new-old)/100
+    if enemy:
+        if new>=old:return -10000
+        if any(a.card and a.face_up and a.in_attack and not a.cannot_attack and old>=a.card.attack>new for a in v.own) or old>=v.life>new:
+            return 720+old/100
+    else:
+        if m.cannot_attack or not m.in_attack or new<=old:return -10000
+        if any(t.card and t.face_up and (target_stat(t) or 0)>=old and new>(target_stat(t) or 0) for t in v.opposing):
+            return 720+new/100
+        if not v.opposing and v.battle_available and old<v.opposing_life and (new>=v.opposing_life or new<v.opposing_life-v.life):
+            return 720+new/100
+    return -10000
+
+def activation_value(code,v):
+    if code in COUNTERS:return 1150 if counter_worth(code,v) else -10000
+    if code==NEGATE:return 1000 if negate_worth(v) else -10000
+    if code in RINGS:
+        return max((ring_rank(m,v,code) for m in v.opposing),default=-10000)
+    if code==SOUL:
+        options=soul_options(v)
+        return 760+options[0][0] if options else -10000
+    if code==SNATCH:return max((snatch_rank(m,v) for m in v.opposing),default=-10000)
+    if code in REBIRTH:
+        pool=v.own_grave if code==PREMATURE else v.own_grave+v.opposing_grave
+        best=max((revival_rank(c,v,code) for c in pool if is_monster(c,v)),default=-10000)
+        return 700+best/100 if best>0 else -10000
+    if code==MEGA:return max((mega_rank(m,v,e) for e,row in ((False,v.own),(True,v.opposing)) for m in row),default=-10000)
+    if code==SHALLOW:
+        if len(v.own)>=5 or len(v.opposing)>=5:return -10000
+        own=[c for c in v.own_grave if normal_monster(c,v)]
+        opp=[c for c in v.opposing_grave if normal_monster(c,v)]
+        if not own or not opp:return -10000
+        best=max(shallow_rank(c,v) for c in own)
+        enemy=max(max(c.attack,c.defense)/100 for c in opp)
+        return 650+best if best>enemy+8 or not v.own and best>=enemy else -10000
+    if code in (DUSTER,STORM):
+        n=worthwhile_opposing_backrow(v)
+        own=sum(1 for c in v.own_backrow if c!=code)
+        lock=SWORDS in v.opposing_backrow
+        if code==STORM and spell_ready(DUSTER,v) and own:return -10000
+        if code==DUSTER:return 840 if n>=2 or lock else -10000
+        return 830 if (n>=2 and n>own or lock and own==0) else -10000
+    if code==NOBLEMAN:
+        return 760 if any(not m.face_up and removable(m) for m in v.opposing) else -10000
+    return None
+
+def score_choices(v,choices,plan_intents=None):
+    from ai.decks.yugi_set1 import score_choices as base
+    from ai.decks.beatdown import ScoredChoice
+    ranked=base(v,choices,plan_intents)
+    result=[]
+    mandatory=not any(c.action in VOLUNTARY for c in choices)
+    for item in ranked:
+        c=item.choice
+        code=c.card.code if c.card else c.source_code
+        a=c.action
+        value=None
+        if a in ("activate","chain"):
+            if code in SPELLS|TRAPS:
+                value=activation_value(code,v)
+                if value is not None and not mandatory and card_activation_state(c,v):value=-10000
+            elif code in RECRUITERS|SEARCHERS|{INVITATION,JAR}:
+                value=950 # actual triggered effect, not a voluntary suicide attack
+        elif a=="set_spell_trap" and code in TRAPS:
+            value=75 if not from_view(v).trap_negated else -10000
+        elif a in ("normal_summon","set_monster") and c.card:
+            if code==JAR:
+                value=-10000 if a=="normal_summon" else 245 if jar_on(v) else 75
+            elif code in RECRUITERS:
+                if a=="set_monster" and enemy_threat(v)>c.card.attack:
+                    value=195+c.card.attack/100
+                elif a=="normal_summon" and enemy_threat(v)>c.card.attack:
+                    value=80
+            elif code==INVITATION and a=="normal_summon" and v.normal_available:
+                threat=enemy_threat(v)
+                target=next((m for m in v.opposing if m.face_up and m.card and m.card.attack==threat and not m.cannot_attack and not m.effect_target_restricted),None)
+                if target and threat>=2000 and not from_view(v).monster_negated:
+                    group=min((m for m in v.own if not m.card or m.card.attack<threat),key=lambda m:material_cost(m,v),default=None)
+                    if group:
+                        value=250
+                        if plan_intents is not None:plan_intents[c.index]={"role":"tribute","slots":(group.slot,),"enemy_slots":()}
+            elif a=="normal_summon" and c.card.level>4 and v.extra_tribute_slots:
+                options=soul_options(replace(v,extra_tribute_slots=()))
+                eligible=tuple(x for x in options if x[2].code==code and x[1].slot in v.extra_tribute_slots)
+                if eligible:
+                    _,target,_,group=eligible[0]
+                    value=950
+                    if plan_intents is not None:plan_intents[c.index]={"role":"tribute","slots":tuple(m.slot for m in group),"enemy_slots":(target.slot,)}
+        elif a=="reposition" and code==JAR:
+            m=next((m for m in v.own if m.slot==c.slot),None)
+            if m and not m.face_up:value=850 if not m.disabled and jar_on(v,m.slot) else -10000
+        elif a=="grave_target" and c.card:
+            if v.effect_code in REBIRTH:value=revival_rank(c.card,v,v.effect_code)
+            elif v.effect_code==SHALLOW:value=shallow_rank(c.card,v) if not c.opposing_target else -10000
+        elif a in ("summon_attack","summon_defense","summon_set_defense","summon_set_attack") and c.card:
+            if v.effect_code==JAR:
+                if is_flip(c.card,v) and any(t.action=="summon_set_defense" for t in choices):
+                    value=150 if a=="summon_set_defense" else 0
+                else:
+                    defense=c.card.defense>c.card.attack and enemy_threat(v)>c.card.attack
+                    value=100 if (a in ("summon_defense","summon_set_defense"))==defense else 0
+            elif v.effect_code in REBIRTH:
+                defense=c.card.defense>c.card.attack and enemy_threat(v)>c.card.attack
+                value=100 if (a=="summon_defense")==defense else 0
+        elif a in ("effect_target","select_toggle","equip_target","select_card") and c.target_zone==4:
+            m=next((m for m in (v.opposing if c.opposing_target else v.own) if m.slot==c.slot),None)
+            source=v.effect_code
+            if source in RINGS:value=ring_rank(m,v,source) if c.opposing_target else -10000
+            elif source==SNATCH:value=snatch_rank(m,v) if c.opposing_target else -10000
+            elif source==MEGA:value=mega_rank(m,v,c.opposing_target)
+            elif source==SOUL:
+                options=soul_options(v)
+                value=max((1000+x[0] for x in options if x[1]==m),default=-10000) if c.opposing_target else -10000
+            elif source==INVITATION:value=1000+m.card.attack/100 if c.opposing_target and m and m.card and not m.cannot_attack else -10000
+            elif source==NOBLEMAN:value=1000 if c.opposing_target and m and not m.face_up else -10000
+        elif a in ("effect_target","select_toggle") and c.target_zone in (8,256):
+            value=removal_target_value(c,v)
+        if value is None:result.append(item)
+        else:result.append(ScoredChoice(c,{"kaiba_blueeyes":value}))
+    return result
+
+def shared_kaiba_preferences(v,result):
+    """Simple card semantics for all pilots, including legacy Kaiba decks."""
+    from ai.decks.beatdown import ScoredChoice
+    for i,item in enumerate(result):
+        c=item.choice
+        code=c.card.code if c.card else c.source_code
+        a=c.action
+        value=None
+        if a in ("activate","chain") and code in COUNTERS|{NEGATE}|RINGS and item.score>-100000000 and not card_activation_state(c,v):
+            value=activation_value(code,v)
+        elif a=="set_spell_trap" and code in RINGS:
+            value=75 if not from_view(v).trap_negated else -10000
+        elif a in ("effect_target","select_toggle","select_card") and v.effect_code in RINGS and c.target_zone==4:
+            target=next((m for m in v.opposing if m.slot==c.slot),None) if c.opposing_target else None
+            value=ring_rank(target,v,v.effect_code)
+        elif a in ("search_card","effect_target","select_card","select_toggle","special_summon") and c.card and not c.opposing_target and c.target_zone==1:
+            if v.effect_code in RECRUITERS:value=recruiter_rank(c.card,v,v.effect_code)
+            elif v.effect_code in SEARCHERS:value=search_rank(c.card,v)
+        elif a in ("yes","no") and (c.source_code in RECRUITERS|SEARCHERS or v.effect_code in RECRUITERS|SEARCHERS):
+            value=1000 if a=="yes" else -10000
+        elif a=="reposition" and code==JAR:
+            m=next((m for m in v.own if m.slot==c.slot),None)
+            if m and not m.face_up:value=850 if not m.disabled and jar_on(v,m.slot) else -10000
+        elif a in ("attack","attack_target") and v.life<2000 and not v.opponent_turn and not from_view(v).monster_negated:
+            # At low LP avoid throwing away life to a known Germ unless
+            # the attack itself ends the duel before the effect resolves.
+            from ai.predictive import possible_targets
+            attacker=v.attacking if a=="attack_target" else next((m for m in v.own if m.slot==c.slot),None)
+            if attacker and attacker.card:
+                targets=tuple(m for m in v.opposing if m.slot==c.slot) if a=="attack_target" else possible_targets(attacker,v.opposing)
+                def risky(t):
+                    if not t or not t.face_up or not t.card or t.card.code!=GERM or t.disabled or t.battle_protection:
+                        return False
+                    stat=t.card.attack if t.in_attack else t.card.defense
+                    return attacker.card.attack>=stat and (not t.in_attack or attacker.card.attack-stat<v.opposing_life)
+                if targets and all(risky(t) for t in targets):
+                    value=min(item.score,-10000) if v.life<=500 else item.score-15
+        if value is not None:result[i]=ScoredChoice(c,{"shared_kaiba_card_policy":value})

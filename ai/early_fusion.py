@@ -65,6 +65,8 @@ def fusion_options(v, next_turn=False, require_spell=True, extra_body_slot=None)
                 continue
             elif permanent_field_count == 0:
                 rank = 825 if card.attack >= enemy_threat(v) or saves_lethal else 680
+            elif fusion.code==23995348 and permanent_field_count>=2 and not (breaks_wall or saves_lethal):
+                continue  # preserve multiple independent Blue-Eyes attackers
             elif stolen:
                 rank = 845 if breaks_wall or permanent_field_count <= 1 else 700
             elif permanent_field_count == 1:

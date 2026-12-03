@@ -2094,6 +2094,15 @@ class PlayableDuel:
             lo,hi=raw.selection_bounds
             if lo<=len(matched)<=hi:
                 slots=matched
+        if raw.label == "select_group" and (self.resolving_code or self.activating_code) in (83011278,95178994,26202165,78010363) and raw.targets and all(t[:2]==(player,LOCATION_DECK) for t in raw.targets):
+            from ai.kaiba_blueeyes import recruiter_rank, search_rank
+            source=self.resolving_code or self.activating_code
+            lo,hi=raw.selection_bounds
+            candidates=[i for i,code in enumerate(raw.candidate_codes) if code in self.state.cards]
+            if len(candidates)>=lo:
+                order=sorted(candidates,key=lambda i:recruiter_rank(self.state.cards[raw.candidate_codes[i]],view,source) if source in (83011278,95178994) else search_rank(self.state.cards[raw.candidate_codes[i]],view),reverse=True)
+                count=max(lo,min(hi,5-len(view.own))) if source==95178994 else max(lo,min(1,hi))
+                slots=tuple(order[:count])
         if raw.label == "discard_group":
             if self.ai_profiles[player] in RULE_PILOTS and self.ai_policies[player] == "current":
                 slots = best_discards(view, (target[2] for target in raw.targets), raw.selection_count)

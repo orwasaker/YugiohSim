@@ -453,6 +453,9 @@ def preparation_priority(item,outcomes,predictions,view,battle_score):
 
 
 def score_choices(view,choices,profile,planning=False,diagnostics=None,plan_intents=None):
+    if profile == "kaiba_blueeyes":
+        from ai.kaiba_blueeyes import score_choices as blueeyes
+        return blueeyes(view,choices,plan_intents)
     if profile in RULE_PILOTS:
         return yugi(view, choices, plan_intents=plan_intents)
     base={s.choice.index:s for s in combat(view,choices)}

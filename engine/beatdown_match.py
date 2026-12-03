@@ -353,7 +353,7 @@ def make_decks(names, resources, rng):
                 deck[deck.index(15025844)] = MAUSOLEUM_OF_THE_EMPEROR
                 deck[deck.index(13039848)] = NOBLEMAN_OF_CROSSOUT
                 deck[deck.index(13039848)] = NOBLEMAN_OF_EXTERMINATION
-                deck[deck.index(75953262)] = RING_OF_DESTRUCTION
+                deck[deck.index(75953262)] = PRE_ERRATA_RING_OF_DESTRUCTION
                 deck[deck.index(48305365)] = PRE_ERRATA_RING_OF_DESTRUCTION  # Axe Raider
                 deck[deck.index(75953262)] = SHARE_THE_PAIN  # Warrior Dai Grepher
                 deck[deck.index(48305365)] = ANCIENT_LAMP  # Axe Raider
