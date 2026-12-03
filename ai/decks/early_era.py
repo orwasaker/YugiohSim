@@ -440,6 +440,9 @@ def preparation_priority(item,outcomes,predictions,view,battle_score):
 
 
 def score_choices(view,choices,profile,planning=False,diagnostics=None,plan_intents=None):
+    if profile == "kaiba_hand":
+        from ai.kaiba_hand import score_choices as hand
+        return hand(view,choices,plan_intents)
     if profile == "kaiba_gensaku":
         from ai.kaiba_original import score_choices as original
         return original(view,choices,plan_intents)
