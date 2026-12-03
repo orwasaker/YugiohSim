@@ -194,7 +194,7 @@ def shared_position_preferences(v,result):
         reason="position_control"
         if item.score<=-100000000:continue
         if a in ("activate","chain") and code==FAKE_TRAP:
-            if not card_activation_state(c,v):value=1000
+            if not card_activation_state(c,v):value=1400
             reason="fake_trap_use_when_legal"
         elif a=="set_spell_trap" and code==FAKE_TRAP:
             if not from_view(v).trap_negated and not from_view(v).trap_prohibited:
@@ -215,7 +215,7 @@ def shared_position_preferences(v,result):
                 if value<=-10000 and not unsafe_materials(v,(m.slot,)):
                     # A required prompt can change after activation; still
                     # pick the least expensive safe native candidate.
-                    value=-material_cost(m,v)-1000
+                    value=-20000-min(10000,max(-100,material_cost(m,v)))
                 if unsafe_materials(v,(m.slot,)):value=-10000000
         elif a=="set_monster" and code==MAIDEN:
             value=maiden_set_rank(v,snapshot)

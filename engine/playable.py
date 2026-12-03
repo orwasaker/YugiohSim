@@ -2191,7 +2191,7 @@ class PlayableDuel:
                     m=own.get(slot) if seat==player else None
                     if m is None or unsafe_materials(view,(slot,)):return -10000000
                     rank=share_material_rank(view,m) if not view.opponent_turn else -material_cost(m,view)
-                    return rank if rank>-10000 else -material_cost(m,view)-1000
+                    return rank if rank>-10000 else -20000-min(10000,max(-100,material_cost(m,view)))
                 m=opposing.get(slot) if seat!=player else None
                 return block_target_rank(view,m) if view.effect_code==25880422 else doomed_target_rank(view,m)
             slots=tuple(sorted(range(len(raw.targets)),key=position_rank,reverse=True)[:lo])
