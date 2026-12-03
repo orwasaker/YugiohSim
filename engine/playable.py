@@ -270,6 +270,8 @@ class PlayableDuel:
         self.visual_events = []
         self.spells = ({}, {})
         self.swords_counters = {}
+        self.ai_wave_motion_turns = {}
+        self.ai_wave_motion_standby = None
         self.announced_races = {}
         self.backrow_set_turn = {}
         self.normal_placements = set()
@@ -544,6 +546,11 @@ class PlayableDuel:
         elif kind == NEW_PHASE:
             code, = unpack("<H", body)
             self.phase = PHASES.get(code, ("", "Duel in progress"))
+            if self.phase[0]=="standby" and self.ai_wave_motion_standby!=state.turn:
+                self.ai_wave_motion_standby=state.turn
+                for seat,slot in tuple(self.ai_wave_motion_turns):
+                    if seat==self.turn_player and self.spells[seat].get(slot)==(38992735,True):
+                        self.ai_wave_motion_turns[seat,slot]+=1
             if self.phase[0] != "battle":
                 self.attack_ready.clear()
             phase = (state.turn, self.phase[0])
@@ -923,6 +930,8 @@ class PlayableDuel:
             source = self.chain_spell_sources.pop(body[0], None)
             if source is not None and body[0] not in self.negated_chains:
                 seat, slot, code = source
+                if code==38992735 and self.spells[seat].get(slot)==(code,True):
+                    self.ai_wave_motion_turns.setdefault((seat,slot),0)
                 if slot == FIELD_SLOT and self.resources.cards[code].type & TYPE_FIELD:
                     # Only introduce a field on its first successful activation.
                     # Later effects of the same face-up card still get their normal
@@ -1012,6 +1021,8 @@ class PlayableDuel:
                 code, _ = self.spells[player][slot]
                 face_up = bool(pos & FACE_UP)
                 self.spells[player][slot] = (code, face_up)
+                if code==38992735 and not face_up:
+                    self.ai_wave_motion_turns.pop((player,slot),None)
                 if slot == FIELD_SLOT and not face_up:
                     self.activated_fields.pop(player, None)
                 if face_up != bool(previous & FACE_UP):
@@ -1099,6 +1110,7 @@ class PlayableDuel:
                 if (old_player, old_location, slot) != (player, location, new_slot):
                     self.announced_races.pop((old_player, slot), None)
                     self.swords_counters.pop((old_player, slot), None)
+                    self.ai_wave_motion_turns.pop((old_player,slot),None)
                     self.spells[old_player].pop(slot, None)
                     self.backrow_set_turn.pop((old_player, slot), None)
             if old_location == LOCATION_MZONE:
@@ -1978,6 +1990,7 @@ class PlayableDuel:
                                chain_is_own=next(reversed(self.chain_visual_links.values()), {}).get('player') == player,
                                position_locks=tuple(slot for seat, slot in self.position_locks if seat == player),
                                extra_tribute_slots=tuple(slot for seat, slot in self.ai_extra_tributes if seat == player),
+                               wave_motion_turns=tuple((seat!=player,slot,n) for (seat,slot),n in self.ai_wave_motion_turns.items() if self.spells[seat].get(slot)==(38992735,True)),
                                opposing_normal_summon_slot=(self.last_normal_summon[1] if self.last_normal_summon is not None
                                    and self.last_normal_summon[0] != player else None))
                 choices = tuple(self.yugi_choice(choice, actions[choice.index], player, view) for choice in choices)

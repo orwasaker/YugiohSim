@@ -55,6 +55,9 @@ def target_value(removal,opposing,slot,code,face,v):
     if removal in SET_ONLY and face:return -10000
     if removal in FACEUP_ONLY and not face:return -10000
     if face and spent_chain_card(code,opposing,slot,v):return -10000
+    if face and opposing and code is not None:
+        urgent=max(urgent_public_backrow(code,v,removal,slot),urgent_equip_target(code,v))
+        if urgent:return urgent
     if face and code is not None and code in BACKROW_GATES:
         value=gate_removal_value(code,v,removal,opposing)
         if value is not None:return value if value>0 else -10000
@@ -90,6 +93,71 @@ DUSTERS={18144506,18144507}
 TOLL=82003859
 ATTACK_TAXES={TOLL,16762927}
 BATTLE_SHIELDS={21175632,64801562}
+CHAIN_ENERGY=79323590
+WAVE_MOTION=38992735
+ROYAL_DECREE=51452091
+
+def urgent_public_backrow(code,v,removal,slot=None):
+    """Recognize actual public obstacles."""
+    from ai.attack_lock_policy import public_locks, applies
+    from ai.early_rules import normal_monster, is_flip, boosted, KURIBOH, EXODIA
+    r=from_view(v)
+    active=v.opposing_backrow if v.active_opposing_backrow is None else v.active_opposing_backrow
+    if code not in active or code in v.disabled_floodgates:return 0
+    typ=dict(v.card_types).get(code,0)
+    if typ&2 and r.spell_negated or typ&4 and r.trap_negated and code!=ROYAL_DECREE:return 0
+    attackers=tuple(m.card for m in v.own if m.card and m.face_up and m.card.attack>0)
+    if v.normal_available and len(v.own)<5:
+        attackers+=tuple(boosted(c,v) for c in v.hand if normal_monster(c,v) and c.level<=4
+                         and not is_flip(c,v) and c.code!=KURIBOH and not(v.exodia_possible and c.code in EXODIA))
+    if code==WAVE_MOTION and not r.spell_negated:
+        return 200 if any(enemy and (slot is None or slot==i) and
+                      (n+(0 if v.opponent_turn else 1))*1000>=v.life
+                      for enemy,i,n in v.wave_motion_turns) else 0
+    if code==CHAIN_ENERGY and not r.spell_negated:
+        playable=[c for c in v.hand if c.code!=removal and (dict(v.card_types).get(c.code,0)&6 or
+                   v.normal_available and normal_monster(c,v) and c.level<=4)]
+        return 120 if playable else 0
+    if code==ROYAL_DECREE:
+        if removal==HEAVY_STORM:return 0
+        traps=tuple(k for k in (*v.ready_trap_codes,*v.own_backrow)
+                    if k!=ROYAL_DECREE and dict(v.card_types).get(k,0)&4)
+        return 120 if traps and r.trap_negated and gate_removal_value(code,v,5318639,True)>35 else 0
+    if code in ATTACK_TAXES and attackers and not r.spell_negated:return 120
+    if any(enemy and k==code and any(applies(k,c) for c in attackers) for enemy,k in public_locks(v)):
+        return 135
+    if code in BACKROW_GATES and removal!=HEAVY_STORM:
+        gain=gate_removal_value(code,v,removal,True)
+        return gain if gain is not None and gain>=100 else 0
+    return 0
+
+def urgent_equip_target(code,v):
+    """Single-target removal of a public wall created by enemy equips."""
+    from ai.predictive import EQUIPS
+    from ai.early_rules import beats, normal_monster, boosted, is_flip
+    r=from_view(v)
+    if r.spell_negated:return 0
+    for source,target,i,k in v.equip_links:
+        if not source or not target or k!=code:continue
+        m=next((m for m in v.opposing if m.slot==i and m.card and m.face_up),None)
+        if not m:continue
+        own=tuple(a.card.attack for a in v.own if a.card and a.face_up and a.in_attack and not a.cannot_attack)
+        if v.normal_available and len(v.own)<5:
+            own+=tuple(boosted(c,v).attack for c in v.hand if normal_monster(c,v) and c.level<=4 and not is_flip(c,v))
+        if any(beats(atk,m) for atk in own):continue
+        if m.battle_protection and code in BATTLE_SHIELDS and any(atk>(m.card.attack if m.in_attack else m.card.defense) for atk in own):
+            return 135
+        if code in EQUIPS and m.in_attack and not m.battle_protection:
+            boost=EQUIPS[code]
+            if code==22046459:
+                boost=dict(v.original_attacks).get(m.card.code,m.card.attack//2) if v.opposing_life<v.life else 0
+            if m.card.code==93013676 and not m.disabled and not r.monster_negated:boost+=500
+            if boost>0 and any(atk>m.card.attack-boost for atk in own):
+                return 125+min(20,boost/100)
+            total=sum(EQUIPS.get(ec,0) for src,t,j,ec in v.equip_links if src and t and j==i)
+            if boost>0 and any(atk>m.card.attack-total for atk in own):
+                return 100+min(15,boost/100)
+    return 0
 
 def sweep_counts(v,code,choice=None):
     """Count actual other cards destroyed, excluding the resolving spell."""
@@ -221,12 +289,13 @@ def critical_sweep_value(code,v,choice=None):
         if not currently and surviving>after:
             equip_break=True
             break
-    tactical=lock or tax or equip_break or control_gain>own_control_loss
+    urgent=max((urgent_public_backrow(k,v,code,slot) for e,slot,k,face in records(v) if e and face),default=0)
+    tactical=lock or tax or equip_break or control_gain>own_control_loss or urgent>0
     if protected and not tactical:return -10000
-    if tactical:return 1040+min(120,15*max(0,enemy-own if storm else enemy))
+    if tactical:return 1120+min(120,15*max(0,enemy-own if storm else enemy))+urgent/10
     if storm:
-        return 830+min(30,5*(enemy-own-2)) if enemy-own>=2 else -10000
-    return 840 if enemy>=2 else -10000
+        return 1100+min(30,5*(enemy-own-2)) if enemy-own>=2 else -10000
+    return 1110 if enemy>=2 else -10000
 
 def removal_activation_value(choice,v):
     code=choice.card.code if choice.card else choice.source_code

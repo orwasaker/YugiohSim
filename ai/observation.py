@@ -124,6 +124,7 @@ class Observation:
     card_attributes: tuple[tuple[int,int], ...] = ()
     # Known composition of our own remaining Main Deck, never its order.
     own_deck_counts: tuple[tuple[int,int], ...] = ()
+    wave_motion_turns: tuple[tuple[bool,int,int], ...] = ()
 
 
 @dataclass(frozen=True)

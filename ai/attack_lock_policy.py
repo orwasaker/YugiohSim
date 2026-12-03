@@ -10,6 +10,7 @@ from ai.backrow_removal import SINGLE_DESTRUCTION, MASS_DESTRUCTION, SET_ONLY
 STEELCAGE=58775978
 GRAVITY_BIND=85742772
 MESSENGER=44656491
+LEVEL_LIMIT=3136426
 
 
 def public_locks(v):
@@ -22,10 +23,10 @@ def public_locks(v):
         for code in row:
             if code is None or code in v.disabled_floodgates:
                 continue
-            if (code in (SWORDS,STEELCAGE,MESSENGER) and r.spell_negated or
+            if (code in (SWORDS,STEELCAGE,MESSENGER,LEVEL_LIMIT) and r.spell_negated or
                     code==GRAVITY_BIND and r.trap_negated):
                 continue
-            if code==SWORDS and enemy or code in (STEELCAGE,GRAVITY_BIND,MESSENGER):
+            if code==SWORDS and enemy or code in (STEELCAGE,GRAVITY_BIND,MESSENGER,LEVEL_LIMIT):
                 locks.append((enemy,code))
     # Common public source reported by the core for every existing
     # monster. Other continuous restrictions are recognized for existing
@@ -45,7 +46,7 @@ def public_locks(v):
 
 
 def applies(code,card):
-    return code in (SWORDS,STEELCAGE) or code==GRAVITY_BIND and card.level>=4 or code==MESSENGER and card.attack>=1500
+    return code in (SWORDS,STEELCAGE) or code in (GRAVITY_BIND,LEVEL_LIMIT) and card.level>=4 or code==MESSENGER and card.attack>=1500
 
 
 def immediate_unlock(v,ranked,locks):

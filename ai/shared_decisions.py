@@ -603,7 +603,8 @@ def apply_shared_preferences(v,ranked,profile=None):
     shared_hand_preferences(v,result,profile=profile)
     # Apply the same tactical sweep score to every pilot, even rule-driven
     # pilots which bypass the older generic removal activation evaluator.
-    from ai.backrow_removal import critical_sweep_value, HEAVY_STORM, SNATCH, own_live_snatch
+    from ai.backrow_removal import (critical_sweep_value, HEAVY_STORM, SNATCH, own_live_snatch,
+                                   DUSTERS, SINGLE_DESTRUCTION, records, target_value, removal_target_value)
     for i,item in enumerate(result):
         c=item.choice
         if c.action not in ("activate","chain") or item.score<=-100000000:
@@ -613,6 +614,26 @@ def apply_shared_preferences(v,ranked,profile=None):
         value=critical_sweep_value(code,v,c)
         if value is not None:
             result[i]=_with_score(item,value if value<0 else max(item.score,value),"valuable_live_backrow_sweep")
+    for i,item in enumerate(result):
+        c=item.choice
+        code=c.card.code if c.card else c.source_code
+        if item.score<=-100000000:continue
+        if c.action in ("activate","chain") and code in SINGLE_DESTRUCTION and not card_activation_state(c,v):
+            val=max((target_value(code,e,slot,k,face,v) for e,slot,k,face in records(v)
+                     if e or not (c.origin_zone in (8,256) and c.origin_slot==slot)),default=-10000)
+            if val>=100:
+                result[i]=_with_score(item,max(item.score,1130+val/10),"remove_public_backrow_obstacle")
+        elif v.effect_code in SINGLE_DESTRUCTION:
+            val=removal_target_value(c,v)
+            if val is not None and val>=100:
+                result[i]=_with_score(item,max(item.score,1000+val),"select_public_backrow_obstacle")
+    if not v.opponent_turn and not v.battle_active:
+        bp=max((x.score for x in result if x.choice.action=="battle_phase"),default=0)
+        for i,item in enumerate(result):
+            c=item.choice
+            code=c.card.code if c.card else c.source_code
+            if c.action=="activate" and code in DUSTERS|{HEAVY_STORM} and item.score>0 and not card_activation_state(c,v):
+                result[i]=_with_score(item,max(item.score,bp+1),"sweep_before_battle")
     # A profitable sweep should resolve before a new Snatch Steal,
     # never immediately destroy the monster we have just taken.
     if not v.opponent_turn and not own_live_snatch(v):
