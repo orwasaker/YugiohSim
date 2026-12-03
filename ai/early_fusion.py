@@ -85,6 +85,8 @@ def fusion_options(v, next_turn=False, require_spell=True, extra_body_slot=None)
         for group in material_sets(s, recipe):
             slots = {i for zone, i, c in group if zone == "f"}
             hand_slots = {i for zone, i, c in group if zone == "h"}
+            from ai.consequences import unsafe_materials
+            if unsafe_materials(v,slots):continue
             if extra_body_slot is not None and extra_body_slot not in slots:
                 continue
             row = tuple(m for m in v.own if m.slot not in slots)

@@ -245,7 +245,7 @@ def invitation_lock_target(v, row=None):
     row=v.own if row is None else tuple(row)
     candidates=tuple(t for t in v.opposing if t.face_up and t.card and t.in_attack
                      and not t.cannot_attack and not t.effect_target_restricted
-                     and t.card.attack>=1500 and t.card.attack>boosted(next(
+                     and t.card.attack>=1500 and t.card.attack>=boosted(next(
                          (c for c in v.hand if c.code==INVITATION_CODE),
                          Card(INVITATION_CODE,1500,1800,5)),v).attack
                      and not any(m.card and m.face_up and m.in_attack and not m.cannot_attack
@@ -259,6 +259,15 @@ def invitation_material(v,m):
     if temporary_tribute(v,m):return True
     target=invitation_lock_target(v,tuple(n for n in v.own if n!=m))
     if target is None:return False
+    if v.normal_available and len(v.own)<5 and v.battle_available and not v.main_phase_2:
+        # A normal summon that can attack through the target preserves the
+        # material and removes the threat outright.
+        from ai.predictive import initial, battle_restricted
+        if not battle_restricted(initial(v)) and any(
+                normal_monster(h,v) and h.level<=4 and not is_flip(h,v)
+                and h.code!=KURIBOH and not(v.exodia_possible and h.code in EXODIA)
+                and beats(boosted(h,v).attack,target) for h in v.hand):
+            return False
     # Preserve the attacker that could already beat the proposed target,
     # and do not trade a strong body merely to lock a lesser one.
     if m.card and m.face_up and m.in_attack and not m.cannot_attack and m.card.attack>=target.card.attack:
@@ -280,7 +289,9 @@ def tribute_groups(c, v, row=None, defensive=False):
     threat = enemy_threat(v)
     result = []
     upper=defensive and offensive_control(v if row==v.own else replace(v,own=row))
+    from ai.consequences import unsafe_materials
     for group in combinations(row, needed):
+        if unsafe_materials(v,tuple(m.slot for m in group)):continue
         own = [m for m in group if not temporary_tribute(v,m)]
         if defensive:
             # A larger DEF number alone is not an upgrade. Do not trade a
@@ -318,15 +329,32 @@ def tribute_groups(c, v, row=None, defensive=False):
             wall = (threat > 0 and summoned.defense >= threat and summoned.defense > summoned.attack
                     and not any(m.card and m.card.defense >= summoned.defense for m in own)
                     and not any(m.card and m.card.defense >= threat for m in row if m not in group and not m.in_attack))
-            if not (wall or reaper_removal or borrowed):
+            if not (wall or reaper_removal or borrowed or not own):
                 continue
             # A normal Set is cheaper than sacrificing a permanent body
             # for no better wall. Live FLIP/control conversion is separate.
-            if wall and own and not reaper_removal and not borrowed and len(row)<5 and any(
-                normal_monster(h,v) and h.level<=4 and h.code!=KURIBOH
-                and not(v.exodia_possible and h.code in EXODIA)
-                and boosted(h,v).defense>=summoned.defense for h in v.hand):
-                continue
+            if wall and own and not reaper_removal and not borrowed and len(row)<5:
+                cheap=tuple(h for h in v.hand if normal_monster(h,v) and h.level<=4 and h.code!=KURIBOH
+                            and not(v.exodia_possible and h.code in EXODIA))
+                if any(boosted(h,v).defense>=summoned.defense for h in cheap):continue
+                # Preserve a useful attacker plus a second body, even if
+                # the cheaper blocker has less DEF. Only use this relaxed
+                # test against a single visible attack threat, with no
+                # projected loss of LP relative to the tribute wall.
+                if any(m.card and m.face_up and m.in_attack and not m.cannot_attack and m.card.attack>=1500 for m in own):
+                    threats=tuple(t for t in v.opposing if t.face_up and t.card and not t.cannot_attack)
+                    if len(threats)==1:
+                        remaining=tuple(m for m in row if m not in group)
+                        a=next(i for i in range(5) if all(m.slot!=i for m in remaining))
+                        z=next(i for i in range(5) if all(m.slot!=i for m in row))
+                        costly=replace(v,own=remaining+(Monster(a,summoned,False,False),),normal_available=False)
+                        for h in cheap:
+                            alternative=replace(v,own=row+(Monster(z,boosted(h,v),False,False),),normal_available=False)
+                            if projected_incoming(alternative)<v.life and projected_incoming(alternative)<=projected_incoming(costly):
+                                break
+                        else:
+                            alternative=None
+                        if alternative is not None:continue
         else:
             if c.code==INVITATION_CODE and len(group)==1 and invitation_material(
                     v if row==v.own else replace(v,own=row),group[0]):

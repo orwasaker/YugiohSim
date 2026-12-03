@@ -168,8 +168,10 @@ def defensive_out_for_ring(v,m):
 def soul_options(v,committed=False,stormforth=False):
     if not v.normal_available or v.opponent_turn or (v.extra_tribute_slots and not committed):
         return ()
+    from ai.consequences import unsafe_materials
     result=[]
     for target in v.opposing:
+        if unsafe_materials(v,enemy_slots=(target.slot,)):continue
         if committed and target.slot not in v.extra_tribute_slots:continue
         if not committed and not stormforth and target.effect_target_restricted:continue
         row=tuple(m for m in v.opposing if m!=target)
@@ -181,6 +183,7 @@ def soul_options(v,committed=False,stormforth=False):
                 continue
             from itertools import combinations
             for group in combinations(v.own,need-1):
+                if unsafe_materials(v,tuple(m.slot for m in group),(target.slot,)):continue
                 card=boosted(h,v)
                 if not committed and any(m.card and m.card.attack>=card.attack and m.slot not in v.stolen_slots for m in group):
                     continue
@@ -302,6 +305,24 @@ def mega_rank(m,v,enemy):
     already=any(target_enemy==enemy and slot==m.slot and code==MEGA for _,target_enemy,slot,code in v.equip_links)
     bonus=500 if m.card.code==93013676 and not m.disabled and not from_view(v).monster_negated else 0
     new=old+(0 if already else original if not enemy else -(original-original//2))+bonus
+    if not enemy and temporary_tribute(v,m):
+        # A borrowed monster is not a permanent equip investment.
+        # Allow a concrete win, or an attack improvement when there is
+        # already a safe, usable way to consume the borrowed monster.
+        if not v.battle_available or v.main_phase_2 or m.cannot_attack or not m.in_attack:return -10000
+        state=initial(v)
+        before=projected_battle(state,rule_trades=True)
+        after=projected_battle(equip_transition(state,MEGA,m,False),rule_trades=True)
+        if before.enemy_life>0 and after.life>0 and after.enemy_life<=0:return 1060
+        if after.life<before.life or before.enemy_life-after.enemy_life<1000:return -10000
+        if not any(a.slot==m.slot for a in after.own):return -10000
+        from ai.early_fusion import fusion_options
+        consume=bool(v.normal_available and any(h.level>4 and normal_monster(h,v) and any(
+            m in g for g in tribute_groups(h,v)) for h in v.hand))
+        if not consume and v.extra_cards:
+            consume=any(any(zone=="f" and i==m.slot for zone,i,_ in group)
+                        for _,_,group,_ in fusion_options(v))
+        return 740+abs(new-old)/100 if consume else -10000
     if v.battle_available and all(t.card for t in v.opposing):
         state=initial(v)
         before=projected_battle(state,rule_trades=True)

@@ -716,6 +716,38 @@ def apply_shared_preferences(v,ranked,profile=None):
                 result[i]=_with_score(item,min(item.score,val),"avoid_immediately_wasteful_attack")
             elif val is not None and val>=1800 and item.score>0:
                 result[i]=_with_score(item,val,"prefer_clean_winning_attack")
+    # A borrowed attacker may need to fight before it is tributed.
+    # Reserve the one Normal Summon for that follow-up, not a different
+    # permanent-body sacrifice that leaves the borrowed threat to return.
+    if v.normal_available and v.battle_available and not v.main_phase_2 and not v.opponent_turn and not v.extra_tribute_slots:
+        from ai.early_rules import temporary_tribute
+        from ai.predictive import initial, projected_battle, battle_restricted
+        borrowed={m.slot for m in v.own if temporary_tribute(v,m)}
+        bp=max((x.score for x in result if x.choice.action=="battle_phase"),default=0)
+        if borrowed and bp>0 and not battle_restricted(initial(v)):
+            battle=projected_battle(initial(v),rule_trades=True)
+            surviving=borrowed.intersection(m.slot for m in battle.own)
+            used=surviving.intersection(i for i,_ in battle.moves)
+            if used and battle.life>=v.life and (battle.enemy_life<v.opposing_life or len(battle.opp)<len(v.opposing)):
+                future=replace(v,own=battle.own,opposing=battle.opp,battle_available=False,main_phase_2=True,
+                               life=battle.life,opposing_life=battle.enemy_life)
+                options=[]
+                for x in result:
+                    c=x.choice
+                    if c.action not in ("normal_summon","set_monster") or not c.card or c.card.level<=4:continue
+                    if c.action=="normal_summon" and is_flip(c.card,v):continue
+                    if any(used.intersection(m.slot for m in g) for g in tribute_groups(c.card,future,defensive=c.action=="set_monster")):
+                        options.append(c.card.code)
+                if options:
+                    for i,item in enumerate(result):
+                        if item.choice.action not in ("normal_summon","set_monster") or item.score<=0:continue
+                        c=item.choice
+                        # Preserve a genuine immediate lethal summon, but
+                        # never spend the placement on an unrelated wall.
+                        if c.card and c.card.level>4 and c.action=="normal_summon" and item.score>=1050 and battle.enemy_life>0:
+                            groups=tribute_groups(c.card,v)
+                            if groups and borrowed.intersection(m.slot for m in groups[0]):continue
+                        result[i]=_with_score(item,min(item.score,bp-.01),"reserve_normal_for_borrowed_tribute")
     # Prefer the useful recruiter to an equal-ATK Hat when its discard
     # effect is unavailable; do not override a real tactical score gap.
     if not v.opposing_hand_count:
@@ -730,4 +762,30 @@ def apply_shared_preferences(v,ranked,profile=None):
     for i,item in enumerate(result):
         if item.choice.action=="discard" and item.choice.slot is not None and 0<=item.choice.slot<len(v.hand):
             result[i]=_with_score(item,-discard_cost((item.choice.slot,),v),"protect_major_discard_resources")
+    # Final voluntary safety veto, after all tactical and plan bonuses.
+    from ai.consequences import wipe_damage, target_is_unsafe, unsafe_materials
+    from ai.backrow_removal import SINGLE_DESTRUCTION, records, target_value
+    from ai.kaiba_blueeyes import SOUL, soul_options, RINGS
+    from ai.early_rules import VOLUNTARY
+    optional=any(x.choice.action in VOLUNTARY for x in result)
+    for i,item in enumerate(result):
+        c=item.choice
+        code=c.card.code if c.card else c.source_code
+        unsafe=False
+        if optional and c.action in ("activate","chain"):
+            unsafe=wipe_damage(code,v)>=v.life
+            if code==SOUL and not soul_options(v):unsafe=True
+            if code in SINGLE_DESTRUCTION and not unsafe:
+                candidates=[target_value(code,e,slot,k,face,v) for e,slot,k,face in records(v)
+                            if e or not (c.origin_zone in (8,256) and c.origin_slot==slot)]
+                if candidates and max(candidates)<=-10000:unsafe=True
+            if code in RINGS and not unsafe:
+                from ai.kaiba_blueeyes import ring_rank
+                unsafe=not any(ring_rank(m,v,code)>0 and not unsafe_materials(v,enemy_slots=(m.slot,)) for m in v.opposing)
+        if c.action in ("effect_target","select_toggle","select_card") and target_is_unsafe(v,c):unsafe=True
+        if c.action in ("normal_summon","set_monster") and c.card and c.card.level>4 and not v.extra_tribute_slots:
+            from itertools import combinations
+            groups=tuple(combinations(v.own,2 if c.card.level>=7 else 1))
+            if groups and all(unsafe_materials(v,tuple(m.slot for m in g)) for g in groups):unsafe=True
+        if unsafe:result[i]=_with_score(item,min(item.score,-10000000),"avoid_known_lethal_consequence")
     return result

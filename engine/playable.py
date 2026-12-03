@@ -2070,15 +2070,22 @@ class PlayableDuel:
                 # bonuses, but never alter the native candidate list.
                 ranked = apply_shared_preferences(view, ranked, profile=self.ai_profiles[player])
             tribute_priority = None
-            if self.is_ai(player) and self.pending_tribute and view.extra_tribute_slots:
-                # The native candidates, not board counts, decide what can actually
-                # be released. Prefer a legal group consuming the granted target.
+            if self.is_ai(player) and self.pending_tribute and (view.extra_tribute_slots or view.stolen_slots or view.life<=2500):
+                # Native legal groups are authoritative. Safety comes before
+                # the saved plan and before the preference for enemy bodies.
+                from ai.consequences import unsafe_materials
                 def tribute_priority(option):
                     raw = actions[option.choice.index]
                     targets = raw.targets or ((raw.target,) if raw.target else ())
-                    return int(option.choice.action in ("tribute", "tribute_group")
-                               and any(t[0] == 1-player and t[1] == LOCATION_MZONE
-                                       and t[2] in view.extra_tribute_slots for t in targets))
+                    own=tuple(t[2] for t in targets if t[0]==player and t[1]==LOCATION_MZONE)
+                    enemy=tuple(t[2] for t in targets if t[0]==1-player and t[1]==LOCATION_MZONE)
+                    if option.choice.action not in ("tribute","tribute_group"):return (1,0,0)
+                    old_own=tuple(t[2] for t in self.summon_tribute_picks if t[0]==player and t[1]==LOCATION_MZONE)
+                    old_enemy=tuple(t[2] for t in self.summon_tribute_picks if t[0]==1-player and t[1]==LOCATION_MZONE)
+                    safe=not unsafe_materials(view,set(own+old_own),set(enemy+old_enemy))
+                    external=sum(i in view.extra_tribute_slots for i in enemy)
+                    temporary=sum(i in view.stolen_slots and i not in view.equipped_control_slots for i in own)
+                    return (int(safe),external,temporary)
                 best = max(ranked, key=lambda option: (tribute_priority(option), option.score, -(option.choice.slot or 0))).choice
             else:
                 best = max(ranked, key=lambda option: (option.score, -(option.choice.slot or 0))).choice

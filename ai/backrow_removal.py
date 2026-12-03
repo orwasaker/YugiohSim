@@ -53,6 +53,7 @@ def worthwhile_opposing_backrow(v):
 
 def target_value(removal,opposing,slot,code,face,v):
     if removal in SET_ONLY and face:return -10000
+    if opposing and face and code==65169794 and v.life<=500:return -10000
     if removal in FACEUP_ONLY and not face:return -10000
     if face and spent_chain_card(code,opposing,slot,v):return -10000
     if face and opposing and code is not None:
@@ -193,6 +194,8 @@ def critical_sweep_value(code,v,choice=None):
     """
     if code not in DUSTERS|{HEAVY_STORM}:
         return None
+    from ai.consequences import wipe_damage
+    if wipe_damage(code,v)>=v.life:return -10000
     r=from_view(v)
     if r.spell_negated or r.spell_prohibited:
         return -10000
