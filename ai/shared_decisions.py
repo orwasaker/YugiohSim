@@ -767,6 +767,8 @@ def apply_shared_preferences(v,ranked,profile=None):
     for i,item in enumerate(result):
         if item.choice.action=="discard" and item.choice.slot is not None and 0<=item.choice.slot<len(v.hand):
             result[i]=_with_score(item,-discard_cost((item.choice.slot,),v),"protect_major_discard_resources")
+    from ai.kaiba_position import shared_position_preferences
+    shared_position_preferences(v,result)
     # Final voluntary safety veto, after all tactical and plan bonuses.
     from ai.consequences import wipe_damage, target_is_unsafe, unsafe_materials
     from ai.backrow_removal import SINGLE_DESTRUCTION, records, target_value

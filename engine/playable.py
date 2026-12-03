@@ -2178,6 +2178,23 @@ class PlayableDuel:
             slots=tuple(sorted(range(len(raw.targets)),
                          key=lambda i:hand_target_rank(revealed[i],view,tuple(c for c in revealed if c),view.effect_code),
                          reverse=True)[:lo])
+        if raw.label == "select_group" and view.effect_code in (25880422,79759861,56830749) and raw.targets and all(t[1]==LOCATION_MZONE for t in raw.targets):
+            from ai.kaiba_position import block_target_rank, doomed_target_rank, share_material_rank, SHARE_PAIN
+            from ai.early_rules import material_cost
+            from ai.consequences import unsafe_materials
+            lo,hi=raw.selection_bounds
+            own={m.slot:m for m in view.own}
+            opposing={m.slot:m for m in view.opposing}
+            def position_rank(i):
+                seat,_,slot=raw.targets[i]
+                if view.effect_code==SHARE_PAIN:
+                    m=own.get(slot) if seat==player else None
+                    if m is None or unsafe_materials(view,(slot,)):return -10000000
+                    rank=share_material_rank(view,m) if not view.opponent_turn else -material_cost(m,view)
+                    return rank if rank>-10000 else -material_cost(m,view)-1000
+                m=opposing.get(slot) if seat!=player else None
+                return block_target_rank(view,m) if view.effect_code==25880422 else doomed_target_rank(view,m)
+            slots=tuple(sorted(range(len(raw.targets)),key=position_rank,reverse=True)[:lo])
         if raw.label == "select_group" and view.effect_code==54912977 and raw.targets and all(t[:2]==(1-player,LOCATION_MZONE) for t in raw.targets):
             from ai.kaiba_original import redirect_rank
             lo,hi=raw.selection_bounds
