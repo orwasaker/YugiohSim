@@ -127,6 +127,10 @@ class Observation:
     wave_motion_turns: tuple[tuple[bool,int,int], ...] = ()
     # Public placement age, no hidden opposing card identities.
     opposing_newly_set_backrow_slots: tuple[int, ...] = ()
+    # Public chain commitments, relative to the observing player.
+    end_phase: bool = False
+    reserved_backrow_targets: tuple[tuple[bool,int], ...] = ()
+    threatened_own_backrow_slots: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)

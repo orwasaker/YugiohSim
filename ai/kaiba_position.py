@@ -65,7 +65,7 @@ def block_target_rank(v,target):
     if target.card.defense>=target.card.attack:return -10000
     value=-10000
     # Develop the attacker first, then reconsider the spell.
-    for state in (next(attack_preparations(v)),):
+    for state in (initial(v),):
         if not any(a.card and a.face_up and a.in_attack and not a.cannot_attack
                    and a.card.attack<=target.card.attack and beats(a.card.attack,turned,a.slot)
                    for a in state.own):continue
@@ -76,6 +76,17 @@ def block_target_rank(v,target):
         if after.life<=0 or any(m.slot==target.slot for m in after.opp):continue
         if before.enemy_life<=0:continue
         if after.enemy_life<=0:return 1080
+        # Do not open a sound defensive position merely to remove one
+        # attacker. Compare the public counterattack after both lines.
+        from ai.predictive import battle_rollout, ready_slots
+        def reply(outcome):
+            enemies=tuple(replace(m,in_attack=True) if not m.cannot_change_position else m
+                          for m in outcome.opp if m.card and m.face_up)
+            defenders=tuple(m for m in outcome.own if not temporary_tribute(v,m))
+            return battle_rollout(enemies,defenders,outcome.enemy_life,outcome.life,ready_slots(enemies))
+        old_reply,new_reply=reply(before),reply(after)
+        if new_reply.enemy_life<old_reply.enemy_life or len(new_reply.opp)<len(old_reply.opp):
+            continue
         if battle_reward(after,v.life,v.opposing_life)>battle_reward(before,v.life,v.opposing_life)+.5:
             value=max(value,740+target.card.attack/100)
     return value

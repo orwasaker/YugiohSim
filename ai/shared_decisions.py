@@ -866,6 +866,18 @@ def apply_shared_preferences(v,ranked,profile=None):
     _avoid_topdeck_equips(v,result)
     _preserve_tribute_resources(v,result)
     _strongest_lethal_removal(v,result)
+    from ai.backrow_removal import quick_removal_priority, QUICK_REMOVAL
+    for i,item in enumerate(result):
+        c=item.choice
+        code=c.card.code if c.card else c.source_code
+        if c.action in ("yes","no") and (c.source_code==40619825 or v.effect_code==40619825):
+            result[i]=_with_score(item,1000 if c.action=="no" else -10000000,"decline_axe_grave_recycle")
+        elif c.action in ("activate","chain") and code==40619825 and c.origin_zone==16 and any(x.choice.action=="pass_chain" for x in result):
+            result[i]=_with_score(item,-10000000,"decline_axe_grave_recycle")
+        elif c.action in ("activate","chain") and code in QUICK_REMOVAL and item.score>-100000000:
+            val=quick_removal_priority(c,v)
+            if card_activation_state(c,v):val=-10000
+            result[i]=_with_score(item,val,"quick_removal_end_phase_or_threatened")
     # Final voluntary safety veto, after all tactical and plan bonuses.
     from ai.consequences import wipe_damage, target_is_unsafe, unsafe_materials
     from ai.backrow_removal import SINGLE_DESTRUCTION, records, target_value

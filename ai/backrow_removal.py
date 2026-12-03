@@ -52,6 +52,7 @@ def worthwhile_opposing_backrow(v):
                for enemy,slot,code,face in records(v))
 
 def target_value(removal,opposing,slot,code,face,v):
+    if (opposing,slot) in v.reserved_backrow_targets:return -10000
     if removal in SET_ONLY and face:return -10000
     if opposing and face and code==65169794 and v.life<=500:return -10000
     if removal in FACEUP_ONLY and not face:return -10000
@@ -323,6 +324,27 @@ def critical_sweep_value(code,v,choice=None):
     if storm:
         return 1100+min(30,5*(enemy-own-2)) if enemy-own>=2 else -10000
     return 1110 if enemy>=2 else -10000
+
+QUICK_REMOVAL={5318639,60082869}
+
+def quick_removal_priority(choice,v):
+    """Use a threatened removal now; otherwise snipe sets at enemy EP."""
+    code=choice.card.code if choice.card else choice.source_code
+    if code not in QUICK_REMOVAL:return None
+    vals=[target_value(code,e,slot,k,face,v) for e,slot,k,face in records(v)
+          if e or not (choice.origin_zone in (SZONE,FZONE) and choice.origin_slot==slot)]
+    best=max(vals,default=-10000)
+    if best<=0:return -10000
+    threatened=choice.origin_zone in (SZONE,FZONE) and (
+        choice.origin_slot in v.threatened_own_backrow_slots or
+        any(enemy and k in MASS_DESTRUCTION for enemy,_,_,k in v.chain_sources))
+    if threatened:return 1190+best/100
+    if best>=100:return 1130+best/10
+    if v.opponent_turn and v.end_phase and any(
+            e and not face and slot in v.opposing_newly_set_backrow_slots and
+            target_value(code,e,slot,k,face,v)>0 for e,slot,k,face in records(v)):
+        return 950+best/10
+    return -10000
 
 def removal_activation_value(choice,v):
     code=choice.card.code if choice.card else choice.source_code

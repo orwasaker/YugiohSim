@@ -325,6 +325,8 @@ class PlayableDuel:
         self.ai_pronged_plans = {}
         self.ai_pronged_selecting = None
         self.ai_removal_targets = set()
+        self.ai_backrow_commitments = {}
+        self.ai_backrow_pending = None
         # Known pieces taken out of an AI's own hand by control/exchange.
         self.ai_exodia_transferred = (set(),set())
         self.chain_presented = False
@@ -832,6 +834,10 @@ class PlayableDuel:
                 self.ai_relinquished_used.add((player,slot))
             chain_id, = unpack_from("<I", body, 28)
             self.chain_origins[chain_id] = (player, location, slot)
+            pending=self.ai_backrow_pending
+            if pending is not None and pending[:2]==(player,code):
+                self.ai_backrow_commitments[chain_id]=pending[2]
+                self.ai_backrow_pending=None
             if code in (61740673,51452091,58921041,82732705) and location==LOCATION_SZONE:
                 self.ai_pending_gate_links[chain_id]=(player,slot,code)
             if location == LOCATION_SZONE:
@@ -911,8 +917,10 @@ class PlayableDuel:
             if origin is not None and body[0] not in self.negated_chains:
                 self.visual_events.append({"type": "chain_negate", **origin})
             self.negated_chains.add(body[0])
+            self.ai_backrow_commitments.pop(body[0],None)
         elif kind == CHAIN_SOLVED:
             self.ai_pending_gate_links.pop(body[0],None)
+            self.ai_backrow_commitments.pop(body[0],None)
             if body[0] not in self.negated_chains:
                 link=self.chain_visual_links.get(body[0],{})
                 seat,code=link.get("player"),link.get("code")
@@ -966,6 +974,8 @@ class PlayableDuel:
             self.ai_pronged_plans.clear()
             self.ai_pronged_selecting = None
             self.ai_removal_targets.clear()
+            self.ai_backrow_commitments.clear()
+            self.ai_backrow_pending=None
             self.crush_initial_links.clear()
             self.resolving_chain = False
             self.effect_resolution += 1
@@ -1115,6 +1125,10 @@ class PlayableDuel:
                     self.ai_wave_motion_turns.pop((old_player,slot),None)
                     self.spells[old_player].pop(slot, None)
                     self.backrow_set_turn.pop((old_player, slot), None)
+                    for targets in self.ai_backrow_commitments.values():
+                        targets.discard((old_player,slot))
+                    if self.ai_backrow_pending is not None:
+                        self.ai_backrow_pending[2].discard((old_player,slot))
             if old_location == LOCATION_MZONE:
                 self.presentation_stats.pop((old_player, slot), None)
                 self.presentation_base_stats.pop((old_player, slot), None)
@@ -1906,6 +1920,12 @@ class PlayableDuel:
                 view = replace(view,
                                exodia_possible=self.ai_profiles[player] == EXODIA_PROFILE and not bool(EXODIA & lost_pieces),
                                reserved_removal_slots=tuple(sorted(slot for seat,slot in self.ai_removal_targets if seat == player)),
+                               end_phase=self.phase[0]=="end",
+                               reserved_backrow_targets=tuple(sorted({(seat!=player,slot) for targets in self.ai_backrow_commitments.values()
+                                   for seat,slot in targets})),
+                               threatened_own_backrow_slots=tuple(sorted({slot for cid,targets in self.ai_backrow_commitments.items()
+                                   if self.chain_visual_links.get(cid,{}).get("player")!=player
+                                   for seat,slot in targets if seat==player})),
                                pronged_reserved_own=tuple(sorted({slot for entry in commitments for slot in entry[0]})),
                                pronged_reserved_enemy=tuple(sorted({slot for entry in commitments for slot in entry[1]})),
                                pronged_unconfirmed=any(len(entry[0]) != 2 or len(entry[1]) != 1 for entry in commitments),
@@ -2396,6 +2416,8 @@ class PlayableDuel:
         response = action_response(raw, choice.slots if self.is_ai(player) else slots)
         if choice.action in ("activate", "chain"):
             self.activating_code = raw.code
+            from ai.backrow_removal import SINGLE_DESTRUCTION
+            self.ai_backrow_pending=(player,raw.code,set()) if raw.code in SINGLE_DESTRUCTION else None
             if raw.code == TWO_PRONGED and raw.origin and self.is_ai(player):
                 key = (player, raw.origin[2])
                 self.ai_pronged_commitments[key] = (set(), set())
@@ -2423,6 +2445,25 @@ class PlayableDuel:
                                        "count": len(raw.order_cards)})
         if choice.action in ("coin_heads", "coin_tails"):
             self.coin_calls[player] = int(choice.action == "coin_heads")
+        if choice.action in ("effect_target","select_toggle","select_card","select_group","effect_group") and not self.fusion_material_prompt:
+            from ai.backrow_removal import SINGLE_DESTRUCTION
+            source=self.activating_code or self.resolving_code
+            if source in SINGLE_DESTRUCTION:
+                if choice.action=="select_group":
+                    selected=choice.slots if self.is_ai(player) else (slots or ())
+                    locs=tuple(raw.targets[i] for i in selected)
+                else:
+                    locs=raw.targets or ((raw.target,) if raw.target else ())
+                targets={(seat,slot) for seat,zone,slot in locs if zone in (LOCATION_SZONE,256)}
+                if targets:
+                    pending=self.ai_backrow_pending
+                    if pending is not None and pending[:2]==(player,source):
+                        pending[2].update(targets)
+                    else:
+                        link=next((cid for cid,info in reversed(tuple(self.chain_visual_links.items()))
+                                   if info.get("player")==player and info.get("code")==source),None)
+                        if link is not None:self.ai_backrow_commitments.setdefault(link,set()).update(targets)
+                        else:self.ai_backrow_pending=(player,source,targets)
         if choice.action in TARGET_ACTIONS or (choice.action == "select_toggle" and not self.fusion_material_prompt):
             locations = raw.targets or (raw.target,)
             if self.is_ai(player) and self.ai_profiles[player] in RULE_PILOTS and (
