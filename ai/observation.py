@@ -125,6 +125,8 @@ class Observation:
     # Known composition of our own remaining Main Deck, never its order.
     own_deck_counts: tuple[tuple[int,int], ...] = ()
     wave_motion_turns: tuple[tuple[bool,int,int], ...] = ()
+    # Public placement age, no hidden opposing card identities.
+    opposing_newly_set_backrow_slots: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)

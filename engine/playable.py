@@ -1917,7 +1917,9 @@ class PlayableDuel:
                                disabled_floodgates=disabled,
                                set_spell_codes=tuple(code for _,code in set_spells),
                                ready_set_spells=ready_spells,
-                               newly_set_backrow_slots=tuple(slot for slot,code in set_spells
+                               opposing_newly_set_backrow_slots=tuple(sorted(slot for slot,(_,face) in self.spells[1-player].items()
+                                    if not face and self.backrow_set_turn.get((1-player,slot))==self.state.turn)),
+                                newly_set_backrow_slots=tuple(slot for slot,code in set_spells
                                                            if self.backrow_set_turn.get((player,slot))==self.state.turn), own_grave=tuple(self.state.graves[player]),
                                opposing_grave=tuple(self.state.graves[1-player]),
                                own_backrow=tuple(code for code, _ in self.spells[player].values()),

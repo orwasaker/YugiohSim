@@ -74,7 +74,12 @@ def target_value(removal,opposing,slot,code,face,v):
         # Own cards are not ordinary removal targets. An obstructing gate
         # can be an exception, evaluated above.
         return -10000
-    if not face:return 40
+    if not face:
+        # Newly set opposing cards before older sets; identical unknown
+        # sets use the native slot order, not their concealed identities.
+        if removal in (5318639,60082869) and slot in v.opposing_newly_set_backrow_slots:
+            return 75-slot*.01
+        return 40-slot*.01
     if code is None:return 35
     if code==72302403 and v.battle_available and any(m.in_attack and m.card and not m.cannot_attack for m in v.own):
         return 90
@@ -158,6 +163,18 @@ def urgent_equip_target(code,v):
             total=sum(EQUIPS.get(ec,0) for src,t,j,ec in v.equip_links if src and t and j==i)
             if boost>0 and any(atk>m.card.attack-total for atk in own):
                 return 100+min(15,boost/100)
+            # Even without an attacker, remove a genuine offensive boost.
+            # Do not require that one MST makes the enemy beatable.
+            if boost>=500 and not m.cannot_attack and m.card.attack>=1900:
+                from dataclasses import replace
+                from ai.early_rules import projected_incoming
+                weakened=replace(m,card=replace(m.card,attack=max(0,m.card.attack-boost)))
+                future=replace(v,opposing=tuple(weakened if t.slot==i else t for t in v.opposing))
+                before=projected_incoming(v)
+                after=projected_incoming(future)
+                if before>=v.life>after:return 160+min(30,boost/100)
+                if before-after>=500 or m.card.attack>max(own,default=0):
+                    return 100+min(25,boost/100)
     return 0
 
 def sweep_counts(v,code,choice=None):

@@ -20,6 +20,7 @@ AXE=40619825
 NUZZLER=99597615
 UPSTART=70368879
 TARGETS={"effect_target","select_toggle","select_card","equip_target","search_card","special_summon"}
+TOPDECK_EQUIPS={98495314,64047146}
 
 def usable_equips(v):
     """Known hand spells that fit in a free S/T zone; ready sets use theirs."""
@@ -37,7 +38,8 @@ def usable_equips(v):
     # Rank by the actual contribution, not the printed name. A duplicate
     # Megamorph does not double original ATK twice.
     def key(code):
-        return EQUIPS[code] if code!=MEGA else 1550 if v.life<v.opposing_life else 0 if v.life==v.opposing_life else -775
+        boost=EQUIPS[code] if code!=MEGA else 1550 if v.life<v.opposing_life else 0 if v.life==v.opposing_life else -775
+        return (code not in TOPDECK_EQUIPS,boost)
     if v.life>=v.opposing_life:
         ready=tuple(code for code in ready if code!=MEGA)
         hand=tuple(code for code in hand if code!=MEGA)
@@ -73,7 +75,7 @@ def best_combo(v,card,threshold=None,*,codes=None,disabled=False,existing=()):
             if threshold is not None and attack>threshold:
                 winning.append((n,attack,group))
         if winning:
-            n,atk,group=min(winning,key=lambda x:(x[0],x[1],x[2]))
+            n,atk,group=min(winning,key=lambda x:(x[0],sum(k in TOPDECK_EQUIPS for k in x[2]),x[1],x[2]))
             return atk,group
     return best
 

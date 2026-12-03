@@ -7,7 +7,7 @@ from dataclasses import replace
 from ai.early_rules import (BUG, HANE_HANE, TWO_PRONGED, boosted, beats, is_flip,
                             enemy_threat, EXODIA, KURIBOH, normal_monster, RAIGEKI,
                             conserve_raigeki_mp2, doomed_pronged_slots, doomed_pronged_targets)
-from ai.floodgates import card_activation_state
+from ai.floodgates import card_activation_state, from_view
 
 # Explicit single-monster destruction/bounce effects. No generic equip,
 # tribute, search, or attack-target selection is affected.
@@ -623,10 +623,19 @@ def apply_shared_preferences(v,ranked,profile=None):
                      if e or not (c.origin_zone in (8,256) and c.origin_slot==slot)),default=-10000)
             if val>=100:
                 result[i]=_with_score(item,max(item.score,1130+val/10),"remove_public_backrow_obstacle")
+            elif code in (5318639,60082869) and v.opponent_turn and val>=70:
+                result[i]=_with_score(item,max(item.score,950+val/10),"destroy_fresh_opposing_set")
+            elif val<=0:
+                result[i]=_with_score(item,-10000,"no_meaningful_backrow_target")
+        elif c.action=="set_spell_trap" and code in (5318639,60082869):
+            r=from_view(v)
+            blocked=(r.spell_negated or r.spell_prohibited) if code==5318639 else (r.trap_negated or r.trap_prohibited)
+            if not blocked:
+                result[i]=_with_score(item,max(item.score,70),"prepare_quick_backrow_removal")
         elif v.effect_code in SINGLE_DESTRUCTION:
             val=removal_target_value(c,v)
-            if val is not None and val>=100:
-                result[i]=_with_score(item,max(item.score,1000+val),"select_public_backrow_obstacle")
+            if val is not None:
+                result[i]=_with_score(item,1000+val if val>0 else val,"select_actual_backrow_target")
     if not v.opponent_turn and not v.battle_active:
         bp=max((x.score for x in result if x.choice.action=="battle_phase"),default=0)
         for i,item in enumerate(result):
