@@ -4,11 +4,11 @@ from dataclasses import replace
 from itertools import combinations
 from ai.observation import Card, Monster
 from ai.early_rules import (boosted, beats, battle_out, enemy_threat, target_stat,
-    is_flip, normal_monster, hand_card_value, VOLUNTARY, KURIBOH, EXODIA)
+    is_flip, normal_monster, hand_card_value, VOLUNTARY, KURIBOH, EXODIA, has_out, spell_ready)
 from ai.floodgates import from_view, card_activation_state
 from ai.decks.beatdown import ScoredChoice
 from ai.predictive import (EQUIPS, initial, projected_battle, equip_transition,
-    battle_restricted, change_life)
+    battle_restricted, change_life, battle_choice_values)
 from ai.kaiba_blueeyes import JAR, MEGA, REBIRTH, jar_on, search_rank, revival_rank
 from ai.kaiba_dragon import equip_rank
 
@@ -38,6 +38,9 @@ def usable_equips(v):
     # Megamorph does not double original ATK twice.
     def key(code):
         return EQUIPS[code] if code!=MEGA else 1550 if v.life<v.opposing_life else 0 if v.life==v.opposing_life else -775
+    if v.life>=v.opposing_life:
+        ready=tuple(code for code in ready if code!=MEGA)
+        hand=tuple(code for code in hand if code!=MEGA)
     return ready+tuple(sorted(hand,key=key,reverse=True)[:free])
 
 def equip_boost(v,card,code,*,disabled=False,existing=()):
@@ -92,7 +95,10 @@ def witch_rank(v,card):
     hand_candidates=tuple(c for c in v.hand if c.level<=4 and normal_monster(c,v)
                           and not is_flip(c,v) and c.code!=KURIBOH)
     # Known hand monsters and their actually usable equips count as outs.
-    current_out=any(can_answer(v,c) for c in hand_candidates)
+    current_out=(any(can_answer(v,c) for c in hand_candidates) or
+                 bool(targets and all(has_out(v,m) for m in targets)) or
+                 bool(targets and spell_ready(45986603,v,v.opponent_turn) and len(v.own)<5
+                      and any(not m.effect_target_restricted for m in targets)))
     maha=Card(MAHA,1550,1400,4)
     vorse=Card(VORSE,1900,1200,4)
     if targets and not current_out:
@@ -102,9 +108,9 @@ def witch_rank(v,card):
             if card.code==JAR and jar_on(v):
                 return 3000
     if card.code==MAHA:
-        return 2200 if codes and (not targets or can_answer(v,card)) else 100
+        return 2200 if codes and (current_out or not targets or can_answer(v,card)) else 100
     if card.code==VORSE:
-        return 2300 if (not codes or targets and not can_answer(v,maha)) else 1800
+        return 2300 if (not codes or targets and not current_out and not can_answer(v,maha)) else 1800
     return search_rank(card,v)
 
 def combo_preferences(v,m,code):
@@ -161,6 +167,39 @@ def metal_rank(v,m):
             return 1060
     return -10000
 
+def ready_metal_battle(v,result):
+    """Consider an already set, usable Metalmorph before declaring an attack.
+    The actual chain still follows the native legal activation window."""
+    r=from_view(v)
+    if v.opponent_turn or r.trap_negated or r.trap_prohibited:
+        return
+    code=next((k for k in v.ready_trap_codes if k in METAL),None)
+    if code is None or not any(i.choice.action in ("attack","attack_target","battle_phase") for i in result):
+        return
+    choices=tuple(i.choice for i in result)
+    for m in v.own:
+        if not m.card or not m.face_up or not m.in_attack or m.cannot_attack or m.effect_target_restricted:
+            continue
+        if not any(t.card and t.face_up and not beats(m.card.attack,t,m.slot) and
+                   beats(m.card.attack+300+(500 if m.card.code==MAHA and not m.disabled and not r.monster_negated else 0)+t.card.attack//2,t,m.slot)
+                   for t in v.opposing):
+            continue
+        bonus=500 if m.card.code==MAHA and not m.disabled and not r.monster_negated else 0
+        changed=replace(m,card=replace(m.card,attack=m.card.attack+300+bonus,defense=m.card.defense+300))
+        vv=replace(v,own=tuple(changed if x==m else x for x in v.own),
+                   equip_links=v.equip_links+((False,False,m.slot,code),))
+        values=battle_choice_values(vv,choices,rule_trades=True)
+        for i,item in enumerate(result):
+            c=item.choice
+            relevant=(c.action=="battle_phase" or c.action=="attack" and c.slot==m.slot or
+                      c.action=="attack_target" and v.attacking and v.attacking.slot==m.slot)
+            val=values.get(c.index,-10000)
+            if relevant and val>0:
+                score=110+min(35,val) if c.action=="battle_phase" else val
+                if score>item.score:
+                    result[i]=ScoredChoice(c,{"prepare_attack_with_ready_metalmorph":score})
+
+
 def shared_equip_preferences(v,result,profile=None):
     voluntary=any(i.choice.action in VOLUNTARY for i in result)
     # Native equip choices may no longer list the spell in hand during
@@ -174,10 +213,10 @@ def shared_equip_preferences(v,result,profile=None):
             continue
         if profile=="kaiba_equip" and v.effect_code==WITCH and a in TARGETS and c.card and not c.opposing_target and c.target_zone==1:
             value=witch_rank(v,c.card)
-        elif a=="activate" and code in EQUIPS and code!=MEGA and voluntary and not v.opponent_turn and not card_activation_state(c,v):
+        elif a=="activate" and code in EQUIPS and voluntary and not v.opponent_turn and not card_activation_state(c,v) and (code!=MEGA or v.life<v.opposing_life):
             val=max((combo_preferences(v,m,code) for m in v.own),default=-10000)
             if val>0:value=max(item.score,val)
-        elif a in TARGETS and v.effect_code in EQUIPS and v.effect_code!=MEGA and c.target_zone==4 and not c.opposing_target:
+        elif a in TARGETS and v.effect_code in EQUIPS and c.target_zone==4 and not c.opposing_target and (v.effect_code!=MEGA or v.life<v.opposing_life):
             m=next((m for m in v.own if m.slot==c.slot),None)
             # If activation removed the spell from hand, use a temporary
             # ready-set entry without requiring another backrow slot.
@@ -207,6 +246,9 @@ def shared_equip_preferences(v,result,profile=None):
             value=1000 if (a=="yes")==bool(useful) else -10000
         if value is not None:
             result[i]=ScoredChoice(c,{"shared_equip_tactics":value})
+
+    ready_metal_battle(v,result)
+
 
 def score_choices(v,choices,plan_intents=None):
     from ai.kaiba_dragon import score_choices as inherited
