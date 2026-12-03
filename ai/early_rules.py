@@ -410,6 +410,79 @@ def hand_card_value(c, v):
     return value
 
 
+
+MORPHING_JAR = 33508719
+
+def morphing_jar_priority(v, *, mill=False, slot=None, hand=None):
+    """Voluntary Flip Summon priority, on the rule-pilot action scale.
+
+    Evaluate the board independently of hand sizes. The Jar itself is
+    excluded from the control estimate; its weak body is not an advantage.
+    No unrevealed enemy identities are needed.
+    """
+    if from_view(v).monster_negated or v.deck_count < 5:
+        return -10000
+    if v.opposing_deck_count < 5:
+        return 20000
+    if v.deck_count == 5:
+        return -10000
+    if v.opposing_deck_count == 5:
+        return 1500
+
+    hand = v.hand if hand is None else tuple(hand)
+    ours = tuple(m for m in v.own if not (
+        m.card and m.card.code == MORPHING_JAR and not m.face_up
+        and (slot is None or m.slot == slot)))
+    theirs = v.opposing
+    from ai.evaluation import board_value
+
+    def strongest(row):
+        return max((m.card.attack for m in row if m.card and m.face_up
+                    and not m.cannot_attack
+                    and (m.in_attack or not m.cannot_change_position)), default=0)
+
+    own_attack, enemy_attack = strongest(ours), strongest(theirs)
+    advantage = (board_value(ours) - board_value(theirs)
+                 + (own_attack - enemy_attack) / 1400
+                 + .25 * (len(v.own_backrow) - len(v.opposing_backrow)))
+    known_blocker = max((target_stat(m) or 0 for m in theirs), default=0)
+    # A publicly known route to lethal beats a speculative hand refresh.
+    if (v.battle_available and not v.opponent_turn and not theirs
+            and not v.attack_declarations_blocked and not v.opposing_battle_protected
+            and not v.opposing_backrow
+            and sum(m.card.attack for m in ours if m.card and m.face_up
+                    and m.in_attack and not m.cannot_attack and not m.cannot_direct_attack
+                    and (v.battle_ready_slots is None or m.slot in v.battle_ready_slots))
+            >= v.opposing_life):
+        return -10000
+
+    # Primarily refill OUR hand. Opponent hand size has a much smaller
+    # influence than card gain and board control.
+    count = len(hand)
+    score = 110 * (5 - count) - 80
+    score += 15 * (min(5, v.opposing_hand_count) - 2)
+    score -= sum(max(0, min(160, (hand_card_value(c, v) - 55) * 1.5))
+                 for c in hand)
+    score += max(-280, min(320, -advantage * 95))
+    ahead = (advantage >= 1.8 and own_attack > max(enemy_attack, known_blocker)
+             and not any(m.card is None for m in theirs))
+    # Do not rescue a nearly resource-less opponent while controlling the
+    # board. A mill pilot may make an exception near its alternate win.
+    mill_close = (mill and v.opposing_deck_count <= 10
+                  and v.deck_count > v.opposing_deck_count)
+    if ahead and v.opposing_hand_count <= 1 and len(v.opposing_backrow) <= 1 and not mill_close:
+        return -10000
+
+    if mill:
+        score += 90 + max(0, 20 - v.opposing_deck_count) * 22
+        score += max(0, min(60, (v.deck_count - v.opposing_deck_count) * 5))
+    if v.deck_count <= 10:
+        score -= (11 - v.deck_count) * 35
+    if score < 120:
+        return -10000
+    return min(980, 350 + score)
+
+
 def discard_cost(indices, v):
     indices = set(indices)
     lost = [c for i, c in enumerate(v.hand) if i in indices]
