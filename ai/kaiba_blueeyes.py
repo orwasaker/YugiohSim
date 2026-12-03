@@ -186,25 +186,81 @@ def soul_options(v):
                 result.append((card.attack/100+(target_stat(target) or 1000)/100-sum(max(0,material_cost(m,v)) for m in group)/5,target,h,group))
     return tuple(sorted(result,key=lambda x:x[0],reverse=True))
 
+def snatch_tribute_value(v, target, board):
+    """Only spend permanent control on a concrete, worthwhile tribute now.
+
+    The victim has already been removed from the projected opposing row.
+    A cheap tribute monster does not justify using Snatch Steal by itself.
+    """
+    if not v.normal_available or v.opponent_turn:
+        return -10000
+    borrowed=next(m for m in board.own if m.slot not in {n.slot for n in v.own})
+    baseline=projected_battle(initial(v),rule_trades=True) if v.battle_available and not v.main_phase_2 else None
+    best=-10000
+    for card in v.hand:
+        if not normal_monster(card,v) or card.level<=4 or is_flip(card,v):
+            continue
+        new=boosted(card,v)
+        for group in tribute_groups(card,board):
+            if borrowed not in group:
+                continue
+            paid=tuple(m for m in group if m!=borrowed and m.slot not in v.stolen_slots)
+            spent=sum(m.card.attack for m in paid if m.card and m.face_up and m.in_attack and not m.cannot_attack)
+            remaining=tuple(m for m in board.own if m not in group)
+            future=replace(board,own=remaining+(Monster(borrowed.slot,new,True,True),),
+                           stolen_slots=tuple(slot for slot in board.stolen_slots if slot not in {m.slot for m in group}),
+                           normal_available=False)
+            # Even a small tribute is defensible for a concrete game-ending
+            # or major battle swing, never just hypothetical next-turn ATK.
+            if baseline is not None and all(m.card for m in v.opposing):
+                after=projected_battle(initial(future),rule_trades=True)
+                if after.enemy_life<=0<baseline.enemy_life:
+                    best=max(best,1200)
+                if after.life>=baseline.life and baseline.enemy_life-after.enemy_life>=2000 and len(after.own)>=len(baseline.own):
+                    best=max(best,850+new.attack/100)
+            if card.attack<2000:
+                continue
+            hard_target=not battle_out(v,target)
+            breaks_remaining=any(beats(new.attack,t) and not battle_out(v,t,include_hand=False) for t in board.opposing)
+            # A sizable net upgrade that preserves the existing attackers,
+            # or a boss that answers another real threat.
+            if new.attack-spent>=2000 and (hard_target or new.attack-spent>=2400 or breaks_remaining):
+                best=max(best,740+new.attack/100)
+    return best
+
+
 def snatch_rank(m,v):
     if not m or not m.face_up or not m.card or m.effect_target_restricted or len(v.own)>=5:
         return -10000
-    from ai.early_fusion import supplied_fusion
-    fusion=supplied_fusion(v,m.card,borrowed=True,source_slot=m.slot) if v.extra_cards else ()
-    tribute=tribute_followup(v,m.card,borrowed=True)
-    # Permanent control is valuable even when we could win that battle.
-    # Always prefer the strongest available boss, not a weaker tribute body.
+    # Strong monsters are valuable permanent resources, even when our
+    # own board could defeat them by battle.
     if m.card.attack>1900:
         return 950+m.card.attack/100
-    from ai.decks.yugi_set1 import control_rank
-    tactical=control_rank(m,v)
-    if tactical>=900:
-        return 930+m.card.attack/100
-    if not battle_out(v,m) and (m.card.attack>=1400 or (target_stat(m) or 0)>=1900):
+    slot=next(i for i in range(5) if all(n.slot!=i for n in v.own))
+    borrowed=replace(m,slot=slot)
+    board=replace(v,own=v.own+(borrowed,),opposing=tuple(n for n in v.opposing if n!=m),
+                  stolen_slots=v.stolen_slots+(slot,))
+    if v.battle_available and not v.main_phase_2 and all(n.card for n in v.opposing):
+        before=projected_battle(initial(v),rule_trades=True)
+        # Snatch does not inherently change battle position. Only forecast
+        # a position change when the monster is not position-locked.
+        attacking=replace(borrowed,in_attack=True) if not borrowed.cannot_change_position else borrowed
+        attack_board=replace(board,own=v.own+(attacking,))
+        after=projected_battle(initial(attack_board),rule_trades=True)
+        if after.enemy_life<=0<before.enemy_life:
+            return 1200
+        if after.life>=before.life and (before.enemy_life-after.enemy_life>=2000 or
+                len(after.opp)<len(before.opp)-1 and len(after.own)>=len(before.own)):
+            return 850+m.card.attack/100
+    if not battle_out(v,m) and (m.card.attack>=1400 or
+            m.in_attack and m.card.attack>=v.life):
         return 750+m.card.attack/100
-    if tribute or fusion:
-        return 700+m.card.attack/100
-    return -10000
+    # A specific fusion is valid only when it represents a major payoff.
+    from ai.early_fusion import supplied_fusion
+    fusion=supplied_fusion(v,m.card,borrowed=True,source_slot=m.slot) if v.extra_cards else ()
+    if fusion and fusion[0][0]>=1000:
+        return 900+m.card.attack/100
+    return snatch_tribute_value(v,m,board)
 
 def revival_rank(c,v,code):
     from ai.decks.yugi_set1 import revive_rank
