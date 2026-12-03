@@ -107,21 +107,9 @@ def recovery_value(card,v,profile):
 
 
 def morphing_jar_value(v,profile):
-    # Both hands become five cards. Count real usable resources lost and
-    # preserve the next mandatory draw, not only raw hand advantage.
-    if v.deck_count<5:return -10000
-    if v.opposing_deck_count<5:return 20000
-    if v.deck_count==5:return -10000
-    if v.opposing_deck_count==5:return 150
-    hand_count=len(v.hand)
-    advantage=v.opposing_hand_count-hand_count
-    quality=sum(max(-20,min(70,utility(c,v,profile)-35)) for c in v.hand)
-    score=advantage*22-quality*.20
-    # A mill strategy can make a five-card draw useful even before it is fatal.
-    if profile=="kaiba_deck" and v.opposing_deck_count<v.deck_count:
-        score+=min(28,(v.deck_count-v.opposing_deck_count)*2)
-    if hand_count<=2:score+=12
-    return score if score>10 else -25
+    from ai.early_rules import morphing_jar_priority
+    value = morphing_jar_priority(v, mill=profile == "kaiba_deck")
+    return value / 8 if 0 < value <= 980 else value
 
 
 def current_battle(v):
