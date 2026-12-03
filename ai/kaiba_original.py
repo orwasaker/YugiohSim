@@ -134,7 +134,11 @@ def mesmeric_rank(v):
     dangerous_def=any(m.card and m.face_up and not m.in_attack and not m.cannot_change_position
                       and not m.cannot_attack and m.card.attack>max(strong,1500) for m in row)
     if dangerous_def:return 105
-    if strong>2200 and weak:return 45
+    # Locking weaker monsters in ATK is of little use if another
+    # already-active opposing attacker dominates the board.
+    dominant_enemy=any(m.card and m.face_up and m.in_attack and not m.cannot_attack
+                       and m.card.attack>=strong for m in row)
+    if strong>2200 and weak and not dominant_enemy:return 45
     return -10000
 
 def search_bonus(v,card):
@@ -158,9 +162,12 @@ def shared_original_preferences(v,result,profile=None):
             continue
         if code==LAMP and a=="set_monster":
             value=lamp_set_rank(v)
-            if not v.opposing and not v.own:
-                # Not an unconditional veto: use a blocker if there is
-                # no better legal monster deployment available.
+            if not v.opposing and v.own:
+                # The current board already supplies a blocker. Keep the
+                # conditional redirect for a turn with actual enemy bodies.
+                value=-10000
+            elif not v.opposing:
+                # Still allow Lamp as a last available opening blocker.
                 alternatives=[j.score for j in result if j.choice.action in ("normal_summon","set_monster")
                               and j.choice.card and j.choice.card.code!=LAMP and j.score>0]
                 if alternatives:value=min(value,max(alternatives)-1)

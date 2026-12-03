@@ -39,38 +39,65 @@ def clear_lethal(v, remaining):
     return False
 
 
+def revival_body_rank(card, v, board, *, similar=False):
+    """Same tactical scale for a revived body and its actual fusion result."""
+    if can_attack_now(v) and clear_lethal(board, v.opposing):
+        return 900 + card.attack / 100
+    strong_targets = [m for m in v.opposing if beats(card.attack, m) and not battle_out(v, m, include_hand=False)]
+    if strong_targets and can_attack_now(v) and not similar:
+        return (300 + max((target_stat(t) or 0) for t in strong_targets) / 100
+                + card.attack/1000 + card.defense/100000 + len(strong_targets)*.1)
+    if card.attack >= max(1500, enemy_threat(v)) and not similar:
+        return 170 + card.attack / 100
+    if enemy_threat(v) and card.defense >= enemy_threat(v) and not wall_holds(v) and not similar:
+        return 130 + card.defense / 100
+    return -1
+
+
 def revive_rank(c, v):
     if c is None or len(v.own) >= 5:
         return -1
     if v.exodia_possible and c.code in EXODIA:
         return -1
     card = boosted(c, v)
-    followup = revival_tribute_followup(v, c)
-    fusion = supplied_fusion(v,c) if v.extra_cards else ()
-    if c.code == WALL_OF_ILLUSION and enemy_threat(v) and not wall_holds(v) and not from_view(v).monster_negated:
-        return 145 + card.defense/100
-    if is_flip(c, v) or c.code == KURIBOH:
-        return 500 if fusion else 110 if followup else -1
-    if fusion:
-        return 910 if fusion[0][0] >= 1000 else 480
-    board = replace(v, own=v.own + (Monster(free_slot(v), card, True, True),))
-    if can_attack_now(v) and clear_lethal(board, v.opposing):
-        return 900 + card.attack / 100
-    strong_targets = [m for m in v.opposing if beats(card.attack, m) and not battle_out(v, m, include_hand=False)]
-    similar = any(n.attack >= card.attack and n.defense >= card.defense * .75
-                  and not group for n, group in possible_normals(v))
-    if strong_targets and can_attack_now(v) and not similar:
-        # Clearing the same threat is not the same board payoff. Break
-        # ties using actual boosted ATK, then DEF, and favor broader outs.
-        return (300 + max((target_stat(t) or 0) for t in strong_targets) / 100
-                + card.attack/1000 + card.defense/100000 + len(strong_targets)*.1)
-    if followup:
-        return 110 + card.attack / 100
-    if card.attack >= max(1500, enemy_threat(v)) and not similar:
-        return 170 + card.attack / 100
-    if enemy_threat(v) and card.defense >= enemy_threat(v) and not wall_holds(v) and not similar:
-        return 130 + card.defense / 100
-    return -1
+    slot=free_slot(v)
+    followup=revival_tribute_followup(v,c)
+    board=replace(v,own=v.own+(Monster(slot,card,True,True),))
+    if c.code==WALL_OF_ILLUSION and enemy_threat(v) and not wall_holds(v) and not from_view(v).monster_negated:
+        direct=145+card.defense/100
+    elif is_flip(c,v) or c.code==KURIBOH:
+        direct=110 if followup else -1
+    else:
+        similar=any(n.attack>=card.attack and n.defense>=card.defense*.75 and not group
+                    for n,group in possible_normals(v))
+        direct=revival_body_rank(card,v,board,similar=similar)
+        if followup and direct<300:
+            direct=max(direct,110+card.attack/100)
+    best=direct
+    # A legal recipe by itself earns no fixed 480-point bonus. Evaluate
+    # the actual resulting body, casualties and extra resource expenditure.
+    for rank,fused,group,projected in supplied_fusion(v,c) if v.extra_cards else ():
+        final_card=boosted(fused,v)
+        score=revival_body_rank(final_card,v,projected)
+        if score<=0:
+            # Defensive fusion is allowed only if its underlying policy
+            # found a concrete survival benefit and no cheaper set.
+            if projected_incoming(v)>=v.life>projected_incoming(projected):
+                score=100+final_card.defense/100
+            else:
+                continue
+        if score>=900:
+            # A real immediate win remains a high-priority line, but
+            # revive a lethal attacker directly when possible.
+            best=max(best,score-20-5*len(group))
+            continue
+        # Polymerization plus all other materials are additional costs.
+        # The revived body itself costs the same as a normal revival.
+        cost=20+15*sum(zone=="h" for zone,_,_ in group)
+        cost+=sum(15+max(0,material_cost(m,v))*.5 for zone,i,_ in group if zone=="f" and i!=slot
+                  for m in v.own if m.slot==i)
+        best=max(best,score-cost)
+    return best
 
 
 def control_rank(m, v):

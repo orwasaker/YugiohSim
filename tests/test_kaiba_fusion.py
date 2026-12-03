@@ -59,6 +59,20 @@ class FusionPolicy(unittest.TestCase):
         v=view(hand=(P,TD,TD),extra_cards=(T,),
                backrow_slots=tuple((False,i,12345,False) for i in range(5)))
         self.assertFalse(fusion_options(v))
+    def test_emergency_fusion_not_needed_if_single_set_saves(self):
+        v=view(hand=(P,OX,G),extra_cards=(H,),opposing=(Monster(0,U,True,True),),
+               life=3700,normal_available=True,battle_available=True)
+        self.assertFalse(fusion_options(v))
+    def test_emergency_fusion_allowed_without_normal(self):
+        v=view(hand=(P,OX,G),extra_cards=(H,),opposing=(Monster(0,U,True,True),),
+               life=3700,normal_available=False,battle_available=True)
+        self.assertTrue(fusion_options(v))
+    def test_reborn_strong_body_beats_expensive_weak_fusion(self):
+        from ai.decks.yugi_set1 import revive_rank
+        v=view(hand=(P,MH),extra_cards=(H,),own=(Monster(0,U,True,True),),
+               opposing=(Monster(0,T,True,True),Monster(1,OX,True,True)),
+               own_grave=(B,OX),battle_available=True,life=3400,opposing_life=7000)
+        self.assertGreater(revive_rank(B,v),revive_rank(OX,v))
     def test_search_completes_fusion(self):
         v=view(hand=(P,TD),extra_cards=(T,))
         self.assertGreater(search_rank(G,v,"kaiba_fusion",26202165),search_rank(OX,v,"kaiba_fusion",26202165))

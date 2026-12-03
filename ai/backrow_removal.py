@@ -80,11 +80,85 @@ def target_value(removal,opposing,slot,code,face,v):
     if code in (v.disabled_floodgates or ()):return 10
     return 40+base_strength(Card(code,0,0,0),types)*.35 if persistent(code,types) else 25
 
+SNATCH=45986603
+PREMATURE=70828912
+HEAVY_STORM=19613556
+DUSTERS={18144506,18144507}
+
+def critical_sweep_value(code,v,choice=None):
+    """Value the actual public board swing of destroying live equipment.
+
+    None means use the ordinary sweep heuristic. Costs include our own
+    backrow and our own control/revival equips, not just card counts.
+    """
+    if code not in DUSTERS|{HEAVY_STORM}:
+        return None
+    r=from_view(v)
+    if r.spell_negated or r.spell_prohibited:
+        return None
+    from ai.predictive import EQUIPS
+    own_cost=0
+    benefit=0
+    critical=False
+    row=records(v)
+    for enemy,slot,k,face in row:
+        if enemy:
+            if not (face and spent_chain_card(k,True,slot,v)):
+                benefit+=1
+        elif code==HEAVY_STORM:
+            if choice is not None and choice.origin_zone in (SZONE,FZONE) and choice.origin_slot==slot:
+                continue
+            if choice is None and k==code and not face:
+                continue
+            own_cost+=1.2
+    for source_enemy,target_enemy,slot,k in v.equip_links:
+        m=next((m for m in (v.opposing if target_enemy else v.own) if m.slot==slot),None)
+        if not m or not m.card:
+            continue
+        atk=m.card.attack
+        # Removing an enemy Snatch controlling our monster is a two-body
+        # swing. Premature Burial's destruction also removes its target.
+        if source_enemy and target_enemy and k in (SNATCH,PREMATURE):
+            critical=True
+            benefit+=(4.5 if k==SNATCH and len(v.own)<5 else 2.8)+min(3,atk/1000)
+        elif not source_enemy and not target_enemy and k in (SNATCH,PREMATURE) and code==HEAVY_STORM:
+            own_cost+=(4.5 if k==SNATCH else 2.8)+min(3,atk/1000)
+        elif k in EQUIPS or k in (68540058,68540059):
+            if k==22046459:
+                # The equip can currently be a debuff. Do not treat it
+                # as a positive boost unless the LP relation supports it.
+                positive=(v.opposing_life<v.life) if target_enemy else (v.life<v.opposing_life)
+                boost=dict(v.original_attacks).get(m.card.code,m.card.attack//2) if positive else 0
+            else:
+                boost=EQUIPS.get(k,300)
+            if m.card.code==93013676 and not m.disabled and not r.monster_negated:
+                boost+=500
+            if source_enemy and target_enemy and boost>0:
+                # Only a genuinely changed public matchup warrants
+                # spending a mass-removal spell on a single ordinary equip.
+                if any(a.card and a.face_up and a.in_attack and not a.cannot_attack and
+                       atk>=a.card.attack>atk-boost for a in v.own if m.in_attack and not m.battle_protection):
+                    benefit+=2+boost/1000
+                    critical=True
+            elif not target_enemy and code==HEAVY_STORM:
+                own_cost+=boost/700
+    if not critical:
+        return None
+    # Prefer the one-sided wipe when both spells can resolve. If the
+    # collateral damage is greater than the gain, retain Heavy Storm.
+    if code==HEAVY_STORM and own_cost and not r.spell_delayed and any(c.code in DUSTERS for c in v.hand):
+        return -10000
+    if benefit<=own_cost+0.5:
+        return -10000
+    return 1020+min(160,(benefit-own_cost)*15)
+
 def removal_activation_value(choice,v):
     code=choice.card.code if choice.card else choice.source_code
     if choice.action not in ("activate","chain"):return None
     if code not in SINGLE_DESTRUCTION|MASS_DESTRUCTION:return None
     if code in MASS_DESTRUCTION:
+        critical=critical_sweep_value(code,v,choice)
+        if critical is not None:return critical
         # Preserve the shared two-card wipe priority for actual useful
         # targets, not already-used one-shot cards.
         if worthwhile_opposing_backrow(v)==0:return -10000

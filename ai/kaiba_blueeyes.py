@@ -5,7 +5,7 @@ from ai.early_rules import *
 from ai.early_defense import remaining_enemy, incoming_damage, pending_removed
 from ai.predictive import initial, projected_battle, battle_restricted, equip_transition, combat_value
 from ai.floodgates import from_view, card_activation_state
-from ai.backrow_removal import worthwhile_opposing_backrow, removal_target_value
+from ai.backrow_removal import worthwhile_opposing_backrow, removal_target_value, critical_sweep_value
 
 TOMATO=83011278
 GERM=95178994
@@ -336,6 +336,8 @@ def activation_value(code,v):
         enemy=max(max(c.attack,c.defense)/100 for c in opp)
         return 650+best if best>enemy+8 or not v.own and best>=enemy else -10000
     if code in (DUSTER,STORM):
+        critical=critical_sweep_value(code,v)
+        if critical is not None:return critical
         n=worthwhile_opposing_backrow(v)
         own=sum(1 for c in v.own_backrow if c!=code)
         lock=SWORDS in v.opposing_backrow

@@ -73,8 +73,11 @@ def recovery_rank(v,c):
         return 1120
     if code in RINGS and any(m.card and m.face_up and m.card.attack>1900 and m.card.attack<v.life for m in v.opposing):
         return 1150
-    if code in (DUSTER,STORM) and len(v.opposing_backrow)>=2:
-        return 1110+len(v.opposing_backrow)
+    if code in (DUSTER,STORM):
+        from ai.backrow_removal import critical_sweep_value
+        value=critical_sweep_value(code,v)
+        if value is not None and value>0:return 1160+min(15,value/100)
+        if value is None and len(v.opposing_backrow)>=2:return 1110+len(v.opposing_backrow)
     if code in EQUIPS:
         rank=max((equip_rank(v,m,code) for m in v.own),default=-10000)
         if rank>0:return 1090+rank/100

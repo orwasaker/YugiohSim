@@ -524,6 +524,18 @@ def apply_shared_preferences(v,ranked,profile=None):
     shared_fusion_preferences(v,result)
     from ai.kaiba_original import shared_original_preferences
     shared_original_preferences(v,result,profile=profile)
+    # Apply the same tactical sweep score to every pilot, even rule-driven
+    # pilots which bypass the older generic removal activation evaluator.
+    from ai.backrow_removal import critical_sweep_value
+    for i,item in enumerate(result):
+        c=item.choice
+        if c.action not in ("activate","chain") or item.score<=-100000000:
+            continue
+        if card_activation_state(c,v):continue
+        code=c.card.code if c.card else c.source_code
+        value=critical_sweep_value(code,v,c)
+        if value is not None:
+            result[i]=_with_score(item,value if value<0 else max(item.score,value),"valuable_live_backrow_sweep")
     from ai.early_rules import discard_cost
     for i,item in enumerate(result):
         if item.choice.action=="discard" and item.choice.slot is not None and 0<=item.choice.slot<len(v.hand):

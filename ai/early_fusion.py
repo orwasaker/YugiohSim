@@ -8,10 +8,29 @@ from dataclasses import replace
 from ai.observation import Monster
 from ai.predictive import FUSIONS, SUB, material_sets, initial, projected_battle, battle_restricted, remove_field
 from ai.early_rules import (boosted, beats, battle_out, enemy_threat, material_cost,
-                            projected_incoming, spell_ready, removable, REBORN, CHANGE, target_stat)
+                            projected_incoming, spell_ready, removable, REBORN, CHANGE, target_stat,
+                            normal_monster, KURIBOH, EXODIA)
 
 POLY = 24094653
 
+
+def cheaper_survival_set(v):
+    """A legal-in-principle single Normal Set can already absorb lethal.
+
+    Use only available own hand monsters and visible threats. Do not
+    sacrifice an Exodia piece or hand trap just to disallow a fusion.
+    """
+    if v.opponent_turn or not v.normal_available or len(v.own)>=5:
+        return False
+    slot=next(i for i in range(5) if all(m.slot!=i for m in v.own))
+    for c in v.hand:
+        if not normal_monster(c,v) or c.level>4 or c.code==KURIBOH or (
+                v.exodia_possible and c.code in EXODIA):
+            continue
+        board=replace(v,own=v.own+(Monster(slot,boosted(c,v),False,False),),normal_available=False)
+        if projected_incoming(board)<v.life:
+            return True
+    return False
 
 def fusion_options(v, next_turn=False, require_spell=True, extra_body_slot=None):
     """Return (priority, fusion card, exact materials, projected observation).
@@ -102,15 +121,20 @@ def fusion_options(v, next_turn=False, require_spell=True, extra_body_slot=None)
             blockers=tuple(t for t in v.opposing if t.face_up and t.card and
                            (target_stat(t) or 0)>=card.attack and not battle_out(v,t,include_hand=False))
             equip_plan=()
-            if blockers and not (lethal or breaks_wall or saves_lethal or battle_gain):
+            if blockers and not (lethal or breaks_wall or battle_gain):
                 from ai.kaiba_equip import best_combo
                 atk,equip_plan=best_combo(projected,card)
                 if equip_plan and any(beats(atk,t) for t in blockers) and all(
                         beats(atk,t) or battle_out(v,t,include_hand=False) for t in blockers):
                     # An actual usable combination, including floodgate checks.
                     breaks_wall=True
-                else:
+                elif not saves_lethal:
                     continue
+            # A fusion whose sole payoff is a disposable emergency blocker
+            # is wasteful if a single available Normal Set also prevents
+            # the visible lethal. Preserve offensive and comeback fusions.
+            if saves_lethal and not (lethal or breaks_wall or battle_gain) and card.attack<enemy_threat(v) and cheaper_survival_set(v):
+                continue
             if card.attack<enemy_threat(v) and not (lethal or breaks_wall or saves_lethal or battle_gain):
                 continue
             if lethal and not already_lethal:
