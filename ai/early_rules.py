@@ -239,44 +239,48 @@ def offensive_control(v):
 
 INVITATION_CODE=52675689
 
+def invitation_tribute_allowed(m):
+    """Never spend a known Level 5+ controlled body on Invitation."""
+    return m.card is None or m.card.level<=4
+
+
 def invitation_lock_target(v, row=None):
-    """A useful live lock, not a mere 1500-ATK tribute upgrade."""
-    if from_view(v).monster_negated:return None
+    """Only an otherwise unanswered single stronger attacker warrants a lock."""
+    if from_view(v).monster_negated or len(v.opposing)!=1:return None
+    t=v.opposing[0]
+    card=boosted(next((c for c in v.hand if c.code==INVITATION_CODE),
+                      Card(INVITATION_CODE,1500,1800,5)),v)
+    if not t.card or not t.face_up or not t.in_attack or t.cannot_attack or t.effect_target_restricted or t.card.attack<=card.attack:
+        return None
     row=v.own if row is None else tuple(row)
-    candidates=tuple(t for t in v.opposing if t.face_up and t.card and t.in_attack
-                     and not t.cannot_attack and not t.effect_target_restricted
-                     and t.card.attack>=1500 and t.card.attack>=boosted(next(
-                         (c for c in v.hand if c.code==INVITATION_CODE),
-                         Card(INVITATION_CODE,1500,1800,5)),v).attack
-                     and not any(m.card and m.face_up and m.in_attack and not m.cannot_attack
-                                 and beats(m.card.attack,t,m.slot) for m in row))
-    return max(candidates,key=lambda t:t.card.attack,default=None)
+    # Include legal position changes, not only current attackers. This
+    # also preserves the prospective tribute if it could itself win combat.
+    for m in row:
+        if not m.card or m.cannot_attack:continue
+        if not (m.face_up and m.in_attack) and (m.cannot_change_position or m.slot in v.position_locks or
+                not m.face_up and is_flip(m.card,v)):
+            continue
+        if beats((m.card if m.face_up else boosted(m.card,v)).attack,t,m.slot):
+            return None
+    if v.normal_available and len(v.own)<5 and any(
+            normal_monster(h,v) and h.level<=4 and not is_flip(h,v)
+            and h.code!=KURIBOH and not(v.exodia_possible and h.code in EXODIA)
+            and beats(boosted(h,v).attack,t) for h in v.hand):
+        return None
+    return t
 
 
 def invitation_material(v,m):
-    """Prefer a cheap body for an otherwise unanswered attacker."""
+    """A low-level body for the narrow single-threat lock exception."""
+    if not invitation_tribute_allowed(m):return False
     if v.exodia_possible and m.card and m.card.code in EXODIA:return False
-    if temporary_tribute(v,m):return True
-    target=invitation_lock_target(v,tuple(n for n in v.own if n!=m))
+    from ai.consequences import unsafe_materials
+    if unsafe_materials(v,(m.slot,)):return False
+    target=invitation_lock_target(v)
     if target is None:return False
-    if v.normal_available and len(v.own)<5 and v.battle_available and not v.main_phase_2:
-        # A normal summon that can attack through the target preserves the
-        # material and removes the threat outright.
-        from ai.predictive import initial, battle_restricted
-        if not battle_restricted(initial(v)) and any(
-                normal_monster(h,v) and h.level<=4 and not is_flip(h,v)
-                and h.code!=KURIBOH and not(v.exodia_possible and h.code in EXODIA)
-                and beats(boosted(h,v).attack,target) for h in v.hand):
-            return False
-    # Preserve the attacker that could already beat the proposed target,
-    # and do not trade a strong body merely to lock a lesser one.
     if m.card and m.face_up and m.in_attack and not m.cannot_attack and m.card.attack>=target.card.attack:
         return False
-    remaining=tuple(n for n in v.opposing if n!=target)
-    # A second stronger unblocked enemy would simply kill Invitation.
-    return not any(t.card and t.face_up and t.in_attack and not t.cannot_attack
-                   and t.card.attack>1500 and not any(n.card and n.face_up and n.in_attack and not n.cannot_attack
-                     and n.card.attack>t.card.attack for n in v.own if n!=m) for t in remaining)
+    return True
 
 
 def tribute_groups(c, v, row=None, defensive=False):
@@ -292,6 +296,7 @@ def tribute_groups(c, v, row=None, defensive=False):
     from ai.consequences import unsafe_materials
     for group in combinations(row, needed):
         if unsafe_materials(v,tuple(m.slot for m in group)):continue
+        if c.code==INVITATION_CODE and any(not invitation_tribute_allowed(m) for m in group):continue
         own = [m for m in group if not temporary_tribute(v,m)]
         if defensive:
             # A larger DEF number alone is not an upgrade. Do not trade a

@@ -47,10 +47,34 @@ class LethalConsequences(unittest.TestCase):
         m=Monster(0,R,True,False)
         v=view(own=(m,),opposing=(Monster(0,OX,True,True),),hand=(I,L),normal_available=True,battle_available=True)
         self.assertFalse(invitation_material(v,m))
-    def test_invitation_equal_atk(self):
+    def test_invitation_equal_atk_no_special_lock_bonus(self):
         m=Monster(0,R,True,False)
         v=view(own=(m,),opposing=(Monster(0,Card(87564352,1500,1000,4),True,True),),hand=(I,),normal_available=True)
+        self.assertFalse(invitation_material(v,m))
+    def test_invitation_single_strong_target(self):
+        m=Monster(0,R,True,False)
+        v=view(own=(m,),opposing=(Monster(0,B,True,True),),hand=(I,),normal_available=True)
         self.assertTrue(invitation_material(v,m))
+        self.assertTrue(tribute_groups(I,v))
+        two=replace(v,opposing=v.opposing+(Monster(1,W,True,True),))
+        self.assertFalse(invitation_material(two,m))
+        self.assertFalse(tribute_groups(I,two))
+    def test_invitation_preserves_level_five_or_higher(self):
+        for body in (J,B,U,I):
+            m=Monster(0,body,True,False)
+            v=view(own=(m,),opposing=(Monster(0,B,True,True),),hand=(I,),normal_available=True,stolen_slots=(0,))
+            self.assertFalse(invitation_material(v,m))
+            self.assertFalse(tribute_groups(I,v))
+            self.assertFalse(tribute_groups(I,v,defensive=True))
+    def test_invitation_preserves_position_change_out(self):
+        gadget=Monster(0,Card(86281779,1800,2000,5),True,False)
+        v=view(own=(gadget,),opposing=(Monster(0,I,True,True),Monster(1,W,True,True)),hand=(I,),normal_available=True,battle_available=True)
+        self.assertFalse(tribute_groups(I,v))
+        self.assertFalse(invitation_material(replace(v,opposing=(Monster(0,OX,True,True),)),gadget))
+    def test_invitation_no_flat_bonus(self):
+        v=view(own=(Monster(0,R,True,False),),opposing=(Monster(0,B,True,True),),hand=(I,J),normal_available=True)
+        result=apply_shared_preferences(v,[scored(0,"normal_summon",I,220),scored(1,"normal_summon",J,230),scored(2,"end_phase")])
+        self.assertGreater(result[1].score,result[0].score)
     def test_preserve_normal_for_borrowed_body(self):
         v=view(own=(Monster(0,OX,True,True),Monster(1,U,True,True)),stolen_slots=(1,),
                hand=(J,I),normal_available=True,battle_available=True,opposing_life=8000)

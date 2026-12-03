@@ -824,6 +824,10 @@ def transitions(s,types):
             # A granted enemy tribute is a real option, not a controlled monster.
             pool=tuple((False,m) for m in s.own)+tuple((True,m) for m in s.opp if m.slot in s.external_tributes)
             for trib in combinations(pool,n):
+                # Match the shared Invitation material policy. Direct
+                # enemy release via Soul Exchange is removal, not a loss
+                # of a controlled high-level monster.
+                if c.code==52675689 and any(not enemy and m.card and m.card.level>=5 for enemy,m in trib):continue
                 own_slots=tuple(m.slot for enemy,m in trib if not enemy)
                 opp_slots=tuple(m.slot for enemy,m in trib if enemy)
                 if len(opp_slots)>1 or (n and s.external_tributes and not opp_slots):continue

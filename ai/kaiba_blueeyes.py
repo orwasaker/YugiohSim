@@ -410,11 +410,6 @@ def score_choices(v,choices,plan_intents=None):
                     value=195+c.card.attack/100
                 elif a=="normal_summon" and enemy_threat(v)>c.card.attack:
                     value=80
-            elif code==INVITATION and a=="normal_summon" and v.normal_available:
-                group=min((m for m in v.own if invitation_material(v,m)),key=lambda m:material_cost(m,v),default=None)
-                if group is not None and invitation_lock_target(v,tuple(n for n in v.own if n!=group)) is not None:
-                    value=260
-                    if plan_intents is not None:plan_intents[c.index]={"role":"tribute","slots":(group.slot,),"enemy_slots":()}
             if a in ("normal_summon","set_monster") and c.card.level>4 and v.extra_tribute_slots:
                 options=soul_options(v,committed=True)
                 eligible=tuple(x for x in options if x[2].code==code and not (a=="normal_summon" and is_flip(c.card,v)))

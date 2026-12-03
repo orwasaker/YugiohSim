@@ -37,7 +37,10 @@ def hand_disruption_value(v,code,available=()):
     # When LP are scarce and a clear direct attack can remove the hand
     # for free, save paid disruption. No assumptions about hidden cards.
     if code in (DELINQUENT_DUO,CONFISCATION) and v.life<=3000 and not v.opposing_backrow and v.battle_available:
-        if guaranteed_discard_capacity(v)>=n:return -10000
+        # Removing a battle hand trap before the attack can secure a
+        # visible winning line; discard-on-damage is too late for that.
+        lethal=all(t.face_up and t.card for t in v.opposing) and projected_battle(initial(v),rule_trades=True).enemy_life<=0
+        if not lethal and guaranteed_discard_capacity(v)>=n:return -10000
     # With enough cards, maximize Duo's two-card advantage before paying
     # for targeted selection. If only one card is left, use free Sentry.
     if code==DELINQUENT_DUO:
@@ -60,6 +63,18 @@ def hand_target_rank(card,v,revealed=(),source=0):
     types=dict(v.card_types)
     code=card.code
     rank=hand_removal_score(card,pool,types,len(v.hand))
+    # Protect a public-board winning battle from playable hand effects.
+    # This applies only after an actual reveal, never to hidden identities.
+    if source in (CONFISCATION,FORCEFUL_SENTRY) and not v.opponent_turn and v.battle_available and all(t.face_up and t.card for t in v.opposing):
+        battle=projected_battle(initial(v),rule_trades=True)
+        if battle.life>0 and battle.enemy_life<=0:
+            # Kuriboh, Gorz, Battle Fader, Swift Scarecrow, Tragoedia,
+            # and Battle-phase hand protection. Gorz requires no cards
+            # on its controller's field; Fader/Scarecrow require direct
+            # attacks. Tragoedia can trigger after battle damage.
+            direct=any(target is None for _,target in battle.moves)
+            if code==KURIBOH or code==44330098 and not v.opposing and not v.opposing_backrow or code in (19665973,18964575) and direct or code==98777036:
+                rank+=10000
     bodies=tuple(m for m in v.own if m.card and m.face_up)
     strength=max((m.card.attack for m in bodies),default=0)
     if code in BOARD_REMOVAL and bodies:

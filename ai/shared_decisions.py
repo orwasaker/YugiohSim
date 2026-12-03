@@ -683,18 +683,23 @@ def apply_shared_preferences(v,ranked,profile=None):
                 for i,item in enumerate(result):
                     if item.choice.action in ("normal_summon","set_monster") and item.choice.card and item.choice.card.code in used:
                         result[i]=_with_score(item,min(item.score,bp-.02),"retain_borrowed_fusion_material")
-    # Invitation is a control effect, not a vanilla wall. The same
-    # material test is used by dedicated pilots and the global fallback.
+    # Invitation uses ordinary tribute scoring. Only the single-threat
+    # control exception permits a weak attack-position summon. Never
+    # resurrect an invalid Level 5+ material plan in another pilot.
     if not v.extra_tribute_slots and not v.opponent_turn and v.normal_available:
-        from ai.early_rules import INVITATION_CODE, invitation_material, invitation_lock_target
-        if any(invitation_material(v,m) and invitation_lock_target(v,tuple(n for n in v.own if n!=m)) is not None for m in v.own):
-            for i,item in enumerate(result):
-                c=item.choice
-                if c.card and c.card.code==INVITATION_CODE and item.score>-100000000:
-                    if c.action=="normal_summon":
-                        result[i]=_with_score(item,max(item.score,260),"invitation_live_attack_lock")
-                    elif c.action=="set_monster":
-                        result[i]=_with_score(item,min(item.score,90),"prefer_invitation_on_summon_effect")
+        from ai.early_rules import INVITATION_CODE, invitation_material
+        normals=[x for x in result if x.choice.action=="normal_summon" and x.choice.card
+                 and x.choice.card.code==INVITATION_CODE]
+        lock=any(invitation_material(v,m) for m in v.own)
+        normal_score=max((x.score for x in normals),default=-10000)
+        for i,item in enumerate(result):
+            c=item.choice
+            if not c.card or c.card.code!=INVITATION_CODE or c.action not in ("normal_summon","set_monster"):continue
+            groups=tribute_groups(c.card,v,defensive=c.action=="set_monster")
+            if not groups:
+                result[i]=_with_score(item,min(item.score,-10000),"invitation_requires_cheap_tribute")
+            elif lock and c.action=="set_monster" and normal_score>0:
+                result[i]=_with_score(item,min(item.score,normal_score-.01),"invitation_lock_prefers_attack_position")
     if v.extra_tribute_slots and not v.opponent_turn:
         from ai.kaiba_blueeyes import soul_options
         options=soul_options(v,committed=True)

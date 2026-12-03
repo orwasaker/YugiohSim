@@ -255,6 +255,7 @@ class PlayableDuel:
         self.phase = ("", "Duel in progress")
         self.announced_phase = None
         self.pending_tribute = False
+        self.pending_tribute_code = 0
         self.activating_code = None
         self.deferred_tribute = None
         self.deferred_native_prompt = None
@@ -1665,6 +1666,7 @@ class PlayableDuel:
             if kind in (IDLE, BATTLE):
                 self.last_normal_summon = None
                 self.pending_tribute = False
+                self.pending_tribute_code = 0
                 self.ai_plan_intents[player] = {}
                 self.activating_code = None
                 self.special_summon_pending = False
@@ -2070,7 +2072,7 @@ class PlayableDuel:
                 # bonuses, but never alter the native candidate list.
                 ranked = apply_shared_preferences(view, ranked, profile=self.ai_profiles[player])
             tribute_priority = None
-            if self.is_ai(player) and self.pending_tribute and (view.extra_tribute_slots or view.stolen_slots or view.life<=2500):
+            if self.is_ai(player) and self.pending_tribute and (view.extra_tribute_slots or view.stolen_slots or view.life<=2500 or self.pending_tribute_code==52675689):
                 # Native legal groups are authoritative. Safety comes before
                 # the saved plan and before the preference for enemy bodies.
                 from ai.consequences import unsafe_materials
@@ -2083,6 +2085,10 @@ class PlayableDuel:
                     old_own=tuple(t[2] for t in self.summon_tribute_picks if t[0]==player and t[1]==LOCATION_MZONE)
                     old_enemy=tuple(t[2] for t in self.summon_tribute_picks if t[0]==1-player and t[1]==LOCATION_MZONE)
                     safe=not unsafe_materials(view,set(own+old_own),set(enemy+old_enemy))
+                    if self.pending_tribute_code==52675689:
+                        from ai.early_rules import invitation_tribute_allowed
+                        if any(not invitation_tribute_allowed(m) for m in view.own if m.slot in own+old_own):
+                            return -10000000
                     external=sum(i in view.extra_tribute_slots for i in enemy)
                     temporary=sum(i in view.stolen_slots and i not in view.equipped_control_slots for i in own)
                     return 100*int(safe)+10*external+temporary
@@ -2430,6 +2436,7 @@ class PlayableDuel:
             self.special_summon_pending = True
         if choice.action in ("normal_summon", "set_monster") and choice.card and choice.card.level > 4:
             self.pending_tribute = True
+            self.pending_tribute_code = choice.card.code
         self.core.respond(self.duel.handle, response, len(response))
 
     def act(self, prompt, index, slots=None):
