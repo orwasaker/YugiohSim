@@ -179,8 +179,12 @@ def normal_available(v):
     return v.normal_available or v.opponent_turn
 
 
+def temporary_tribute(v,m):
+    return m.slot in v.stolen_slots and m.slot not in v.equipped_control_slots
+
+
 def material_cost(m, v):
-    if m.slot in v.stolen_slots:
+    if temporary_tribute(v,m):
         return -10000
     if m.card is None:
         return 25
@@ -198,7 +202,8 @@ def material_cost(m, v):
         return 65
     if m.cannot_attack:
         return 5 + m.card.defense / 250
-    return 10 + max(m.card.attack, m.card.defense * .8) / 100 + m.card.defense / 10000
+    equip_cost=20*sum(not source and not enemy and slot==m.slot for source,enemy,slot,_ in v.equip_links)
+    return 10 + max(m.card.attack, m.card.defense * .8) / 100 + m.card.defense / 10000 + equip_cost
 
 
 def tribute_groups(c, v, row=None, defensive=False):
@@ -211,13 +216,30 @@ def tribute_groups(c, v, row=None, defensive=False):
     threat = enemy_threat(v)
     result = []
     for group in combinations(row, needed):
-        own = [m for m in group if m.slot not in v.stolen_slots]
+        own = [m for m in group if not temporary_tribute(v,m)]
         if defensive:
+            # A larger DEF number alone is not an upgrade. Do not trade a
+            # usable attacker (or its equipment) for a weaker face-down
+            # body when it can already handle the public board.
+            valuable=[m for m in own if m.card and (
+                (m.face_up and m.in_attack and not m.cannot_attack and m.card.attack>=summoned.attack
+                 and (not threat or m.card.attack>=threat or any(beats(m.card.attack,t,m.slot) for t in v.opposing)))
+                or any(not source and not enemy and idx==m.slot for source,enemy,idx,_ in v.equip_links))]
+            if valuable:
+                # Emergency exception: a genuine new defense must prevent
+                # otherwise visible lethal, not just improve printed DEF.
+                remaining=tuple(m for m in row if m not in group)
+                slot=next(i for i in range(5) if all(m.slot!=i for m in remaining))
+                future=replace(v,own=remaining+(Monster(slot,summoned,False,False),),
+                               stolen_slots=tuple(i for i in v.stolen_slots if all(m.slot!=i for m in group)),
+                               normal_available=False)
+                if not (projected_incoming(v)>=v.life>projected_incoming(future)):
+                    continue
             # Backrow removal on a tribute FLIP is an exception to the
             # usual defensive-wall test, especially for borrowed material.
             reaper_removal = c.code == REAPER and not from_view(v).monster_negated and any(
                 face and code in IMPORTANT_TRAPS for _,code,face in trap_master_targets(v))
-            borrowed = c.code == REAPER and any(m.slot in v.stolen_slots for m in group)
+            borrowed = c.code == REAPER and any(temporary_tribute(v,m) for m in group)
             wall = (threat > 0 and summoned.defense >= threat and summoned.defense > summoned.attack
                     and not any(m.card and m.card.defense >= summoned.defense for m in own)
                     and not any(m.card and m.card.defense >= threat for m in row if m not in group and not m.in_attack))

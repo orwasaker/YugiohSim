@@ -96,7 +96,9 @@ def search_rank(c,v):
         return 65
     if threat>own and c.defense>=threat and c.defense>c.attack:
         return 90+c.defense/1000
-    return hand_card_value(c,v)+c.attack/100+(25 if c.level<=4 and c.attack>threat else 0)
+    # Tiny general effect-monster tie-break, not a deck-specific Hat bonus.
+    effect_tiebreak=.1 if dict(v.card_types).get(c.code,0)&0x20 else 0
+    return hand_card_value(c,v)+c.attack/100+(25 if c.level<=4 and c.attack>threat else 0)+effect_tiebreak
 
 def counter_worth(code,v):
     return not v.chain_is_own and bool(v.chain_code) and bool(dict(v.card_types).get(v.chain_code,0)&(2 if code==JAMMER else 4)) and (code!=SEVEN or v.life>1000) and (code!=JAMMER or bool(v.hand))

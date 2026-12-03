@@ -44,9 +44,20 @@ class HandPolicy(unittest.TestCase):
         v=view(hand=(A,),opposing=(Monster(0,V,True,True),),battle_available=True)
         self.assertEqual(hat_line(v,H),(2000,(A.code,)))
         self.assertIsNone(hat_line(replace(v,opposing=(Monster(0,B,True,True),)),H))
-    def test_hat_search_bonus_context(self):
-        self.assertGreater(search_bonus(view(hand=(A,)),H),0)
-        self.assertEqual(search_bonus(view(opposing_hand_count=0,hand=(A,)),H),0)
+    def test_hat_search_no_special_bonus(self):
+        v=view(hand=(A,))
+        self.assertEqual(search_bonus(v,H),0)
+        self.assertEqual(search_bonus(replace(v,opposing_hand_count=0),H),0)
+        vanilla=Card(123456,1000,700,3)
+        vv=replace(v,card_types=v.card_types+((vanilla.code,0x11),))
+        self.assertGreater(search_rank(V,vv,"kaiba_hand",78010363),search_rank(H,vv,"kaiba_hand",78010363))
+        self.assertGreater(search_rank(H,vv,"kaiba_hand",78010363),search_rank(vanilla,vv,"kaiba_hand",78010363))
+    def test_low_lp_free_discard_preferred(self):
+        v=view(life=2000,own=(Monster(0,V,True,True),),own_face_up_backrow=(ROBBIN,),
+               opposing_hand_count=1,battle_available=True)
+        self.assertLess(hand_disruption_value(v,CONFISCATION),0)
+        self.assertGreater(hand_disruption_value(replace(v,life=8000),CONFISCATION),0)
+        self.assertGreater(hand_disruption_value(replace(v,own_face_up_backrow=()),CONFISCATION),0)
     def test_robbin_requires_expected_damage(self):
         v=view(own=(Monster(0,V,True,True),),battle_available=True,ready_trap_codes=(ROBBIN,))
         self.assertGreater(robbin_activation(v),0)

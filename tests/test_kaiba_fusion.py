@@ -73,6 +73,11 @@ class FusionPolicy(unittest.TestCase):
                opposing=(Monster(0,T,True,True),Monster(1,OX,True,True)),
                own_grave=(B,OX),battle_available=True,life=3400,opposing_life=7000)
         self.assertGreater(revive_rank(B,v),revive_rank(OX,v))
+    def test_equip_is_cheaper_than_field_horseman(self):
+        v=view(hand=(P,MH,AXE),extra_cards=(H,),own=(Monster(0,OX,True,True),),
+               opposing=(Monster(0,OX,True,True),),battle_available=True)
+        self.assertFalse(fusion_options(v))
+        self.assertTrue(fusion_options(replace(v,hand=(P,MH))))
     def test_search_completes_fusion(self):
         v=view(hand=(P,TD),extra_cards=(T,))
         self.assertGreater(search_rank(G,v,"kaiba_fusion",26202165),search_rank(OX,v,"kaiba_fusion",26202165))

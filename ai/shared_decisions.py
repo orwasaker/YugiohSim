@@ -538,7 +538,27 @@ def apply_shared_preferences(v,ranked,profile=None):
         value=critical_sweep_value(code,v,c)
         if value is not None:
             result[i]=_with_score(item,value if value<0 else max(item.score,value),"valuable_live_backrow_sweep")
-    from ai.early_rules import discard_cost
+    from ai.early_rules import discard_cost, tribute_groups
+    # Final guard for generic pilots as well as dedicated rule pilots:
+    # no defensive tribute when every possible group wastes a valuable body.
+    # Soul Exchange has separate external material legality.
+    if not v.extra_tribute_slots:
+        for i,item in enumerate(result):
+            c=item.choice
+            if c.action=="set_monster" and c.card and c.card.level>4 and item.score>0:
+                if not tribute_groups(c.card,v,defensive=True):
+                    result[i]=_with_score(item,-10000,"avoid_wasteful_defensive_tribute")
+    # Prefer the useful recruiter to an equal-ATK Hat when its discard
+    # effect is unavailable; do not override a real tactical score gap.
+    if not v.opposing_hand_count:
+        from ai.kaiba_hand import HAT
+        for action in ("normal_summon","set_monster"):
+            recruiters=[(i,x) for i,x in enumerate(result) if x.choice.action==action and x.choice.card
+                        and x.choice.card.code==26202165 and x.score>0]
+            hats=[x for x in result if x.choice.action==action and x.choice.card and x.choice.card.code==HAT and x.score>0]
+            for i,item in recruiters:
+                close=[x.score for x in hats if x.choice.card.attack==item.choice.card.attack and abs(x.score-item.score)<=2]
+                if close:result[i]=_with_score(item,max(item.score,max(close)+.1),"sangan_over_inactive_hat")
     for i,item in enumerate(result):
         if item.choice.action=="discard" and item.choice.slot is not None and 0<=item.choice.slot<len(v.hand):
             result[i]=_with_score(item,-discard_cost((item.choice.slot,),v),"protect_major_discard_resources")

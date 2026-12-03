@@ -192,7 +192,7 @@ def summon_policy(c, v, choices, base, battle, plan_intents):
         group = groups[0]
         if v.exodia_possible and any(m.card and m.card.code in EXODIA and m.slot not in v.stolen_slots for m in group):
             return -10000
-        stolen = any(m.slot in v.stolen_slots for m in group)
+        stolen = any(temporary_tribute(v,m) for m in group)
         if card.code == REAPER and a == "set_monster" and not stolen:
             threat=enemy_threat(v)
             wall=threat>0 and boosted(card,v).defense>=threat and all(
