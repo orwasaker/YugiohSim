@@ -155,7 +155,7 @@ def combo_preferences(v,m,code):
         if code in group and atk>1900 and not any(t.face_up and t.card and
                 t.in_attack and not t.cannot_attack and t.card.attack>=atk for t in v.opposing):
             reserve_maha=(m.card.code!=MAHA and any(c.code==MAHA for c in v.hand)
-                          and v.normal_available and not from_view(v).monster_negated)
+                          and v.normal_available and len(v.own)<5 and not from_view(v).monster_negated)
             if not reserve_maha:
                 score=max(score,480-15*(len(group)-1)+min(30,atk/100))
     return score
@@ -199,14 +199,25 @@ def equip_development(v,result,profile=None):
         else:
             continue
         result[i]=ScoredChoice(item.choice,{"normal_summon_with_available_equips":max(item.score,val)})
-    if profile=="kaiba_equip" and not v.battle_available and not v.main_phase_2 and not v.own and not v.opposing and not codes:
-        alternatives=[item for i,item in enumerate(result) if item.choice.action in ("normal_summon","set_monster")
+    if profile=="kaiba_equip" and not v.main_phase_2 and not v.own and not codes and (
+            v.turn<=2 or not v.battle_available and not v.opposing):
+        alternatives=[item for item in result if item.choice.action in ("normal_summon","set_monster")
                       and item.choice.card and item.choice.card.code!=MAHA and item.score>0]
         if alternatives:
             best=max(item.score for item in alternatives)
             for i,item in enumerate(result):
-                if item.choice.action in ("normal_summon","set_monster") and item.choice.card and item.choice.card.code==MAHA:
-                    result[i]=ScoredChoice(item.choice,{"keep_unsupported_opening_maha":min(item.score,best-1)})
+                c=item.choice
+                if c.action not in ("normal_summon","set_monster") or not c.card or c.card.code!=MAHA:
+                    continue
+                # Preserve a genuine immediate out or win, rather than a
+                # rigid prohibition on deploying the deck's key monster.
+                unique_out=c.action=="normal_summon" and v.battle_available and any(
+                    t.face_up and t.card and beats(boosted(c.card,v).attack,t) and not any(
+                        n.choice.action=="normal_summon" and beats(boosted(n.choice.card,v).attack,t)
+                        for n in alternatives) for t in v.opposing)
+                if item.score>=1000 or unique_out:
+                    continue
+                result[i]=ScoredChoice(c,{"keep_unsupported_opening_maha":min(item.score,best-1)})
 
 def metal_rank(v,m):
     if not m or not m.card or not m.face_up or m.effect_target_restricted:
