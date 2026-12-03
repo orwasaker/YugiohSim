@@ -645,6 +645,27 @@ def apply_shared_preferences(v,ranked,profile=None):
                 if not tribute_groups(c.card,v,defensive=True):
                     result[i]=_with_score(item,-10000,"avoid_wasteful_defensive_tribute")
     _offensive_development(v,result,profile)
+    if v.extra_tribute_slots and not v.opponent_turn:
+        from ai.kaiba_blueeyes import soul_options
+        options=soul_options(v,committed=True)
+        for i,item in enumerate(result):
+            c=item.choice
+            if item.score<=-100000000 or c.action not in ("normal_summon","set_monster") or not c.card or c.card.level<=4:continue
+            if c.action=="normal_summon" and is_flip(c.card,v):continue
+            ranks=[rank for rank,_,h,_ in options if h.code==c.card.code]
+            if ranks:
+                val=1080+max(ranks)-(200 if c.action=="set_monster" and not is_flip(c.card,v) else 0)
+                result[i]=_with_score(item,max(item.score,val),"consume_granted_enemy_tribute")
+    if any(x.choice.action in ("attack","attack_target") for x in result):
+        from ai.predictive import battle_choice_values
+        vals=battle_choice_values(v,tuple(x.choice for x in result),rule_trades=True)
+        for i,item in enumerate(result):
+            if item.choice.action not in ("attack","attack_target"):continue
+            val=vals.get(item.choice.index)
+            if val is not None and val<=-10000:
+                result[i]=_with_score(item,min(item.score,val),"avoid_immediately_wasteful_attack")
+            elif val is not None and val>=1800 and item.score>0:
+                result[i]=_with_score(item,val,"prefer_clean_winning_attack")
     # Prefer the useful recruiter to an equal-ATK Hat when its discard
     # effect is unavailable; do not override a real tactical score gap.
     if not v.opposing_hand_count:

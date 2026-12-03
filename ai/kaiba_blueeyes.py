@@ -131,7 +131,7 @@ def negate_worth(v):
     return a.card.attack>0
 
 def ring_rank(m,v,code):
-    if not m or not m.card or not m.face_up or not removable(m) or pending_removed(v,m):
+    if not m or not m.card or not m.face_up or not removable(m):
         return -10000
     atk=m.card.attack
     if code not in (RING,511000825):
@@ -143,6 +143,7 @@ def ring_rank(m,v,code):
         return -10000
     if atk>=v.opposing_life:
         return 1300+atk/100
+    if pending_removed(v,m):return -10000
     if atk<1600 or defensive_out_for_ring(v,m):
         return -10000
     return 850+atk/100 if m.in_attack and atk>max(1500,v.life/5) else -10000
@@ -151,16 +152,16 @@ def defensive_out_for_ring(v,m):
     from ai.early_defense import defensive_out
     return defensive_out(v,m,exclude=tuple(RINGS),include_delayed=True)
 
-def soul_options(v):
-    if not v.normal_available or v.opponent_turn or v.extra_tribute_slots:
+def soul_options(v,committed=False,stormforth=False):
+    if not v.normal_available or v.opponent_turn or (v.extra_tribute_slots and not committed):
         return ()
     result=[]
     for target in v.opposing:
-        if target.effect_target_restricted:
-            continue
+        if committed and target.slot not in v.extra_tribute_slots:continue
+        if not committed and not stormforth and target.effect_target_restricted:continue
         row=tuple(m for m in v.opposing if m!=target)
         for h in v.hand:
-            if not normal_monster(h,v) or h.level<=4 or is_flip(h,v):
+            if not normal_monster(h,v) or h.level<=4:
                 continue
             need=2 if h.level>=7 else 1
             if len(v.own)<need-1:
@@ -168,22 +169,18 @@ def soul_options(v):
             from itertools import combinations
             for group in combinations(v.own,need-1):
                 card=boosted(h,v)
-                if any(m.card and m.card.attack>=card.attack and m.slot not in v.stolen_slots for m in group):
+                if not committed and any(m.card and m.card.attack>=card.attack and m.slot not in v.stolen_slots for m in group):
                     continue
                 remaining=tuple(m for m in v.own if m not in group)
                 if len(remaining)>=5:
                     continue
                 slot=next(i for i in range(5) if all(m.slot!=i for m in remaining))
                 future=replace(v,own=remaining+(Monster(slot,card,True,True),),opposing=row,normal_available=False,battle_available=False)
-                if projected_incoming(future)>projected_incoming(v):
+                if not committed and projected_incoming(future)>=v.life>projected_incoming(v):
                     continue
                 # Taking a worthwhile opposing monster as a tribute is
                 # permanent removal, but skipping battle has a real cost.
-                if v.battle_available and projected_battle(initial(v),rule_trades=True).enemy_life<=0:
-                    continue
-                if target.card and target.card.attack<1400 and card.attack<2000:
-                    continue
-                if any(m.card and m.in_attack and m.face_up and beats(m.card.attack,target) for m in v.own) and card.attack<2000:
+                if not committed and not stormforth and v.battle_available and projected_battle(initial(v),rule_trades=True).enemy_life<=0:
                     continue
                 result.append((card.attack/100+(target_stat(target) or 1000)/100-sum(max(0,material_cost(m,v)) for m in group)/5,target,h,group))
     return tuple(sorted(result,key=lambda x:x[0],reverse=True))
@@ -385,12 +382,12 @@ def score_choices(v,choices,plan_intents=None):
                     if group:
                         value=250
                         if plan_intents is not None:plan_intents[c.index]={"role":"tribute","slots":(group.slot,),"enemy_slots":()}
-            elif a=="normal_summon" and c.card.level>4 and v.extra_tribute_slots:
-                options=soul_options(replace(v,extra_tribute_slots=()))
-                eligible=tuple(x for x in options if x[2].code==code and x[1].slot in v.extra_tribute_slots)
+            if a in ("normal_summon","set_monster") and c.card.level>4 and v.extra_tribute_slots:
+                options=soul_options(v,committed=True)
+                eligible=tuple(x for x in options if x[2].code==code and not (a=="normal_summon" and is_flip(c.card,v)))
                 if eligible:
                     _,target,_,group=eligible[0]
-                    value=950
+                    value=1080+eligible[0][0]-(200 if a=="set_monster" and not is_flip(c.card,v) else 0)
                     if plan_intents is not None:plan_intents[c.index]={"role":"tribute","slots":tuple(m.slot for m in group),"enemy_slots":(target.slot,)}
         elif a=="reposition" and code==JAR:
             m=next((m for m in v.own if m.slot==c.slot),None)

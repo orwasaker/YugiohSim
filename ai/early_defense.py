@@ -172,10 +172,14 @@ def pending_removed(v,m):
     """Public chain commitments, never infer hidden targets."""
     if m.slot in v.reserved_removal_slots+v.pronged_reserved_enemy:
         return True
-    return any((code==DARK_HOLE and not m.effect_protection and not from_view(v).spell_negated) or
-               (not enemy and ((code==RAIGEKI and not m.effect_protection) or
-               (code==MIRROR_FORCE and m.face_up and m.in_attack and not m.effect_protection)))
-               for enemy,_,_,code in v.chain_sources)
+    if m.effect_protection:return False
+    r=from_view(v)
+    return any((code==DARK_HOLE and not r.spell_negated) or
+               (code==34124316 and not r.monster_negated and not any(
+                   a.slot==slot and a.disabled for a in (v.opposing if enemy else v.own))) or
+               (not enemy and ((code==RAIGEKI and not r.spell_negated) or
+                (code==MIRROR_FORCE and m.face_up and m.in_attack and not r.trap_negated)))
+               for enemy,_,slot,code in v.chain_sources)
 
 
 def _pronged_board_value(m,v):

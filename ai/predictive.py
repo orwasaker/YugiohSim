@@ -239,7 +239,7 @@ def battle_reward(result, life, enemy_life):
     if result.life <= 0:
         return -100.0
     if result.enemy_life <= 0:
-        return 100.0
+        return 100.0+max(-10,min(10,result.gain*.25-(life-result.life)/2000))
     return result.gain + (enemy_life-result.enemy_life)/1800 - (life-result.life)/max(600,min(1800,life/2))
 
 
@@ -425,6 +425,25 @@ def equal_trade_worthwhile(attacker,target,own,opp,step,result,life,enemy_life,p
     return False
 
 
+def wasteful_attack(attacker,target,opp,step,life,enemy_life):
+    if target is None or target.card is None:return False
+    if step.life<=0:return True
+    if step.enemy_life<enemy_life or len(step.opp)<len(opp) or step.gain>0:return False
+    return step.life<life or not any(m.slot==attacker.slot for m in step.own)
+
+
+def profitable_morph_sacrifice(own,opp,step,result,life,enemy_life,ready,morphs,deck,cost,policy,protect,metal,pendants,attacker):
+    if not morphs or step.life<=0:return False
+    remaining=tuple(i for i in ready if i!=attacker.slot)
+    improved=any(m.card and m.slot in remaining and any(a.slot==m.slot and a.card and m.card.attack>a.card.attack for a in own) for m in step.own)
+    weakened=any(m.card and any(a.slot==m.slot and a.card and m.card.attack<a.card.attack for a in opp) for m in step.opp)
+    if not (improved or weakened and remaining):return False
+    if len(result.moves)<2:return False
+    if result.enemy_life>=enemy_life and len(result.opp)>=len(opp):return False
+    skip=battle_rollout(own,opp,life,enemy_life,remaining,morphs,deck,cost,policy,protect,metal,pendants)
+    return battle_reward(result,life,enemy_life)>battle_reward(skip,life,enemy_life)+.5
+
+
 @lru_cache(maxsize=16384)
 def battle_rollout(own, opp, life, enemy_life, ready, morphs=(), deck=None, attack_cost=0, trade_policy=None, protect_own=False, metal_slots=(), pendants=()):
     """Search attack order, target order and stopping, with each slot used once.
@@ -457,6 +476,9 @@ def battle_rollout(own, opp, life, enemy_life, ready, morphs=(), deck=None, atta
                 rest = battle_rollout(step.own, step.opp, step.life, step.enemy_life,
                                       tuple(i for i in ready if i != attacker.slot),morphs,left,attack_cost,trade_policy,protect_own,metal_slots,pendants)
                 result = replace(rest, gain=step.gain+rest.gain, moves=step.moves+rest.moves)
+            if trade_policy is not None and wasteful_attack(attacker,target,opp,step,life,enemy_life):
+                if not profitable_morph_sacrifice(own,opp,step,result,life,enemy_life,ready,morphs,deck,attack_cost,trade_policy,protect_own,metal_slots,pendants,attacker):
+                    continue
             if trade_policy is not None and not equal_trade_worthwhile(attacker,target,own,opp,step,result,life,enemy_life,trade_policy):
                 continue
             # Milling ordinary cards is not itself a reason to avoid attacking.
@@ -555,10 +577,10 @@ def after_battle(s, result):
 
 
 def outcome_value(s, result):
-    if result.enemy_life <= 0:
-        return 100.0
     if result.life <= 0:
         return -100.0
+    if result.enemy_life <= 0:
+        return battle_reward(result,s.life,s.enemy_life)
     return .85*battle_reward(result,s.life,s.enemy_life)-.9*opponent_reply(after_battle(s,result),result.opp)
 
 
@@ -634,6 +656,10 @@ def battle_choice_values(view, choices, rule_trades=False):
                 rest=battle_rollout(step.own,step.opp,step.life,step.enemy_life,
                                     tuple(i for i in ready if i!=attacker.slot),morph_targets(s),s.deck-paid,cost,trade_policy,s.own_battle_protected,metalmorph_slots(s),pendant_links(s))
                 result=replace(rest,gain=step.gain+rest.gain,moves=step.moves+rest.moves)
+            if step.life<=0 or (wasteful_attack(attacker,target,s.opp,step,s.life,s.enemy_life)
+                    and not profitable_morph_sacrifice(s.own,s.opp,step,result,s.life,s.enemy_life,ready,morph_targets(s),s.deck,cost,trade_policy,s.own_battle_protected,metalmorph_slots(s),pendant_links(s),attacker)):
+                scores.append(-10000.0)
+                continue
             if trade_policy is not None and not equal_trade_worthwhile(attacker,target,s.own,s.opp,step,result,s.life,s.enemy_life,trade_policy):
                 scores.append(-1000.0)
                 continue
