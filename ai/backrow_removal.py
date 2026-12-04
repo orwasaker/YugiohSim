@@ -58,6 +58,9 @@ def target_value(removal,opposing,slot,code,face,v):
     if removal in FACEUP_ONLY and not face:return -10000
     if face and spent_chain_card(code,opposing,slot,v):return -10000
     if face and opposing and code is not None:
+        from ai.kaiba_destiny import enemy_board_priority
+        destiny=enemy_board_priority(v,slot,code)
+        if destiny is not None:return destiny
         urgent=max(urgent_public_backrow(code,v,removal,slot),urgent_equip_target(code,v))
         if urgent:return urgent
     if face and code is not None and code in BACKROW_GATES:
@@ -223,6 +226,12 @@ def critical_sweep_value(code,v,choice=None):
     storm=code==HEAVY_STORM
     own,enemy=sweep_counts(v,code,choice)
     if not enemy:return -10000
+    from ai.kaiba_destiny import own_board_progress, enemy_board_progress
+    own_destiny=own_board_progress(v)
+    enemy_destiny=enemy_board_progress(v)
+    # A one-sided wipe or a single target is sufficient to stop F.
+    # Do not sacrifice a live own alternate win for an ordinary sweep.
+    if storm and own_destiny and enemy_destiny<4:return -10000
     protected=storm and own_live_snatch(v)
     # Prefer the one-sided removal if already usable. Respect Anti-Spell
     # and actual ready-set status, not merely a copy somewhere in deck.
@@ -230,6 +239,10 @@ def critical_sweep_value(code,v,choice=None):
         return -10000
     if storm and own and any(c.code in DUSTERS for c in v.ready_set_spells):
         return -10000
+    if enemy_destiny:
+        if storm and own and enemy_destiny<4 and any(c.code in (5318639,60082869,37576645) for c in (*v.hand,*v.ready_set_spells)):
+            return -10000
+        return 1160+enemy_destiny*20
     active=v.opposing_backrow if v.active_opposing_backrow is None else v.active_opposing_backrow
     active=set(k for k in active if k is not None and k not in v.disabled_floodgates)
     types=dict(v.card_types)

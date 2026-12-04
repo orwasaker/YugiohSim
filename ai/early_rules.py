@@ -7,7 +7,7 @@ from ai.floodgates import from_view, card_activation_state, delayed_spell_value
 
 HANE_HANE = 7089711
 TRAP_MASTER = 46461247
-RULE_PILOTS = frozenset({"yugi_cpu01", "yugi_cpu02", "yugi_cpu03", "yugi_cpu04", "yugi_cpuj", "yugi_cpujj", "yugi_cpuk", "yugi_cpukk", "kaiba_blueeyes", "kaiba_deck", "kaiba_dragon", "kaiba_equip", "kaiba_fusion", "kaiba_gensaku", "kaiba_hand", "kaiba_inifu"})
+RULE_PILOTS = frozenset({"yugi_cpu01", "yugi_cpu02", "yugi_cpu03", "yugi_cpu04", "yugi_cpuj", "yugi_cpujj", "yugi_cpuk", "yugi_cpukk", "kaiba_blueeyes", "kaiba_deck", "kaiba_dragon", "kaiba_equip", "kaiba_fusion", "kaiba_gensaku", "kaiba_hand", "kaiba_inifu", "kaiba_j"})
 REAPER = 33066139
 BACKROW_FLIPS = frozenset({TRAP_MASTER, REAPER})
 KURIBOH = 40640057
@@ -146,7 +146,7 @@ def bounce_priority(target, v):
     return 40 if flags & SPECIAL else 25 if target.card.level > 4 else 0
 
 
-IMPORTANT_TRAPS = frozenset({61740673,51452091,18807108,18807109,58921041,88279736,82732705})
+IMPORTANT_TRAPS = frozenset({61740673,51452091,18807108,18807109,58921041,88279736,82732705,94212438})
 
 
 def trap_master_targets(v):
@@ -167,6 +167,9 @@ def trap_master_target_rank(c, v):
     typ = types.get(code,0)
     if c.opposing_target:
         if face and typ&4:
+            from ai.kaiba_destiny import enemy_board_priority
+            value=enemy_board_priority(v,c.slot,code)
+            if value is not None:return 1000+value if value>0 else value
             from ai.floodgates import BACKROW_GATES
             return 500 if code in BACKROW_GATES or code in IMPORTANT_TRAPS else 350
         return 200 if not face else -10000
@@ -621,6 +624,8 @@ def discard_cost(indices, v):
     # Low-impact cards are preferred discard payments, not precious
     # resources. Keep their ordinary activation and set policies intact.
     cost -= 100*sum(c.code in (48642904,3027001) for c in lost)
+    from ai.kaiba_destiny import discard_adjustment
+    cost += discard_adjustment(v,lost,kept)
     # The sole exception is keeping a summon that wins THIS turn on an
     # empty enemy board. Penalize losing every available lethal summon,
     # rather than making powerful spells cheap whenever lethal exists.
