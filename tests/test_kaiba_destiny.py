@@ -62,6 +62,12 @@ class DestinyBoard(unittest.TestCase):
         early=replace(v,opposing_backrow=(BOARD,I))
         self.assertLess(critical_sweep_value(STORM,early),0)
         self.assertGreater(critical_sweep_value(STORM,v),0)
+    def test_spend_set_mst_to_free_last_message_zone(self):
+        v=view(own_face_up_backrow=(BOARD,I,N,A),own_backrow=(BOARD,I,N,A,MST),
+               opposing_backrow=(None,),opponent_turn=True,end_phase=True)
+        a=Choice(0,"chain",Card(MST,0,0,0),origin_zone=8,origin_slot=4)
+        self.assertGreater(quick_removal_priority(a,v),0)
+        self.assertLess(quick_removal_priority(a,replace(v,end_phase=False)),0)
     def test_no_second_removal_when_piece_already_targeted(self):
         v=view(opposing_backrow=(BOARD,I),backrow_slots=((True,0,BOARD,True),(True,1,I,True)),
                reserved_backrow_targets=((True,0),))

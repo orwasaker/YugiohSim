@@ -226,8 +226,8 @@ def critical_sweep_value(code,v,choice=None):
     storm=code==HEAVY_STORM
     own,enemy=sweep_counts(v,code,choice)
     if not enemy:return -10000
-    from ai.kaiba_destiny import own_board_progress, enemy_board_progress
-    own_destiny=own_board_progress(v)
+    from ai.kaiba_destiny import own_board_progress, enemy_board_progress, board_present, combo_possible
+    own_destiny=own_board_progress(v) or int(board_present(v) and combo_possible(v))
     enemy_destiny=enemy_board_progress(v)
     # A one-sided wipe or a single target is sufficient to stop F.
     # Do not sacrifice a live own alternate win for an ordinary sweep.
@@ -352,6 +352,13 @@ def quick_removal_priority(choice,v):
         choice.origin_slot in v.threatened_own_backrow_slots or
         any(enemy and k in MASS_DESTRUCTION for enemy,_,_,k in v.chain_sources))
     if threatened:return 1190+best/100
+    # A set MST/Dust occupying the final zone can itself free that
+    # zone before the next letter is placed. Use a valid opposing
+    # target even when it is an older set.
+    from ai.kaiba_destiny import occupied, own_board_progress
+    if (v.opponent_turn and v.end_phase and choice.origin_zone==SZONE
+            and occupied(v)>=5 and own_board_progress(v)>=3):
+        return 1210+best/100
     if best>=100:return 1130+best/10
     if v.opponent_turn and v.end_phase and any(
             e and not face and slot in v.opposing_newly_set_backrow_slots and

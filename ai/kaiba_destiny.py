@@ -86,10 +86,8 @@ def own_board_progress(v):
 def normal_defense(v,result,progress):
     """At FIN/FINA, favor actions that improve survival, not a blanket stall."""
     if progress<3 or v.opponent_turn:return
-    from ai.early_rules import projected_incoming, boosted, KURIBOH, EXODIA, is_flip, normal_monster
+    from ai.early_rules import projected_incoming, boosted, KURIBOH, EXODIA, normal_monster
     from ai.predictive import initial, projected_battle, battle_restricted
-    from ai.germ_lethal import winning_crashes
-    from ai.kaiba_position import MAIDEN
     from ai.decks.yugi_set1 import clear_lethal
     if any(x.contributions.get("giant_germ_winning_crash",0)>0 for x in result):return
     if v.battle_available and clear_lethal(v,v.opposing):return
@@ -99,8 +97,8 @@ def normal_defense(v,result,progress):
     bonus=260 if progress==4 else 220
     for i,item in enumerate(tuple(result)):
         c=item.choice
-        if item.score<=-10000:continue
-        if c.action=="set_monster" and c.card and c.card.level<=4 and c.card.code!=KURIBOH and not(v.exodia_possible and c.card.code in EXODIA):
+        if item.score<=-100000000:continue
+        if c.action=="set_monster" and item.score>-10000 and c.card and c.card.level<=4 and c.card.code!=KURIBOH and not(v.exodia_possible and c.card.code in EXODIA):
             if not normal_monster(c.card,v) or len(v.own)>=5:continue
             slot=next(j for j in range(5) if all(m.slot!=j for m in v.own))
             f=replace(v,own=v.own+(Monster(slot,boosted(c.card,v),False,False),))
@@ -187,8 +185,8 @@ def shared_destiny_preferences(v,result):
                 if (new_slot and count>=5-reserve) or (progress>=3 and count>=4 and not new_slot):
                     value=-10000
                     reason="destiny_reserve_message_zone"
-                elif progress>=3 and item.score>0 and item.score<1000:
-                    value=min(item.score,80)
+                elif progress>=3 and 0<item.score<1000:
+                    value=-10000
                     reason="destiny_conserve_late_backrow"
         if value is not None:result[i]=ScoredChoice(c,{reason:value})
     if viable and progress>=3 and not (r.trap_negated or r.trap_prohibited):
