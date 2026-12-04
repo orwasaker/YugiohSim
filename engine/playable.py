@@ -2299,6 +2299,12 @@ class PlayableDuel:
                     k,face=row.get((seat!=player,slot),(None,False))
                     return target_value(view.effect_code,seat!=player,slot,k,face,view)
                 slots=tuple(sorted(range(len(raw.targets)),key=backrow_rank,reverse=True)[:lo])
+        if raw.label=="select_group" and view.effect_code in (81480460,81480461) and raw.targets and all(t[1]==LOCATION_MZONE for t in raw.targets):
+            from ai.kaiba_mixed import barrel_target_rank
+            lo,hi=raw.selection_bounds
+            row={m.slot:m for m in view.opposing}
+            slots=tuple(sorted(range(len(raw.targets)),key=lambda i:barrel_target_rank(
+                view,row.get(raw.targets[i][2]) if raw.targets[i][0]!=player else None),reverse=True)[:lo])
         if raw.label=="select_group" and view.effect_code==64631466 and raw.targets and all(t[1]==LOCATION_MZONE for t in raw.targets):
             from ai.ritual_policy import absorption_rank
             lo,hi=raw.selection_bounds

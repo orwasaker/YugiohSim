@@ -885,6 +885,8 @@ def apply_shared_preferences(v,ranked,profile=None,plan_intents=None):
     from ai.ritual_policy import apply_ritual_preferences, apply_relinquished_combat
     apply_ritual_preferences(v,result)
     apply_relinquished_combat(v,result)
+    from ai.kaiba_mixed import apply_mixed_monster_preferences
+    apply_mixed_monster_preferences(v,result)
     # Final voluntary safety veto, after all tactical and plan bonuses.
     from ai.consequences import wipe_damage, target_is_unsafe, unsafe_materials
     from ai.backrow_removal import SINGLE_DESTRUCTION, records, target_value
