@@ -84,8 +84,10 @@ func setup(data: Dictionary, graphics: Art, cover: Texture2D, lookup: Callable) 
 	back = cover
 	face_for = lookup
 	panel_material.shader = PANEL_SHADER
-	link_icon = ImageTexture.create_from_image(Image.load_from_file(
-		ProjectSettings.globalize_path("res://assets/deck_link_rating.png")))
+	var link_pixels := Image.load_from_file(ProjectSettings.globalize_path("res://assets/deck_link_rating.png"))
+	# Clear the small multiplier so the row can render a legible one.
+	link_pixels.fill_rect(Rect2i(13,11,6,5), Color.TRANSPARENT)
+	link_icon = ImageTexture.create_from_image(link_pixels)
 	pendulum_icon = ImageTexture.create_from_image(Image.load_from_file(
 		ProjectSettings.globalize_path("res://assets/deck_pendulum_scale.png")))
 	rank_icon = ImageTexture.create_from_image(Image.load_from_file(
@@ -506,16 +508,19 @@ func stat(value: int) -> String:
 	return "?" if value < 0 else str(value)
 
 func draw_stat_line(value: String, origin: Vector2) -> void:
-	for i in range(value.length()):
-		var symbol := value[i]
-		var rect := Rect2(origin + Vector2(6*i,0),Vector2(6,13))
+	for symbol in value:
 		if symbol == "?":
-			label(browser,symbol,rect,10,Color.PLUM)
-		elif symbol == "/":
+			label(browser, symbol, Rect2(origin + Vector2(0,-1), Vector2(9,15)), 14, Color.PLUM)
+			origin.x += 9
+			continue
+		var rect := Rect2(origin, Vector2(6,13))
+		if symbol == "/":
 			image(browser,art.bitmap("../deck_c/font/font_k_sura"),rect)
 		else:
 			var glyph := art.crop("../deck_c/font/font_k_kousyu",Rect2(int(symbol)*6,0,6,13))
 			image(browser,glyph,rect)
+		origin.x += 6
+
 
 func draw_icons(card: Dictionary,y: int) -> void:
 	var attr := int(card.get("attribute",0))
@@ -554,6 +559,10 @@ func draw_rating(card: Dictionary, origin: Vector2) -> void:
 	elif flags & TYPE_XYZ:
 		icon = rank_icon
 	draw_row_icon(icon, origin, 19)
+	if flags & TYPE_LINK:
+		var multiplier := label(browser, "×", Rect2(origin + Vector2(11,5), Vector2(9,13)), 12, Color("#d4e4ff"))
+		multiplier.add_theme_color_override("font_outline_color", Color("#161b50"))
+		multiplier.add_theme_constant_override("outline_size", 2)
 	label(browser, str(int(card.level)), Rect2(origin + Vector2(19,0), Vector2(15,17)),
 		11, Color.SKY_BLUE)
 
@@ -725,6 +734,10 @@ func stage_point(viewport_point: Vector2) -> Vector2:
 
 
 func _input(event: InputEvent) -> void:
+	if drag_card.is_empty() and event is InputEventMouseButton and event.pressed:
+		if event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN] and scroll_description_wheel(event):
+			get_viewport().set_input_as_handled()
+			return
 	if drag_card.is_empty():
 		return
 	if event is InputEventMouseMotion:
@@ -753,6 +766,21 @@ func _input(event: InputEvent) -> void:
 		elif event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:
 			cancel_drag()
 			get_viewport().set_input_as_handled()
+
+
+func scroll_description_wheel(event: InputEventMouseButton) -> bool:
+	var point := stage_point(event.position)
+	# Keep wheel scrolling available to the catalogue while the pointer is over it.
+	if inspected < 0 or point.x >= browser.position.x or not Rect2(Vector2.ZERO, BASE).has_point(point):
+		return false
+	var scrollbar := details.scroll.get_v_scroll_bar()
+	if scrollbar.max_value <= scrollbar.page:
+		return false
+	if details.scroll_animation != null and details.scroll_animation.is_valid():
+		details.scroll_animation.kill()
+	var direction := -1 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1
+	scrollbar.value += direction * Inspector.LINE_STEP * event.factor
+	return true
 
 
 func cancel_drag() -> void:
