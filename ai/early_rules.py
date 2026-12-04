@@ -618,6 +618,9 @@ def discard_cost(indices, v):
     # Resource and combo bonuses must never outweigh a game-changing
     # spell. An already-achievable alternate win remains more important.
     cost += 1500*sum(protected_discard(c,v) for c in lost)
+    # Low-impact cards are preferred discard payments, not precious
+    # resources. Keep their ordinary activation and set policies intact.
+    cost -= 100*sum(c.code in (48642904,3027001) for c in lost)
     # The sole exception is keeping a summon that wins THIS turn on an
     # empty enemy board. Penalize losing every available lethal summon,
     # rather than making powerful spells cheap whenever lethal exists.

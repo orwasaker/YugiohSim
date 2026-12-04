@@ -866,6 +866,8 @@ def apply_shared_preferences(v,ranked,profile=None):
     _avoid_topdeck_equips(v,result)
     _preserve_tribute_resources(v,result)
     _strongest_lethal_removal(v,result)
+    from ai.germ_lethal import prefer_germ_lethal
+    prefer_germ_lethal(v,result)
     from ai.backrow_removal import quick_removal_priority, QUICK_REMOVAL
     for i,item in enumerate(result):
         c=item.choice
