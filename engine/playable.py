@@ -2160,9 +2160,13 @@ class PlayableDuel:
             if self.is_ai(player):
                 # Apply after all pilot/predictive scores and continuation
                 # bonuses, but never alter the native candidate list.
-                ranked = apply_shared_preferences(view, ranked, profile=self.ai_profiles[player])
+                ranked = apply_shared_preferences(view, ranked, profile=self.ai_profiles[player],plan_intents=plan_intents)
             tribute_priority = None
-            if self.is_ai(player) and self.pending_tribute and (view.extra_tribute_slots or view.stolen_slots or view.life<=2500 or self.pending_tribute_code==52675689 or any(m.card and m.card.code==64631466 for m in view.own)):
+            destiny_clearance=False
+            if self.is_ai(player) and self.pending_tribute and self.ai_profiles[player]=="kaiba_j":
+                from ai.kaiba_destiny import needs_equip_clearance
+                destiny_clearance=needs_equip_clearance(view)
+            if self.is_ai(player) and self.pending_tribute and (view.extra_tribute_slots or view.stolen_slots or view.life<=2500 or self.pending_tribute_code==52675689 or any(m.card and m.card.code==64631466 for m in view.own) or destiny_clearance):
                 # Native legal groups are authoritative. Safety comes before
                 # the saved plan and before the preference for enemy bodies.
                 from ai.consequences import unsafe_materials
@@ -2189,7 +2193,16 @@ class PlayableDuel:
                             return -10000000
                     external=sum(i in view.extra_tribute_slots for i in enemy)
                     temporary=sum(i in view.stolen_slots and i not in view.equipped_control_slots for i in own)
-                    return 100*int(safe)+10*external+temporary
+                    clearance=0
+                    if safe and destiny_clearance:
+                        # Keep the exact safe clearance group chosen before
+                        # the summon; native prompts may offer other groups.
+                        intent=self.ai_plan_intents[player]
+                        planned=set(intent.get("slots",())) if intent.get("role")=="tribute" else set()
+                        picked=set(own+old_own)
+                        if planned and picked and picked.issubset(planned):
+                            clearance=6
+                    return 100*int(safe)+10*external+temporary+clearance
                 best = max(ranked, key=lambda option: (tribute_priority(option), option.score, -(option.choice.slot or 0))).choice
             else:
                 best = max(ranked, key=lambda option: (option.score, -(option.choice.slot or 0))).choice
@@ -2306,6 +2319,9 @@ class PlayableDuel:
                     m=own.get(slot) if seat==player else None
                     if m is None or unsafe_materials(view,(slot,)):return -10000000
                     rank=share_material_rank(view,m) if not view.opponent_turn else -material_cost(m,view)
+                    if self.ai_profiles[player]=="kaiba_j" and not view.opponent_turn:
+                        from ai.kaiba_destiny import clearance_share_rank
+                        rank=max(rank,clearance_share_rank(view,m))
                     return rank if rank>-10000 else -20000-min(10000,max(-100,material_cost(m,view)))
                 m=opposing.get(slot) if seat!=player else None
                 return block_target_rank(view,m) if view.effect_code==25880422 else doomed_target_rank(view,m)

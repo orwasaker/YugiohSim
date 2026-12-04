@@ -104,6 +104,23 @@ class RelinquishedCombat(unittest.TestCase):
         self.assertFalse(relinquished_crashes(replace(v,opposing=(replace(v.opposing[0],in_attack=False),))))
         self.assertFalse(relinquished_crashes(replace(v,relinquished_used_slots=(0,))))
         self.assertFalse(relinquished_crashes(replace(v,attack_declarations_blocked=True)))
+    def test_no_crash_if_normal_attacker_can_clear(self):
+        from ai.ritual_policy import relinquished_crashes
+        v=self.situation()
+        rel=replace(v.own[0],card=R,absorbed_card=123)
+        sonic=Monster(1,Card(SONIC_BIRD,1400,1000),True,True)
+        baby=Monster(2,Card(88819587,1200,700),True,True)
+        enemy=Monster(0,baby.card,True,True)
+        v=replace(v,own=(rel,sonic,baby),opposing=(enemy,),life=5000,opposing_life=8000)
+        self.assertFalse(relinquished_crashes(v))
+        # The reflection is still a win if the opposing LP are low enough.
+        self.assertTrue(relinquished_crashes(replace(v,opposing_life=1000)))
+        self.assertTrue(relinquished_crashes(replace(v,battle_available=False,battle_active=True,battle_ready_slots=(0,))))
+    def test_absorption_attack_strictly_dominates_defense(self):
+        from ai.ritual_policy import absorption_rank
+        a=Monster(0,Card(1,1400,1000),True,True)
+        b=Monster(1,Card(2,1300,3000),True,False)
+        self.assertGreater(absorption_rank(a),absorption_rank(b))
     def test_tribute_only_when_unaffordable_and_stronger(self):
         from ai.ritual_policy import relinquished_tribute_allowed, apply_relinquished_combat
         v=self.situation()

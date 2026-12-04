@@ -21,7 +21,9 @@ def absorption_rank(monster,original_attacks=(),original_defenses=()):
     defense=max(0,dict(original_defenses).get(c.code,c.defense))
     # Prefer gaining usable stats and removing a strong public threat.
     # A remembered face-down identity does not grant ATK or DEF.
-    return 100+(atk+.35*defense)/50+max(0,c.attack-atk)/100
+    # Strict ATK ordering: the original ATK becomes Relinquished's ATK.
+    # Current threat and DEF only break ties; DEF never beats higher ATK.
+    return 100+atk/10+min(99999,max(0,c.attack))/10000000+min(99999,defense)/100000000
 
 
 def prefer_attack(life,opposing):
@@ -141,7 +143,7 @@ def relinquished_crashes(v,declared=False):
     Never model a second use of the once-per-turn effect."""
     from ai.predictive import (initial, battle_restricted, attack_cost, attack_step,
         after_battle, absorb_monster, possible_targets, morph_targets,
-        metalmorph_slots, pendant_links, state_restrictions)
+        metalmorph_slots, pendant_links, state_restrictions, battle_rollout, ready_slots)
     if v.opponent_turn or v.main_phase_2 or not (v.battle_available or v.battle_active or declared):
         return ()
     s=initial(v)
@@ -150,14 +152,18 @@ def relinquished_crashes(v,declared=False):
     cost=0 if declared else attack_cost(s)
     if cost and s.deck<=cost:
         return ()
-    ready=v.battle_ready_slots if v.battle_active and not declared else None
+    ready=v.battle_ready_slots if v.battle_active else None
+    available=set(ready if ready is not None else ready_slots(s.own))
+    if declared and v.attacking is not None:
+        available.add(v.attacking.slot)
+    morphs,metal,pendants=morph_targets(s),metalmorph_slots(s),pendant_links(s)
     options=[]
     for source in s.own:
         if (not source.card or source.card.code!=RELINQUISHED or source.absorbed_card<0
                 or source.disabled or not source.face_up or not source.in_attack
                 or source.cannot_attack or source.slot in s.absorption_used
                 or source.slot in s.temporary
-                or ready is not None and source.slot not in ready):
+                or source.slot not in available):
             continue
         if declared and (v.attacking is None or v.attacking.slot!=source.slot):
             continue
@@ -166,11 +172,32 @@ def relinquished_crashes(v,declared=False):
                     or target.card.attack<=source.card.attack or target.effect_target_restricted):
                 continue
             step=attack_step(s.own,s.opp,s.life,s.enemy_life,source,target,
-                             morph_targets(s),s.own_battle_protected,metalmorph_slots(s),pendant_links(s))
+                             morphs,s.own_battle_protected,metal,pendants)
             survivor=next((m for m in step.own if m.slot==source.slot),None)
             remaining=next((m for m in step.opp if m.slot==target.slot),None)
             if step.life<=0 or survivor is None or survivor.absorbed_card>=0 or remaining is None:
                 continue
+            # A normal attack can clear this blocker and preserve both
+            # our LP and the shield. Other attackers can then hit directly.
+            # Do not sacrifice this Battle Phase for a redundant MP2 play.
+            other_ready=tuple(slot for slot in available if slot!=source.slot)
+            if step.enemy_life>0:
+                can_clear=False
+                for other in s.own:
+                    if (other.slot not in other_ready or not other.card or not other.face_up
+                            or not other.in_attack or other.cannot_attack or target not in possible_targets(other,s.opp)):
+                        continue
+                    normal=attack_step(s.own,s.opp,s.life,s.enemy_life,other,target,
+                                       morphs,s.own_battle_protected,metal,pendants)
+                    if normal.life>=s.life and not any(m.slot==target.slot for m in normal.opp):
+                        can_clear=True
+                        break
+                if can_clear:continue
+            if other_ready and not declared:
+                ordinary=battle_rollout(s.own,s.opp,s.life,s.enemy_life,other_ready,
+                                       morphs,s.deck,cost,(s.temporary,s.types),False,metal,pendants)
+                if ordinary.enemy_life<=0 and ordinary.life>=step.life:
+                    continue
             child=after_battle(s,step)
             if step.enemy_life>0 and absorb_monster(child,survivor,remaining) is None:
                 continue

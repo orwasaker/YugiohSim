@@ -651,7 +651,7 @@ def _avoid_topdeck_equips(v,result):
             result[i]=_with_score(item,min(item.score,max(scores)-.01),"prefer_equip_without_draw_lock")
 
 
-def apply_shared_preferences(v,ranked,profile=None):
+def apply_shared_preferences(v,ranked,profile=None,plan_intents=None):
     result=list(ranked)
     _save_raigeki(v,result)
     _chain_doomed_materials(v,result)
@@ -881,7 +881,7 @@ def apply_shared_preferences(v,ranked,profile=None):
             if card_activation_state(c,v):val=-10000
             result[i]=_with_score(item,val,"quick_removal_end_phase_or_threatened")
     from ai.kaiba_destiny import shared_destiny_preferences
-    shared_destiny_preferences(v,result,profile=profile)
+    shared_destiny_preferences(v,result,profile=profile,plan_intents=plan_intents)
     from ai.ritual_policy import apply_ritual_preferences, apply_relinquished_combat
     apply_ritual_preferences(v,result)
     apply_relinquished_combat(v,result)

@@ -7,6 +7,8 @@ from ai.floodgates import from_view, card_activation_state
 
 BOARD=94212438
 FAKE_TRAP=3027001
+NEGATE_ATTACK=14315573
+SHARE_PAIN=56830749
 MESSAGES=frozenset({31893528,67287533,94772232,30170981})
 PIECES=MESSAGES|{BOARD}
 PERSISTENT=0x20000|0x40000|0x1000000
@@ -129,7 +131,7 @@ def normal_defense(v,result,progress):
             elif progress==4 and (battle.life-danger<v.life-incoming and len(battle.own)<len(v.own)):
                 result[i]=ScoredChoice(c,{"destiny_preserve_defenders":min(item.score,1)})
 
-def shared_destiny_preferences(v,result,profile=None):
+def shared_destiny_preferences(v,result,profile=None,plan_intents=None):
     """After ordinary pilot scores, before the final common safety guard."""
     from ai.early_rules import VOLUNTARY, projected_incoming
     visible=visible_pieces(v)
@@ -153,6 +155,10 @@ def shared_destiny_preferences(v,result,profile=None):
         if a=="set_spell_trap" and code==BOARD:
             # One F only. Leave room for the first message.
             value=90 if viable and not has_board and count<=3 else -10000
+        elif a in ("activate","chain") and code==NEGATE_ATTACK and profile=="kaiba_j" and BOARD in visible and not card_activation_state(c,v):
+            # A legal attack response both protects LP and frees the zone.
+            value=1450
+            reason="destiny_always_use_negate_attack"
         elif a=="set_spell_trap" and code in MESSAGES:
             value=-10000
         elif a=="set_spell_trap" and code==FAKE_TRAP and viable:
@@ -175,7 +181,7 @@ def shared_destiny_preferences(v,result,profile=None):
         elif a in ("activate","chain") and code in MESSAGES and optional:
             # Messages enter through F, never ordinary spell activation.
             value=-10000
-        elif viable and (has_board or has_hand_board):
+        elif viable and (has_board or has_hand_board or profile=="kaiba_j"):
             # One free slot after F is set or activated. With no set F
             # yet, reserve its own zone as well as the first letter.
             reserve=1 if has_board else 2
@@ -194,9 +200,131 @@ def shared_destiny_preferences(v,result,profile=None):
                 elif progress>=3 and 0<item.score<1000:
                     value=-10000
                     reason="destiny_conserve_late_backrow"
+                elif typ&0x40000 and profile=="kaiba_j" and progress>=2 and count>=3 and item.score<1000:
+                    # Do not fill the next needed zone merely to boost a
+                    # body that we will immediately have to release.
+                    value=-10000
+                    reason="destiny_avoid_new_late_equipment"
         if value is not None:result[i]=ScoredChoice(c,{reason:value})
     if viable and progress>=3 and not (r.trap_negated or r.trap_prohibited):
         normal_defense(v,result,progress)
+    if profile=="kaiba_j" and viable:
+        clear_equipped_zones(v,result,plan_intents)
+
+def equipped_zone_count(v,slots):
+    """Only our equipment leaves our own S/T row."""
+    slots=set(slots)
+    return sum(not source and not target and slot in slots
+               for source,target,slot,code in v.equip_links)
+
+def needs_equip_clearance(v):
+    if not combo_possible(v):return False
+    progress=own_board_progress(v)
+    # Start freeing persistent slots before the last letter is blocked;
+    # if F is still in hand, leave room for F and its first message.
+    return (board_present(v) or any(c.code==BOARD for c in v.hand)) and (
+        occupied(v)>=4 or progress>=3) and equipped_zone_count(v,(m.slot for m in v.own))>0
+
+def _released_view(v,own_slots,enemy_slots=()):
+    from ai.consequences import pendant_damage
+    own,enemy=set(own_slots),set(enemy_slots)
+    return replace(v,own=tuple(m for m in v.own if m.slot not in own),
+                   opposing=tuple(m for m in v.opposing if m.slot not in enemy),
+                   life=v.life-pendant_damage(v,own,enemy),
+                   stolen_slots=tuple(i for i in v.stolen_slots if i not in own),
+                   equipped_control_slots=tuple(i for i in v.equipped_control_slots if i not in own),
+                   equip_links=tuple(link for link in v.equip_links
+                                     if link[2] not in (enemy if link[1] else own)))
+
+def clearance_tribute_groups(v,card,defensive=False):
+    """Native-legal tribute groups that clear equipment and keep us alive."""
+    from itertools import combinations
+    from ai.early_rules import (boosted, normal_monster, is_flip, projected_incoming,
+        material_cost, invitation_tribute_allowed, INVITATION_CODE, temporary_tribute, EXODIA)
+    from ai.ritual_policy import relinquished_tribute_allowed
+    if not needs_equip_clearance(v) or v.extra_tribute_slots or not card or not normal_monster(card,v) or card.level<=4:
+        return ()
+    if not defensive and is_flip(card,v):return ()
+    summoned=boosted(card,v)
+    n=2 if card.level>=7 else 1
+    choices=[]
+    for group in combinations(v.own,n):
+        slots=tuple(m.slot for m in group)
+        freed=equipped_zone_count(v,slots)
+        if not freed:continue
+        if card.code==INVITATION_CODE and any(not invitation_tribute_allowed(m) for m in group):continue
+        if any(m.card and v.exodia_possible and m.card.code in EXODIA for m in group):continue
+        if any(not relinquished_tribute_allowed(m,summoned,v.opposing,v.life,
+                    temporary_tribute(v,m),defensive) for m in group):continue
+        future=_released_view(v,slots)
+        if future.life<=0:continue
+        slot=next(i for i in range(5) if all(m.slot!=i for m in future.own))
+        future=replace(future,own=future.own+(Monster(slot,summoned,not defensive,not defensive),))
+        incoming=projected_incoming(future)
+        if incoming>=future.life:continue
+        # More open zones first; favor a useful replacement and keep LP.
+        rank=freed*120+max(summoned.attack if not defensive else summoned.defense,0)/100-sum(material_cost(m,v) for m in group)/5-incoming/100
+        choices.append((rank,slots))
+    return tuple(sorted(choices,reverse=True))
+
+def clearance_share_rank(v,body):
+    """Share the Pain frees our equipment even when the enemy chooses
+    their least valuable monster. Never assume a particular enemy release."""
+    from ai.early_rules import projected_incoming, material_cost, temporary_tribute, EXODIA
+    if (not needs_equip_clearance(v) or body is None or not v.opposing
+            or body.card and v.exodia_possible and body.card.code in EXODIA
+            or body.card and body.card.code==64631466 and not temporary_tribute(v,body)):
+        return -10000
+    freed=equipped_zone_count(v,(body.slot,))
+    if not freed:return -10000
+    worst=0
+    for target in v.opposing:
+        future=_released_view(v,(body.slot,),(target.slot,))
+        if future.life<=0:return -10000
+        incoming=projected_incoming(future)
+        if incoming>=future.life:return -10000
+        worst=max(worst,incoming)
+    return 700+min(150,freed*60)-material_cost(body,v)/5-worst/100
+
+def clear_equipped_zones(v,result,plan_intents=None):
+    if v.opponent_turn or not needs_equip_clearance(v):return
+    from ai.predictive import initial, projected_battle
+    from ai.floodgates import card_activation_state
+    battle=projected_battle(initial(v),rule_trades=True) if v.battle_available else None
+    if battle and battle.enemy_life<=0 and battle.life>0:return
+    # Prefer taking good attacks before releasing the equipped attackers.
+    delay=bool(battle and battle.moves and battle.life>=v.life and
+               (battle.enemy_life<v.opposing_life or len(battle.opp)<len(v.opposing)))
+    candidates=[]
+    for i,item in enumerate(tuple(result)):
+        c=item.choice
+        code=c.card.code if c.card else c.source_code
+        if item.score<=-100000000:continue
+        if c.action in ("normal_summon","set_monster") and c.card and c.card.level>4:
+            groups=clearance_tribute_groups(v,c.card,c.action=="set_monster")
+            if groups:
+                rank,slots=groups[0]
+                candidates.append((i,850+rank/10,slots))
+        elif c.action=="activate" and code==SHARE_PAIN and not card_activation_state(c,v):
+            rank=max((clearance_share_rank(v,m) for m in v.own),default=-10000)
+            if rank>0:candidates.append((i,rank,None))
+        elif v.effect_code==SHARE_PAIN and c.action in ("tribute","effect_target","select_toggle","select_card") and not c.opposing_target and c.target_zone==4:
+            m=next((m for m in v.own if m.slot==c.slot),None)
+            rank=clearance_share_rank(v,m)
+            if rank>0:result[i]=ScoredChoice(c,{"destiny_release_equipped_share":max(rank,1200)})
+    if not candidates:return
+    if delay and any(x.choice.action=="battle_phase" for x in result):
+        # The next MP2 decision will re-evaluate the exact surviving board.
+        for i,item in enumerate(result):
+            if item.choice.action=="battle_phase" and item.score>-10000:
+                result[i]=ScoredChoice(item.choice,{"destiny_attack_before_zone_clearance":max(item.score,930)})
+        return
+    for i,rank,slots in candidates:
+        item=result[i]
+        if item.score>1000:continue
+        result[i]=ScoredChoice(item.choice,{"destiny_clear_equipped_zone":rank})
+        if slots is not None and plan_intents is not None:
+            plan_intents[item.choice.index]={"role":"tribute","slots":slots,"enemy_slots":()}
 
 def score_choices(v,choices,plan_intents=None):
     from ai.kaiba_blueeyes import score_choices as inherited
