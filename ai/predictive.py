@@ -6,7 +6,7 @@ from functools import lru_cache
 from contextvars import ContextVar
 from time import perf_counter
 from ai.observation import Card, Monster
-from ai.ritual_policy import absorption_rank, prefer_attack, material_cost as ritual_material_cost
+from ai.ritual_policy import absorption_rank, prefer_attack, material_cost as ritual_material_cost, relinquished_tribute_allowed
 from ai.mass_removal import MASS_TRAPS
 from ai.floodgates import restrictions, spell_type, MONSTER_GATES, BACKROW_GATES, SKILL_DRAIN, SINGLE_GATE_REMOVAL, project_gate_change
 
@@ -841,6 +841,8 @@ def transitions(s,types):
                           grave=t.grave+tuple(m.card for enemy,m in trib if not enemy and m.card),
                           other_grave=t.other_grave+tuple(m.card for enemy,m in trib if enemy and m.card))
                 for atk in (True,False):
+                    if any(not enemy and not relinquished_tribute_allowed(m,c,s.opp,s.life,
+                                m.slot in s.temporary,not atk) for enemy,m in trib):continue
                     q=summon(t,c,atk)
                     if q:yield ("normal_summon" if atk else "set_monster",c.code),q
     source_state=s

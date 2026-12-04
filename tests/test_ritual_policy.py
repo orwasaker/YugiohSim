@@ -74,5 +74,51 @@ class RitualPolicy(unittest.TestCase):
         shared_destiny_preferences(replace(v,own_deck_counts=()),items,profile="kaiba_j")
         self.assertGreater(items[0].score,0)
 
+class RelinquishedCombat(unittest.TestCase):
+    def situation(self,**kw):
+        dark=Monster(1,Card(46986414,2500,2100,7),True,True)
+        source=Monster(0,replace(R,attack=1500,defense=1700),True,True,absorbed_card=123)
+        return replace(view(own=(source,),opposing=(dark,),life=4000,battle_available=True,
+                            normal_available=True,own_backrow=(123,),equip_links=((False,False,0,123),)),**kw)
+    def test_crash_and_mp2_followup(self):
+        from ai.ritual_policy import relinquished_crashes, apply_relinquished_combat
+        v=self.situation()
+        self.assertEqual(relinquished_crashes(v)[0][1:],(0,1))
+        choices=[ScoredChoice(Choice(0,"battle_phase"),{"base":-10}),
+                 ScoredChoice(Choice(1,"end_phase"),{"base":0})]
+        self.assertEqual(max(apply_relinquished_combat(v,choices),key=lambda x:x.score).choice.action,"battle_phase")
+        v=replace(v,battle_available=False,battle_active=True,battle_ready_slots=(0,))
+        choices=[ScoredChoice(Choice(0,"attack",v.own[0].card,slot=0),{"base":-20}),
+                 ScoredChoice(Choice(1,"main_phase_2"),{"base":0})]
+        self.assertEqual(max(apply_relinquished_combat(v,choices),key=lambda x:x.score).choice.action,"attack")
+        after=replace(v,battle_active=False,main_phase_2=True,life=3000,
+                      own=(replace(v.own[0],card=R,absorbed_card=-1),),own_backrow=(),equip_links=())
+        choices=[ScoredChoice(Choice(0,"activate",R,origin_slot=0,origin_zone=4),{"base":-20}),
+                 ScoredChoice(Choice(1,"end_phase"),{"base":0})]
+        self.assertEqual(max(apply_relinquished_combat(after,choices),key=lambda x:x.score).choice.action,"activate")
+    def test_crash_rejects_lethal_defense_used_and_locked(self):
+        from ai.ritual_policy import relinquished_crashes
+        v=self.situation()
+        self.assertFalse(relinquished_crashes(replace(v,life=1000)))
+        self.assertTrue(relinquished_crashes(replace(v,life=1001)))
+        self.assertFalse(relinquished_crashes(replace(v,opposing=(replace(v.opposing[0],in_attack=False),))))
+        self.assertFalse(relinquished_crashes(replace(v,relinquished_used_slots=(0,))))
+        self.assertFalse(relinquished_crashes(replace(v,attack_declarations_blocked=True)))
+    def test_tribute_only_when_unaffordable_and_stronger(self):
+        from ai.ritual_policy import relinquished_tribute_allowed, apply_relinquished_combat
+        v=self.situation()
+        source=v.own[0]
+        invitation=Card(52675689,1500,1800,5)
+        blue=Card(89631139,3000,2500,8)
+        gadget=Card(86281779,1800,2000,6)
+        self.assertFalse(relinquished_tribute_allowed(source,blue,v.opposing,4000))
+        self.assertTrue(relinquished_tribute_allowed(source,blue,v.opposing,1000))
+        for boss in (invitation,gadget):
+            self.assertFalse(relinquished_tribute_allowed(source,boss,v.opposing,1000))
+        self.assertFalse(relinquished_tribute_allowed(source,blue,(),1000))
+        choices=[ScoredChoice(Choice(0,"normal_summon",gadget),{"continue_predicted_plan":1000000}),
+                 ScoredChoice(Choice(1,"end_phase"),{"base":0})]
+        self.assertLess(apply_relinquished_combat(v,choices)[0].score,0)
+
 if __name__=="__main__":
     unittest.main()

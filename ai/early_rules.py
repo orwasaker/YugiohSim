@@ -277,6 +277,9 @@ def tribute_groups(c, v, row=None, defensive=False):
     for group in combinations(row, needed):
         if unsafe_materials(v,tuple(m.slot for m in group)):continue
         if c.code==INVITATION_CODE and any(not invitation_tribute_allowed(m) for m in group):continue
+        from ai.ritual_policy import relinquished_tribute_allowed
+        if any(not relinquished_tribute_allowed(m,summoned,v.opposing,v.life,
+                    temporary_tribute(v,m),defensive) for m in group):continue
         own = [m for m in group if not temporary_tribute(v,m)]
         if defensive:
             # A larger DEF number alone is not an upgrade. Do not trade a

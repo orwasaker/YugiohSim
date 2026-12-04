@@ -116,3 +116,113 @@ def apply_ritual_preferences(v,result):
         if value is not None:
             result[i]=ScoredChoice(c,{reason:value})
     return result
+
+
+def relinquished_tribute_allowed(monster,summoned,opposing,life,temporary=False,defensive=False):
+    """Preserve our Relinquished. Only a genuinely stronger answer to an
+    otherwise unaffordable battle-damage exchange permits a normal tribute."""
+    if monster.card is None or monster.card.code!=RELINQUISHED or temporary:
+        return True
+    if summoned is None or defensive or summoned.code==52675689:
+        return False
+    if monster.absorbed_card<0 and not monster.disabled:
+        # A free absorption is preferable to consuming the ritual monster.
+        return False
+    threats=[m.card.attack for m in opposing if m.face_up and m.in_attack and m.card
+             and m.card.attack>monster.card.attack and not m.cannot_attack]
+    if not threats:
+        return False
+    strongest=max(threats)
+    return (strongest-monster.card.attack>=life and summoned.attack>strongest)
+
+
+def relinquished_crashes(v,declared=False):
+    """Public, survivable attack -> shield consumed -> MP2 absorption.
+    Never model a second use of the once-per-turn effect."""
+    from ai.predictive import (initial, battle_restricted, attack_cost, attack_step,
+        after_battle, absorb_monster, possible_targets, morph_targets,
+        metalmorph_slots, pendant_links, state_restrictions)
+    if v.opponent_turn or v.main_phase_2 or not (v.battle_available or v.battle_active or declared):
+        return ()
+    s=initial(v)
+    if battle_restricted(s) or s.own_battle_protected or state_restrictions(s).monster_negated:
+        return ()
+    cost=0 if declared else attack_cost(s)
+    if cost and s.deck<=cost:
+        return ()
+    ready=v.battle_ready_slots if v.battle_active and not declared else None
+    options=[]
+    for source in s.own:
+        if (not source.card or source.card.code!=RELINQUISHED or source.absorbed_card<0
+                or source.disabled or not source.face_up or not source.in_attack
+                or source.cannot_attack or source.slot in s.absorption_used
+                or source.slot in s.temporary
+                or ready is not None and source.slot not in ready):
+            continue
+        if declared and (v.attacking is None or v.attacking.slot!=source.slot):
+            continue
+        for target in possible_targets(source,s.opp):
+            if (target is None or not target.face_up or not target.in_attack or not target.card
+                    or target.card.attack<=source.card.attack or target.effect_target_restricted):
+                continue
+            step=attack_step(s.own,s.opp,s.life,s.enemy_life,source,target,
+                             morph_targets(s),s.own_battle_protected,metalmorph_slots(s),pendant_links(s))
+            survivor=next((m for m in step.own if m.slot==source.slot),None)
+            remaining=next((m for m in step.opp if m.slot==target.slot),None)
+            if step.life<=0 or survivor is None or survivor.absorbed_card>=0 or remaining is None:
+                continue
+            child=after_battle(s,step)
+            if step.enemy_life>0 and absorb_monster(child,survivor,remaining) is None:
+                continue
+            rank=(int(step.enemy_life<=0),absorption_rank(target,s.original_attacks,s.original_defenses),
+                  -(s.life-step.life),-target.slot)
+            options.append((rank,source.slot,target.slot))
+    return tuple(sorted(options,reverse=True))
+
+
+def apply_relinquished_combat(v,result):
+    """Enforce the rule after pilot and continuation scores, before safety."""
+    from itertools import combinations
+    from ai.early_rules import boosted
+    from ai.floodgates import from_view, card_activation_state
+    owned=tuple(m for m in v.own if m.card and m.card.code==RELINQUISHED
+                and not (m.slot in v.stolen_slots and m.slot not in v.equipped_control_slots))
+    if not owned:return result
+    # Prevent a normal summon from committing a protected ritual as its
+    # only available material. Other bodies remain usable.
+    for i,item in enumerate(result):
+        c=item.choice
+        if c.action not in ("normal_summon","set_monster") or not c.card or c.card.level<=4:
+            continue
+        n=2 if c.card.level>=7 else 1
+        summoned=boosted(c.card,v)
+        pool=tuple((False,m) for m in v.own)+tuple((True,m) for m in v.opposing if m.slot in v.extra_tribute_slots)
+        groups=[g for g in combinations(pool,n)
+                if sum(enemy for enemy,_ in g)<=1 and (not v.extra_tribute_slots or any(enemy for enemy,_ in g))]
+        if groups and not any(all(enemy or m not in owned or relinquished_tribute_allowed(
+                m,summoned,v.opposing,v.life,defensive=c.action=="set_monster") for enemy,m in g) for g in groups):
+            result[i]=ScoredChoice(c,{"preserve_relinquished_from_normal_tribute":-10000000})
+    if v.opponent_turn:return result
+    declared=any(x.choice.action=="attack_target" for x in result)
+    options=relinquished_crashes(v,declared)
+    if options:
+        _,source,target=options[0]
+        for i,item in enumerate(result):
+            c=item.choice
+            match=(c.action=="battle_phase" or c.action=="attack" and c.slot==source
+                   or c.action=="attack_target" and c.slot==target)
+            if match:
+                # A known immediate lethal line remains above this setup.
+                result[i]=ScoredChoice(c,{**item.contributions,
+                    "relinquished_crash_then_absorb":max(0,900-item.score)})
+    if v.main_phase_2 and not from_view(v).monster_negated:
+        for i,item in enumerate(result):
+            c=item.choice
+            code=c.card.code if c.card else c.source_code
+            if (c.action=="activate" and code==RELINQUISHED and not card_activation_state(c,v)
+                    and item.score>-100000000 and any(m.face_up and not m.disabled and m.absorbed_card<0
+                    and m.slot not in v.relinquished_used_slots and (c.origin_slot is None or m.slot==c.origin_slot)
+                    for m in owned) and any(not t.effect_target_restricted for t in v.opposing)):
+                result[i]=ScoredChoice(c,{**item.contributions,
+                    "relinquished_mp2_absorption":max(0,1100-item.score)})
+    return result

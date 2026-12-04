@@ -2162,7 +2162,7 @@ class PlayableDuel:
                 # bonuses, but never alter the native candidate list.
                 ranked = apply_shared_preferences(view, ranked, profile=self.ai_profiles[player])
             tribute_priority = None
-            if self.is_ai(player) and self.pending_tribute and (view.extra_tribute_slots or view.stolen_slots or view.life<=2500 or self.pending_tribute_code==52675689):
+            if self.is_ai(player) and self.pending_tribute and (view.extra_tribute_slots or view.stolen_slots or view.life<=2500 or self.pending_tribute_code==52675689 or any(m.card and m.card.code==64631466 for m in view.own)):
                 # Native legal groups are authoritative. Safety comes before
                 # the saved plan and before the preference for enemy bodies.
                 from ai.consequences import unsafe_materials
@@ -2175,6 +2175,14 @@ class PlayableDuel:
                     old_own=tuple(t[2] for t in self.summon_tribute_picks if t[0]==player and t[1]==LOCATION_MZONE)
                     old_enemy=tuple(t[2] for t in self.summon_tribute_picks if t[0]==1-player and t[1]==LOCATION_MZONE)
                     safe=not unsafe_materials(view,set(own+old_own),set(enemy+old_enemy))
+                    from ai.ritual_policy import relinquished_tribute_allowed
+                    from ai.early_rules import boosted, temporary_tribute
+                    summoned=self.state.cards.get(self.pending_tribute_code)
+                    if summoned is not None:
+                        summoned=boosted(summoned,view)
+                        if any(not relinquished_tribute_allowed(m,summoned,view.opposing,view.life,temporary_tribute(view,m))
+                               for m in view.own if m.slot in own+old_own):
+                            return -10000000
                     if self.pending_tribute_code==52675689:
                         from ai.early_rules import invitation_tribute_allowed
                         if any(not invitation_tribute_allowed(m) for m in view.own if m.slot in own+old_own):
