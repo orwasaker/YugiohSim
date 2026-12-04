@@ -187,6 +187,12 @@ var hovered_location: Array = []
 var hovered_choice := 0
 var automatic_placement := true
 var classic_field_spells := true
+var house_rules := {"draw_two": false, "normal_two": false, "grave_tribute": false}
+var grave_tribute_list: DuelDeckList
+var house_rule_buttons: Dictionary = {}
+var outside_card_button: Button
+var outside_card_speed := 1.0
+var house_rules_changed := false
 var attack_ready := {}
 var damage_cost_landed_at := -1
 var selected_attacker := -1
@@ -254,8 +260,9 @@ func _ready() -> void:
 						deck_folders[seat] = saved_folders[seat]
 			automatic_placement = bool(settings.get_value("duel", "automatic_placement", true))
 			classic_field_spells = bool(settings.get_value("duel", "classic_field_spells", true))
-			effects.sword_speed = clampf(float(settings.get_value("duel", "sword_speed", 1.0)), 0.5, 1.5)
-			effects.hand_speed = clampf(float(settings.get_value("duel", "hand_speed", DuelEffects.DEFAULT_HAND_SPEED)), 0.5, 1.5)
+			for rule in house_rules:
+				house_rules[rule] = bool(settings.get_value("house_rules", rule, false))
+			outside_card_speed = clampf(float(settings.get_value("duel", "outside_card_speed", 1.0)), 0.5, 2.0)
 			effects.phase_speed = snappedf(clampf(float(settings.get_value("duel", "phase_speed", 1.0)), 1.0, 2.0), 0.5)
 			effects.sfx.set_music_volume(float(settings.get_value("duel", "music_volume", effects.sfx.music_volume)))
 			set_game_speed(snappedf(clampf(float(settings.get_value("duel", "game_speed", 1.0)), 1.0, 5.0), 0.05))
@@ -316,6 +323,17 @@ func _ready() -> void:
 	ai_log_button = button_item(control_buttons, "AI Log", show_ai_log)
 	ai_log_button.process_mode = Node.PROCESS_MODE_ALWAYS
 	ai_log_button.hide()
+	var rule_labels := {"draw_two": "Draw 2", "normal_two": "N2", "grave_tribute": "Tribute using GY"}
+	for rule in house_rules:
+		var toggle := button_item(control_buttons, rule_labels[rule], request_house_rule_toggle.bind(rule))
+		toggle.toggle_mode = true
+		toggle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		toggle.hide()
+		house_rule_buttons[rule] = toggle
+	outside_card_button = button_item(control_buttons, "Random Spell/Trap", request_outside_card)
+	outside_card_button.tooltip_text = "Add a random Spell or Trap from outside the duel."
+	outside_card_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	outside_card_button.hide()
 	get_tree().process_frame.connect(inspect_while_paused)
 	for button in [back_button, options_button, debug_button, chain_button, pause_button, ai_log_button]:
 		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -591,8 +609,48 @@ func apply_debug_state(message: Dictionary) -> void:
 		schedule_duel_step()
 
 
+func request_outside_card() -> void:
+	var choice := find_action("add_random_spell_trap")
+	if not choice.is_empty():
+		act(choice)
+
+
+func request_house_rule_toggle(rule: String) -> void:
+	if snapshot.is_empty() or snapshot.result != null:
+		return
+	house_rules[rule] = house_rule_buttons[rule].button_pressed
+	house_rules_changed = true
+	save_settings()
+	refresh_house_rule_buttons()
+	flush_house_rules_request()
+
+
+func refresh_house_rule_buttons() -> void:
+	if snapshot.is_empty():
+		return
+	var native: Dictionary = snapshot.get("native_house_rules", {})
+	for rule in house_rule_buttons:
+		var button: Button = house_rule_buttons[rule]
+		button.set_pressed_no_signal(house_rules[rule])
+		button.disabled = snapshot.result != null
+		button.tooltip_text = "Applies at your next available command" if house_rules[rule] != native.get(rule, false) else ""
+
+
+func flush_house_rules_request() -> void:
+	if not house_rules_changed or duel_paused or pending or playing_animation:
+		return
+	if snapshot.is_empty() or snapshot.result != null or not connection.running:
+		house_rules_changed = false
+		return
+	house_rules_changed = false
+	pending = true
+	sent_at = Time.get_ticks_msec()
+	connection.send({"command": "set_house_rules", "rules": house_rules})
+
+
 func _process(_delta: float) -> void:
 	flush_debug_request()
+	flush_house_rules_request()
 	refresh_chain_button()
 	update_list_background_hover()
 	update_live_card_inspection()
@@ -615,10 +673,10 @@ func _process(_delta: float) -> void:
 			send({"command": "surrender"})
 
 
-func send(request: Dictionary) -> void:
+func send(request: Dictionary, keep_deck_list := false) -> void:
 	if duel_paused or pending or playing_animation:
 		return
-	if is_instance_valid(deck_list):
+	if is_instance_valid(deck_list) and not keep_deck_list:
 		deck_list.hide()
 		deck_list.queue_free()
 		deck_list = null
@@ -640,6 +698,14 @@ func receive(message: Dictionary) -> void:
 	if message.get("type") == "construction_page":
 		if is_instance_valid(construction) and construction.is_inside_tree() and not construction.is_queued_for_deletion():
 			construction.receive_page(message)
+		return
+	if message.get("type") == "house_rules_state":
+		pending = false
+		snapshot.house_rules = message.house_rules
+		snapshot.native_house_rules = message.native_house_rules
+		refresh_house_rule_buttons()
+		if snapshot.prompt == null and snapshot.result == null:
+			schedule_duel_step()
 		return
 	if str(message.get("type", "")) == "debug_state":
 		apply_debug_state(message)
@@ -685,6 +751,17 @@ func receive(message: Dictionary) -> void:
 		var visual_events: Array = placement_tributes + message.get("visual_events", [])
 		placement_tributes.clear()
 		playing_animation = true
+		if is_instance_valid(grave_tribute_list) and not grave_tribute_list.finishing:
+			if message.prompt != null and message.prompt.get("grave_tribute", false) and visual_events.is_empty():
+				snapshot = message
+				playing_animation = false
+				frame_number += 1
+				update_grave_tribute_list()
+				return
+			var selection := grave_tribute_list
+			grave_tribute_list = null
+			deck_list = null
+			await selection.finish(Callable())
 		if (message.prompt != null and not visual_events.is_empty()
 				and visual_events.front().type == "tribute"
 				and visual_events.all(func(event): return event.type == "tribute" or event.get("lost_equip_target", false))
@@ -757,6 +834,7 @@ func receive(message: Dictionary) -> void:
 						break
 			snapshot = {}
 			requested_debug_mode = null
+			house_rules_changed = false
 			displayed_grave_tops.clear()
 			effects.clear_chain_links()
 			attack_ready.clear()
@@ -831,6 +909,7 @@ func schedule_duel_step() -> void:
 		if (step_schedule == scheduled and frame_number == expected_frame and not surrender_requested
 				and not is_instance_valid(prompt_window)):
 			flush_debug_request()
+			flush_house_rules_request()
 			if not pending and not playing_animation:
 				send({"command": "step"}))
 
@@ -1102,7 +1181,8 @@ func play_visual_events(events: Array, next_board: Array = []) -> void:
 				await animate_life_change(event, seat, false, Callable(), DuelEffects.LP_COST_HOLD)
 				await get_tree().create_timer(DuelEffects.LP_COST_PROMPT_GAP * effects.playback_scale, false).timeout
 			"return_to_hand":
-				instructions.text = "Returning a card to the hand…"
+				if not event.get("outside_game", false):
+					instructions.text = "Returning a card to the hand…"
 				var from_tile: Control = ui_buttons.get("spell:%d:%d" % [seat, int(event.slot)]) if int(event.get("location", 4)) == 8 else tile
 				await animate_return_to_hand(event, from_tile)
 			"hand_shuffle":
@@ -1660,28 +1740,48 @@ func animate_hand_shuffle(seat: int) -> void:
 func animate_return_to_hand(event: Dictionary, tile: Control) -> void:
 	if int(event.get("location", 4)) == 4:
 		cancel_stat_change(int(event.player), int(event.slot))
-	if tile == null:
+	var outside := bool(event.get("outside_game", false))
+	var speed := outside_card_speed if outside else 1.0
+	if tile == null and not outside:
 		return
-	var art := tile.find_child("CardArt", true, false) as TextureRect
-	var caption := tile.find_child("CardCaption", true, false) as Control
-	var origin := field_card_center(tile)
-	if caption != null:
-		effects.hide_monster_stats(caption)
+	var art: TextureRect
+	var origin: Vector2
 	var texture := card_back
-	if art != null:
-		texture = art.texture
-		art.hide()
+	var outside_size := Vector2.ZERO
+	if outside:
+		origin = effects.point_on(board_surface, board_surface.size * 0.5)
+		outside_size = field_picture_size(monster_picture_bounds(ui_buttons["field:0:2"]))
+		texture = card_texture(event.card)
+		if texture == null:
+			texture = card_back
+		var popup := effects.card_sprite(texture, origin, outside_size.y, outside_size.x)
+		popup.name = "OutsideCardReveal"
+		popup.scale = Vector2.ZERO
+		var grow := popup.create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		grow.tween_property(popup, "scale", Vector2.ONE, 0.15 * effects.playback_scale / speed)
+		await grow.finished
+		popup.hide()
+		popup.queue_free()
+	else:
+		art = tile.find_child("CardArt", true, false) as TextureRect
+		var caption := tile.find_child("CardCaption", true, false) as Control
+		origin = field_card_center(tile)
+		if caption != null:
+			effects.hide_monster_stats(caption)
+		if art != null:
+			texture = art.texture
+			art.hide()
 	var owner_seat := int(event.hand_player)
 	var destination := hand_card_point(owner_seat, int(event.hand_index), true)
 	var hand_texture := card_texture(event.card) if event.card != null and (owner_seat == 0 or bool(snapshot.debug_mode)) else card_back
 	var flip_to := hand_texture if hand_texture != texture else null
-	var starting_height := art.size.y if art != null else 88.0
-	var starting_angle := art.rotation if art != null else monster_card_angle(int(event.player), bool(event.attack))
+	var starting_height := outside_size.y if outside else art.size.y if art != null else 88.0
+	var starting_angle := art.rotation if art != null else monster_card_angle(int(event.player), bool(event.get("attack", true)))
 	var hand_size := portrait_card_size(Vector2(HAND_CARD_SIZE.x, hand_art_height()))
 	var landed := await effects.move_card(texture, flip_to, origin, destination,
-		Vector2(starting_height, hand_art_height()), 0.267,
+		Vector2(starting_height, hand_art_height()), 0.267 / speed,
 		monster_card_angle(owner_seat, true), starting_angle, false, hand_arrival(owner_seat, int(event.hand_index), 0.0),
-		Vector2(art.size.x if art != null else hand_size.x, hand_size.x), false, flip_to != null)
+		Vector2(outside_size.x if outside else art.size.x if art != null else hand_size.x, hand_size.x), false, flip_to != null)
 	finish_hand_arrival(owner_seat, int(event.hand_index), event.card, landed)
 
 
@@ -3389,10 +3489,9 @@ func show_options() -> void:
 	field_rules.item_selected.connect(func(mode: int):
 		classic_field_spells = mode == 0
 		save_settings())
-	add_option_slider(content, "Sword animation speed", "SwordSpeed", effects.sword_speed, func(multiplier: float):
-		effects.sword_speed = multiplier)
-	add_option_slider(content, "Hand movement speed", "HandSpeed", effects.hand_speed, func(multiplier: float):
-		effects.hand_speed = multiplier)
+	add_option_slider(content, "Speed of random card adding animation", "OutsideCardSpeed", outside_card_speed,
+		func(multiplier: float): outside_card_speed = multiplier,
+		Vector3(0.5, 2.0, 0.05), func(multiplier: float): return "%d%%" % roundi(multiplier * 100.0))
 	var phase_labels := {1.0: "Normal (100%)", 1.5: "Fast (150%)", 2.0: "Very Fast (200%)"}
 	add_option_slider(content, "Phase speed", "PhaseSpeed", effects.phase_speed,
 		func(multiplier: float): effects.phase_speed = multiplier,
@@ -3423,10 +3522,11 @@ func add_option_slider(content: Control, caption: String, control_name: String, 
 		value.text = formatter.call(multiplier)
 		save_settings())
 	if control_name == "GameSpeed":
-		game_speed_changed.connect(func(multiplier: float):
-			if is_instance_valid(speed):
-				speed.set_value_no_signal(multiplier)
-				value.text = formatter.call(multiplier))
+		var sync_speed := func(multiplier: float):
+			speed.set_value_no_signal(multiplier)
+			value.text = formatter.call(multiplier)
+		game_speed_changed.connect(sync_speed)
+		speed.tree_exiting.connect(func(): game_speed_changed.disconnect(sync_speed))
 
 
 func set_automatic_placement(enabled: bool) -> void:
@@ -3451,8 +3551,9 @@ func save_settings() -> void:
 		settings.load(SETTINGS_PATH)
 		settings.set_value("duel", "automatic_placement", automatic_placement)
 		settings.set_value("duel", "classic_field_spells", classic_field_spells)
-		settings.set_value("duel", "sword_speed", effects.sword_speed)
-		settings.set_value("duel", "hand_speed", effects.hand_speed)
+		for rule in house_rules:
+			settings.set_value("house_rules", rule, house_rules[rule])
+		settings.set_value("duel", "outside_card_speed", outside_card_speed)
 		settings.set_value("duel", "phase_speed", effects.phase_speed)
 		settings.set_value("duel", "game_speed", effects.game_speed)
 		settings.set_value("duel", "music_volume", effects.sfx.music_volume)
@@ -3607,7 +3708,7 @@ func render_menu() -> void:
 		selected_card = null
 		selected_location = []
 		send({"command": "start", "deck": deck_options[deck_indices[0]].id,
-			"opponent": deck_options[deck_indices[1]].id, "classic_field_spells": classic_field_spells}), true)
+			"opponent": deck_options[deck_indices[1]].id, "classic_field_spells": classic_field_spells, "house_rules": house_rules}), true)
 	launch.custom_minimum_size = Vector2(172, 48)
 	ui_buttons["start"] = launch
 
@@ -4030,6 +4131,11 @@ func render_duel() -> void:
 	board_surface.resized.connect(fit_inspector)
 	fit_inspector.call()
 	dock_duel_controls(field_column)
+	for button in house_rule_buttons.values():
+		button.show()
+	refresh_house_rule_buttons()
+	outside_card_button.show()
+	outside_card_button.disabled = find_action("add_random_spell_trap").is_empty()
 	duel_details.reparent(board_surface, false)
 	anchor_to_field(duel_details, Rect2(90, 12, 390, 46))
 	add_phase_sidebar(inspector.surface)
@@ -4064,7 +4170,7 @@ func add_opposing_hand_card(index: int, reflow_existing := true, card = null) ->
 func dock_duel_controls(field_column: Control) -> void:
 	control_buttons.reparent(field_column, false)
 	control_buttons.columns = 1
-	for button in [back_button, options_button, debug_button, chain_button, pause_button, ai_log_button]:
+	for button in [back_button, options_button, debug_button, chain_button, pause_button, ai_log_button, outside_card_button] + house_rule_buttons.values():
 		style_button(button, false, true)
 	for slot in reserved_button_slots:
 		slot.custom_minimum_size.x = 0.0
@@ -4072,7 +4178,7 @@ func dock_duel_controls(field_column: Control) -> void:
 		var edge := field_column.size.x * FIELD_WIDTH_RATIO
 		var width := maxf(1.0, field_column.size.x - edge - DUEL_DOCK_MARGIN * 2.0)
 		control_buttons.position = Vector2(edge + DUEL_DOCK_MARGIN, 12.0)
-		for button: Button in [back_button, options_button, debug_button, chain_button, pause_button, ai_log_button]:
+		for button: Button in [back_button, options_button, debug_button, chain_button, pause_button, ai_log_button, outside_card_button] + house_rule_buttons.values():
 			var label: String = button.text.replace("\n", " ")
 			if button == chain_button:
 				label = "Chain: Normal"
@@ -4527,7 +4633,12 @@ func grave_list_already_open(seat: int) -> bool:
 
 
 func show_grave(seat: int) -> void:
-	if snapshot.is_empty() or snapshot.result != null or grave_list_already_open(seat):
+	if snapshot.is_empty() or snapshot.result != null:
+		return
+	if seat == 0 and grave_tribute_prompt_active():
+		open_pile_list("grave", seat)
+		return
+	if grave_list_already_open(seat):
 		return
 	var debug_grave := find_action("debug_grave")
 	if (seat == 0 and not debug_grave.is_empty() and not pending and not playing_animation
@@ -4535,6 +4646,59 @@ func show_grave(seat: int) -> void:
 		act(debug_grave)
 		return
 	open_pile_list("grave", seat)
+
+
+func grave_tribute_prompt_active() -> bool:
+	return not snapshot.is_empty() and snapshot.prompt != null and snapshot.prompt.get("grave_tribute", false)
+
+
+func show_grave_tribute_picks() -> bool:
+	if not grave_tribute_prompt_active() or pending or playing_animation:
+		return false
+	if is_instance_valid(grave_tribute_list) and not grave_tribute_list.finishing:
+		return true
+	var cards := pile_cards("grave", 0)
+	if cards.is_empty():
+		return false
+	var locations: Array = []
+	for index in range(cards.size()):
+		locations.append([0, 16, cards.size() - index - 1])
+	if not locations.any(func(location): return not grave_tribute_choice(location).is_empty()):
+		return false
+	close_pile_list()
+	grave_tribute_list = open_deck_card_list(cards, {
+		"seat": 0, "graveyard": true, "dismissible": true, "locations": locations,
+		"can_pick": func(index: int): return not pending and not grave_tribute_choice(locations[index]).is_empty(),
+		"live_pick": func(index: int):
+			var choice := grave_tribute_choice(locations[index])
+			if choice.is_empty():
+				return
+			if choice.action == "select_toggle":
+				grave_tribute_list.ranks.append(index)
+			else:
+				grave_tribute_list.ranks.erase(index)
+			grave_tribute_list.draw_cards()
+			act(choice),
+	})
+	update_grave_tribute_list()
+	return true
+
+
+func grave_tribute_choice(location: Array) -> Dictionary:
+	for choice in offered_at(location):
+		if choice.action in ["select_toggle", "unselect_toggle"]:
+			return choice
+	return {}
+
+
+func update_grave_tribute_list() -> void:
+	var panel := grave_tribute_list
+	panel.ranks.clear()
+	for slot in snapshot.prompt.get("grave_tribute_slots", []):
+		var index := panel.entries.size() - int(slot) - 1
+		if index >= 0 and index < panel.entries.size():
+			panel.ranks.append(index)
+	panel.draw_cards()
 
 
 func show_extra_deck(seat: int) -> void:
@@ -4560,6 +4724,9 @@ func pile_cards(kind: String, seat: int) -> Array:
 
 func open_pile_list(kind: String, seat: int) -> void:
 	if snapshot.is_empty() or snapshot.result != null:
+		return
+	if kind == "grave" and seat == 0 and grave_tribute_prompt_active():
+		show_grave_tribute_picks()
 		return
 	if kind == "grave" and grave_list_already_open(seat):
 		return
@@ -4810,8 +4977,12 @@ func add_hover_corners(tile: Button, artwork: TextureRect, owner: int, interacti
 		if artwork != direct_attack_art and artwork.texture != null:
 			corners.show()
 			var can_act := interactive
-			if tile.has_meta("HoverLocation") and not find_action("select_sum").is_empty():
-				can_act = group_slot_available(tile.get_meta("HoverLocation"))
+			if tile.has_meta("HoverLocation"):
+				var location: Array = tile.get_meta("HoverLocation")
+				if not find_action("select_sum").is_empty():
+					can_act = group_slot_available(location)
+				elif snapshot.prompt != null and snapshot.prompt.get("grave_tribute", false):
+					can_act = offered_at(location).any(func(choice): return choice.action == "tribute")
 			if can_act and not tile.disabled:
 				set_hover_glow(artwork, true, browsing))
 	tile.mouse_exited.connect(func():
@@ -5022,7 +5193,7 @@ func update_live_card_inspection() -> void:
 			continue
 		best_tile = tile
 		best_z = z
-		best_card = tile.get_meta("PassiveInspectCard", null)
+		best_card = tile.get_meta("PassiveInspectCard") if tile.has_meta("PassiveInspectCard") else null
 		var key := str(tile.get_meta("PassivePileKey", ""))
 		if not key.is_empty():
 			var parts := key.split(":")
@@ -5186,7 +5357,7 @@ func update_actions() -> void:
 			continue
 		if action in SLOT_ACTIONS or action in PHASE_ACTIONS or action in GROUP_ACTIONS or action in DEBUG_ACTIONS \
 				or action in ["attack", "search_card", "effect_summon_target", "ritual_target", "select_sum", "cancel_selection", "coin_heads", "coin_tails",
-					"select_group"] or (action == "finish_selection" and bool(choice.get("variable_selection", false))):
+					"select_group", "add_random_spell_trap"] or (action == "finish_selection" and bool(choice.get("variable_selection", false))):
 			continue
 		if choice.location == null:
 			var control := button_item(decision_row, str(ACTIONS[action]), act.bind(choice), true)
@@ -5291,6 +5462,10 @@ func begin_chain_selection() -> void:
 
 
 func show_effect_prompt() -> void:
+	if grave_tribute_prompt_active():
+		if is_instance_valid(pile_list) and pile_list_kind == "grave" and pile_list_seat == 0:
+			show_grave_tribute_picks()
+		return
 	var debug_heads := find_action("debug_coin_heads")
 	if not debug_heads.is_empty():
 		var debug_tails := find_action("debug_coin_tails")
@@ -5791,7 +5966,7 @@ func show_result() -> void:
 	ui_buttons["rematch"] = button_item(buttons, "Rematch", func():
 		selected_card = null
 		selected_location = []
-		send({"command": "rematch", "classic_field_spells": classic_field_spells}), true)
+		send({"command": "rematch", "classic_field_spells": classic_field_spells, "house_rules": house_rules}), true)
 	ui_buttons["result_menu"] = button_item(buttons, "Deck Menu", func(): send({"command": "menu"}))
 
 
@@ -5841,6 +6016,9 @@ func reset_body(preserve_tribute_markers := false, preserve_pile_list := false) 
 	chain_button.hide()
 	pause_button.hide()
 	ai_log_button.hide()
+	outside_card_button.hide()
+	for button in house_rule_buttons.values():
+		button.hide()
 	if control_buttons.get_parent() != menu_row:
 		control_buttons.reparent(menu_row, false)
 		control_buttons.columns = 3
@@ -6098,7 +6276,9 @@ func act(choice: Dictionary, tribute_confirmed := false, deck_order := []) -> vo
 	close_card_menu()
 	if is_instance_valid(instructions):
 		instructions.text = "Resolving…"
-	send(request)
+	var keep_list := is_instance_valid(grave_tribute_list) and deck_list == grave_tribute_list \
+		and action in ["select_toggle", "unselect_toggle"] and int(choice.location[1]) == 16
+	send(request, keep_list)
 	if action == "activate" and pending:
 		play_clicked_monster_flash(choice)
 

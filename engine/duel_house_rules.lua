@@ -1,0 +1,150 @@
+-- Player-zero house rules. The Python bridge supplies the enabled switches.
+-- Only plain preference values are updated from the host while the core waits.
+local requested = YugiohSimHouseRules
+local normal_limit = nil
+local grave_enabled = requested.grave_tribute
+
+local function refresh_summon_limit()
+    if normal_limit and not requested.normal_two then
+        normal_limit:Reset()
+        normal_limit = nil
+    elseif not normal_limit and requested.normal_two then
+        normal_limit = Effect.GlobalEffect()
+        normal_limit:SetType(EFFECT_TYPE_FIELD)
+        normal_limit:SetCode(EFFECT_SET_SUMMON_COUNT_LIMIT)
+        normal_limit:SetProperty(EFFECT_FLAG_PLAYER_TARGET)
+        normal_limit:SetTargetRange(1,0)
+        normal_limit:SetValue(2)
+        Duel.RegisterEffect(normal_limit,0)
+    end
+end
+refresh_summon_limit()
+
+local draw = Effect.GlobalEffect()
+draw:SetType(EFFECT_TYPE_FIELD)
+draw:SetCode(EFFECT_DRAW_COUNT)
+draw:SetProperty(EFFECT_FLAG_PLAYER_TARGET)
+draw:SetTargetRange(1,0)
+draw:SetCondition(function() return requested.draw_two end)
+draw:SetValue(2)
+Duel.RegisterEffect(draw,0)
+
+-- Use a real native command to rebuild stale summon choices at an idle prompt.
+local refresh = Effect.GlobalEffect()
+refresh:SetType(EFFECT_TYPE_FIELD|EFFECT_TYPE_CONTINUOUS)
+refresh:SetCode(EVENT_FREE_CHAIN)
+refresh:SetDescription(0x59530040)
+refresh:SetCondition(function() return Duel.GetTurnPlayer()==0 end)
+refresh:SetOperation(function()
+    refresh_summon_limit()
+    grave_enabled = requested.grave_tribute
+end)
+Duel.RegisterEffect(refresh,0)
+
+-- Create the granted card outside the board and move it directly to the hand.
+local grant = Effect.GlobalEffect()
+grant:SetType(EFFECT_TYPE_FIELD|EFFECT_TYPE_CONTINUOUS)
+grant:SetCode(EVENT_FREE_CHAIN)
+grant:SetDescription(0x59530041)
+grant:SetCondition(function() return Duel.GetTurnPlayer()==0 end)
+grant:SetOperation(function()
+    local code = YugiohSimOutsideCard
+    YugiohSimOutsideCard = nil
+    if not code then return end
+    Duel.SendtoHand(Duel.CreateToken(0,code),0,REASON_RULE)
+end)
+Duel.RegisterEffect(grant,0)
+
+local procedure_description = 0x5953500000000001
+local selection_hint = 0x5953500000000002
+local registered = {}
+
+local function candidates(c, player, release_zones)
+    local group = Duel.GetMatchingGroup(function(card)
+        return card:IsType(TYPE_MONSTER|TYPE_SPELL|TYPE_TRAP) and card:IsAbleToRemoveAsCost()
+    end,player,LOCATION_GRAVE,0,nil)
+    local field = Duel.GetTributeGroup(c)
+    if field then
+        field:Match(Card.IsLocation,nil,LOCATION_MZONE)
+        if release_zones then field:Match(aux.IsZone,nil,release_zones,player) end
+        group:Merge(field)
+    end
+    return group
+end
+
+local function requirement(c, minc)
+    local level = c:GetLevel()
+    if level <= 4 then return 0 end
+    return math.max(level >= 7 and 2 or 1, minc or 0)
+end
+
+local function group_check(units, zone)
+    return function(group, _, player)
+        local grave = group:Filter(Card.IsLocation,nil,LOCATION_GRAVE)
+        local field = group:Filter(Card.IsLocation,nil,LOCATION_MZONE)
+        local spells_traps = grave:FilterCount(Card.IsType,nil,TYPE_SPELL|TYPE_TRAP)
+        local value = 2 * (#group - spells_traps) + spells_traps
+        if value > units or #grave > 4 then return false,true end
+        return value == units and Duel.GetMZoneCount(player,field,player,LOCATION_REASON_TOFIELD,zone or 0xff)>0
+    end
+end
+
+local function condition(e,c,minc,zone,relzone)
+    if not c then return true end
+    if not grave_enabled or not c:IsControler(0) or not c:IsLocation(LOCATION_HAND) then return false end
+    local count = requirement(c,minc)
+    if count == 0 then return false end
+    local group = candidates(c,0,relzone)
+    return group:IsExists(Card.IsLocation,1,nil,LOCATION_GRAVE)
+        and aux.SelectUnselectGroup(group,e,0,1,count*2,group_check(count*2,zone),0)
+end
+
+local function target(e,tp,eg,ep,ev,re,r,rp,chk,c,minc,zone,relzone)
+    local units = requirement(c,minc)*2
+    local group = candidates(c,tp,relzone)
+    local check = group_check(units,zone)
+    local chosen = aux.SelectUnselectGroup(group,e,tp,1,units,check,1,tp,selection_hint,check,check,
+        Duel.IsSummonCancelable())
+    if not check(chosen,e,tp) then return false end
+    chosen:KeepAlive()
+    e:SetLabelObject(chosen)
+    return true
+end
+
+local function operation(e,tp,eg,ep,ev,re,r,rp,c)
+    local chosen = e:GetLabelObject()
+    local field = chosen:Filter(Card.IsLocation,nil,LOCATION_MZONE)
+    local grave = chosen:Filter(Card.IsLocation,nil,LOCATION_GRAVE)
+    c:SetMaterial(chosen)
+    if #field>0 then Duel.Release(field,REASON_SUMMON|REASON_MATERIAL) end
+    if #grave>0 then Duel.Remove(grave,POS_FACEUP,REASON_COST|REASON_SUMMON|REASON_MATERIAL) end
+    chosen:DeleteGroup()
+end
+
+local function register_procedure(c, code, limit)
+    if c:IsHasEffect(limit) then return end
+    local proc = Effect.CreateEffect(c)
+    proc:SetType(EFFECT_TYPE_SINGLE)
+    proc:SetCode(code)
+    proc:SetProperty(EFFECT_FLAG_CANNOT_DISABLE|EFFECT_FLAG_UNCOPYABLE)
+    proc:SetDescription(procedure_description)
+    proc:SetCondition(condition)
+    proc:SetTarget(target)
+    proc:SetOperation(operation)
+    proc:SetValue(SUMMON_TYPE_TRIBUTE)
+    c:RegisterEffect(proc)
+end
+
+local update = Effect.GlobalEffect()
+update:SetType(EFFECT_TYPE_FIELD|EFFECT_TYPE_CONTINUOUS)
+update:SetCode(EVENT_ADJUST)
+update:SetOperation(function()
+    for c in Duel.GetMatchingGroup(Card.IsType,0,LOCATION_HAND,0,nil,TYPE_MONSTER):Iter() do
+        if not registered[c] then
+            registered[c] = true
+            register_procedure(c,EFFECT_SUMMON_PROC,EFFECT_LIMIT_SUMMON_PROC)
+            register_procedure(c,EFFECT_SET_PROC,EFFECT_LIMIT_SET_PROC)
+        end
+    end
+end)
+Duel.RegisterEffect(update,0)

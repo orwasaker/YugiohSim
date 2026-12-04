@@ -27,6 +27,7 @@ SEED = (1, 2, 3, 4)
 DEBUG_DESCRIPTIONS = {
     0x59530001: "debug_enable", 0x59530002: "debug_disable",
     0x59530003: "debug_deck", 0x59530004: "debug_grave",
+    0x59530040: "refresh_house_rules", 0x59530041: "add_random_spell_trap",
 }
 DEBUG_REPOSITION_BASE = 0x59530020
 DEBUG_COIN_OPTIONS = {0x59530010: "debug_coin_heads", 0x59530011: "debug_coin_tails"}

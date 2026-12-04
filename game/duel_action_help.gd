@@ -174,8 +174,20 @@ static func reason(snapshot: Dictionary, location: Array, card) -> int:
 		return Message.SPECIAL_SUMMON_CONDITIONS
 	if bool(snapshot.get("normal_placement_used", false)) and not bool(snapshot.get("debug_mode", false)):
 		return Message.NORMAL_SUMMON_USED
-	if level >= 5 and monsters.size() < (2 if level >= 7 else 1):
-		return Message.NEED_TRIBUTE
+	if level >= 5:
+		var required_units := 4 if level >= 7 else 2
+		var units := monsters.size() * 2
+		if snapshot.get("native_house_rules", {}).get("grave_tribute", false):
+			var grave_units: Array[int] = []
+			for material in snapshot.grave[0]:
+				var material_type := int(material.get("type_flags", 0))
+				if material_type & 7:
+					grave_units.append(2 if material_type & 1 else 1)
+			grave_units.sort()
+			for index in range(mini(4, grave_units.size())):
+				units += grave_units[grave_units.size() - index - 1]
+		if units < required_units:
+			return Message.NEED_TRIBUTE
 	return Message.NONE
 
 

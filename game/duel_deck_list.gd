@@ -95,6 +95,7 @@ var extra_deck := false
 var graveyard := false
 var banished := false
 var dismissible := false
+var live_pick := Callable()
 var flash_pick := false
 var flash_grave_picks := false
 var pile_edge_frame := -1
@@ -124,6 +125,7 @@ func setup(field: Control, source: DuelArt, cards: Array, options: Dictionary) -
 	inspector_scroll_hit = options.get("inspector_scroll_hit", Callable())
 	owner_corners = options.get("owner_corners", Callable())
 	complete = options.get("complete", Callable())
+	live_pick = options.get("live_pick", Callable())
 	cancel = options.get("cancel", Callable())
 	confirm = options.get("confirm", Callable())
 	can_pick = options.get("can_pick", Callable())
@@ -286,6 +288,9 @@ func _process(_delta: float) -> void:
 			indicators[i].texture = strips[i][tick % strips[i].size()]
 	for index in card_tiles:
 		var tile: TextureButton = card_tiles[index]
+		if live_pick.is_valid() and tile.disabled:
+			tile.modulate = Color(0.52, 0.52, 0.52)
+			continue
 		var since_selection := elapsed - float(selected_at.get(index, -SELECTION_FLASH_TIME))
 		if is_grave_pick(index) and since_selection < GRAVE_PICK_FLASH_TIME:
 			tile.modulate = Color.WHITE
@@ -295,7 +300,7 @@ func _process(_delta: float) -> void:
 		tile.self_modulate = Color.WHITE
 		var flash := since_selection < SELECTION_FLASH_TIME and int(since_selection / SELECTION_FLASH_STEP) % 2 == 1
 		tile.modulate = Color(1.42, 1.42, 1.42) if flash else (
-			Color(1.18, 1.18, 1.18) if interactive and (index in marked or (tile.is_hovered() and selectable(index)))
+			Color(1.18, 1.18, 1.18) if interactive and (index in marked or (live_pick.is_valid() and index in ranks) or (tile.is_hovered() and selectable(index)))
 			else Color.WHITE)
 	if not finishing:
 		update_frame(smoothstep(0.0, OPEN_TIME, elapsed))
@@ -358,14 +363,16 @@ func draw_cards() -> void:
 		tile.pivot_offset = tile.size * 0.5
 		row.add_child(tile)
 		card_tiles[index] = tile
-		tile.disabled = not interactive
+		tile.disabled = not interactive or (live_pick.is_valid() and not selectable(index))
 		if owner_corners.is_valid() and tile.texture_normal != null:
 			var owner := int(locations[index][0]) if index < locations.size() else seat
 			if card != null:
 				owner = int(card.get("owner", owner))
 			var corners: Control = owner_corners.call(tile, owner)
 			corners.hide()
-			tile.mouse_entered.connect(corners.show)
+			tile.mouse_entered.connect(func():
+				if not live_pick.is_valid() or selectable(index):
+					corners.show())
 			tile.mouse_exited.connect(corners.hide)
 		tile.mouse_entered.connect(func():
 			if interactive:
@@ -485,8 +492,11 @@ func pick(index: int) -> void:
 	if not interactive or finishing or age() < OPEN_TIME:
 		return
 	if not selectable(index):
-		if graveyard and dismissible and not complete.is_valid() and inspect.is_valid():
+		if graveyard and dismissible and not complete.is_valid() and not live_pick.is_valid() and inspect.is_valid():
 			finish(inspect.bind(entries[index]))
+		return
+	if live_pick.is_valid():
+		live_pick.call(index)
 		return
 	if not ordering:
 		if complete.is_valid():
@@ -510,7 +520,7 @@ func pick(index: int) -> void:
 
 
 func selectable(index: int) -> bool:
-	return (ordering or complete.is_valid()) and (not can_pick.is_valid() or bool(can_pick.call(index)))
+	return (ordering or complete.is_valid() or live_pick.is_valid()) and (not can_pick.is_valid() or bool(can_pick.call(index)))
 
 
 func is_grave_pick(index: int) -> bool:

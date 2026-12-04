@@ -44,6 +44,7 @@ def serve(stream, core, resources, token, test_seed):
     duel = None
     previous_decks = None
     previous_classic_field_spells = True
+    previous_house_rules = {}
     catalog_orders = {}
     owned_codes = None
     starts = 0
@@ -61,12 +62,18 @@ def serve(stream, core, resources, token, test_seed):
                     classic_field_spells = request.get("classic_field_spells", previous_classic_field_spells if command == "rematch" else True)
                     if not isinstance(classic_field_spells, bool):
                         raise ValueError("Field Spell rule must be a boolean.")
-                    fresh = PlayableDuel(core, resources, decks, seed, classic_field_spells=classic_field_spells)
+                    rules = request.get("house_rules", previous_house_rules if command == "rematch" else {})
+                    if (not isinstance(rules, dict) or set(rules) - {"draw_two", "normal_two", "grave_tribute"}
+                            or any(type(value) is not bool for value in rules.values())):
+                        raise ValueError("Invalid house rules.")
+                    fresh = PlayableDuel(core, resources, decks, seed, classic_field_spells=classic_field_spells,
+                                        house_rules=rules)
                     if duel:
                         duel.close()
                     duel = fresh
                     previous_decks = decks
                     previous_classic_field_spells = classic_field_spells
+                    previous_house_rules = rules
                     starts += 1
                     response = duel.snapshot()
                 elif command == "import_ydke" and duel is None:
@@ -140,6 +147,9 @@ def serve(stream, core, resources, token, test_seed):
                     response = {"type": "menu", "decks": deck_menu()}
                 elif duel and command == "act":
                     response = duel.act(request.get("prompt"), request.get("action"), request.get("slots"))
+                elif duel and command == "set_house_rules":
+                    response = duel.set_house_rules(request.get("rules"))
+                    previous_house_rules = duel.house_rules.copy()
                 elif duel and command == "set_debug_mode":
                     response = duel.set_debug_mode(request.get("enabled"))
                 elif duel and command == "step":

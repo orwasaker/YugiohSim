@@ -102,6 +102,10 @@ PHASES = {
     64: ("battle", "Damage Step"), 128: ("battle", "Battle Phase"),
     256: ("main2", "Main Phase 2"), 512: ("end", "End Phase"),
 }
+HOUSE_RULES = ("draw_two", "normal_two", "grave_tribute")
+GRAVE_TRIBUTE_PROCEDURE = 0x5953500000000001
+GRAVE_TRIBUTE_HINT = 0x5953500000000002
+
 PRESENT_ACTIONS = {
     "normal_summon", "set_monster", "activate", "set_spell_trap", "reposition", "attack", "battle_phase", "main_phase_2",
     "end_phase", "place", "attack_target", "effect_target", "discard", "discard_group", "tribute", "tribute_group", "untribute",
@@ -109,7 +113,7 @@ PRESENT_ACTIONS = {
     "cancel_selection", "yes", "no", "coin_heads", "coin_tails",
     "special_summon", "summon_attack", "summon_defense", "summon_set_attack", "summon_set_defense",
     "debug_enable", "debug_disable", "debug_deck", "debug_grave", "debug_take_card",
-    "debug_close_pile", "debug_coin_heads", "debug_coin_tails",
+    "debug_close_pile", "debug_coin_heads", "debug_coin_tails", "add_random_spell_trap",
     "effect_group", "grave_target", "equip_target", "search_card", "hand_to_deck_target", "hand_to_deck_group", "opponent_hand_target",
     "announce_race", "announce_number", "sort_deck", "select_option",
 }
@@ -145,6 +149,16 @@ def deck_menu():
                  "opponent_allowed":True,"folder":entry.get("folder",[]),"main_count":len(entry["main"]),
                  "extra_count":len(entry["extra"])}
                 for key,entry in IMPORTED.items()]
+
+
+def outside_spell_trap_pool(resources):
+    codes = set()
+    for entry in read_entries().values():
+        if entry["kind"] in ("kaiba", "yugi"):
+            for section in ("main", "extra", "side"):
+                codes.update(historical_main(entry[section], resources))
+    return tuple(sorted(code for code in codes
+                        if code in resources.cards and resources.cards[code].type & 6))
 
 
 def construction_owned_codes(resources):
@@ -211,7 +225,7 @@ def deck_view(resources, key):
 
 
 class PlayableDuel:
-    def __init__(self, core, resources, decks, seed, *, self_play=False, log_dir=None, detailed=True, policies=None, classic_field_spells=True):
+    def __init__(self, core, resources, decks, seed, *, self_play=False, log_dir=None, detailed=True, policies=None, classic_field_spells=True, house_rules=None):
         player_deck, opposing_deck = decks
         if any(key not in DECK_INFO and key not in IMPORTED for key in decks):
             raise ValueError("Choose an available deck for each side.")
@@ -221,6 +235,13 @@ class PlayableDuel:
         self.opponent_deck = opposing_deck
         self.self_play = self_play
         self.classic_field_spells = bool(classic_field_spells)
+        self.house_rules = {rule: not self_play and bool((house_rules or {}).get(rule)) for rule in HOUSE_RULES}
+        self.native_house_rules = self.house_rules.copy()
+        self.house_rules_revision = 0
+        self.outside_card_rng = Random(seed ^ 0x59530041)
+        self.outside_cards = () if self_play else outside_spell_trap_pool(resources)
+        self.outside_card_in_transit = None
+        self.grave_tribute_prompt = False
         self.ai_profiles = tuple(decks)
         self.ai_policies = tuple(policies or ("current", "current"))
         if any(policy not in ("current", "beatdown") for policy in self.ai_policies):
@@ -363,6 +384,12 @@ class PlayableDuel:
                 script = Path(__file__).with_name(name).read_bytes()
                 if not self.core.load_script(self.duel.handle, script, len(script), name.encode("ascii")):
                     raise RuntimeError(f"Could not load {name}.")
+            if not self.self_play:
+                options = ", ".join(f"{key} = {str(value).lower()}" for key, value in self.house_rules.items())
+                script = f"YugiohSimHouseRules = {{{options}}}\n".encode("ascii")
+                script += Path(__file__).with_name("duel_house_rules.lua").read_bytes()
+                if not self.core.load_script(self.duel.handle, script, len(script), b"duel_house_rules.lua"):
+                    raise RuntimeError("Could not load duel house rules.")
             self.duel.check_errors()
             for player, deck in enumerate(orders):
                 for code in reversed(deck):
@@ -1328,6 +1355,13 @@ class PlayableDuel:
                                            "location": old_location, "attack": bool(previous & IN_ATTACK) if old_location == LOCATION_MZONE else True,
                                            "face_up": bool(previous & FACE_UP),
                                            "card": self.describe(returned) if public or player == 0 or self.debug_mode else None})
+            elif location == LOCATION_HAND and old_location == 0 and player == 0 and code == self.outside_card_in_transit:
+                self.outside_card_in_transit = None
+                card = self.describe(state.hands[player][new_slot])
+                self.events.append(f"{card['name']} was added from outside the duel.")
+                self.visual_events.append({"type": "return_to_hand", "outside_game": True,
+                                           "player": player, "slot": -1, "location": 0,
+                                           "hand_player": player, "hand_index": new_slot, "card": card})
             elif location == LOCATION_HAND and old_location in (LOCATION_DECK, LOCATION_GRAVE, LOCATION_EXTRA):
                 event = {"type": "add_to_hand", "player": player, "old_player": old_player,
                          "old_location": old_location, "start_index": new_slot,
@@ -1643,6 +1677,8 @@ class PlayableDuel:
                 raise RuntimeError("The engine requested a response without a prompt.")
             kind, body = batch[-1]
             player, actions = decode_prompt(kind, body, include_cancel=True)
+            if kind in (IDLE, BATTLE) and player == 0 and self.refresh_house_rules(actions):
+                continue
             if kind in (IDLE, BATTLE) and not self.is_ai(player) and self.debug_mode != self.native_debug_mode:
                 # A UI request may arrive during a chain or the opponent's turn.
                 # Apply the native rule change at the first legal command, never
@@ -1667,9 +1703,10 @@ class PlayableDuel:
                     raise RuntimeError(f"No non-debug actions for native prompt {kind}.")
             if kind == SELECT_POSITION and self.resolving_code == 34124316 and actions:
                 self.reveal_cyber_card(player, actions[0].code)
-            if kind == PLACE and self.has_field_tribute_picks():
+            field_tributes = [pick for pick in self.summon_tribute_picks if pick[1] == LOCATION_MZONE]
+            if kind == PLACE and field_tributes:
                 index = -1 if self.special_summon_pending else 0
-                seat, _, slot = self.summon_tribute_picks[index]
+                seat, _, slot = field_tributes[index]
                 if (self.pending_tribute or self.special_summon_pending) and seat == player:
                     preferred = bytes((player, LOCATION_MZONE, slot))
                     if any(action.response == preferred for action in actions):
@@ -1727,6 +1764,13 @@ class PlayableDuel:
             if kind != CHAIN and len(view.hand) != self.count(player, LOCATION_HAND):
                 raise RuntimeError("Tracked hand size differs from the engine.")
             hint = self.state.selection_hints.pop(player, None)
+            self.grave_tribute_prompt = player == 0 and kind == SELECT_UNSELECT and hint == GRAVE_TRIBUTE_HINT
+            grave_procedure = next((action for action in actions
+                                    if action.label == "select_option" and action.code == GRAVE_TRIBUTE_PROCEDURE), None)
+            if (player == 0 and grave_procedure is not None
+                    and all(action.code in (1, GRAVE_TRIBUTE_PROCEDURE) for action in actions)):
+                self.core.respond(self.duel.handle, grave_procedure.response, len(grave_procedure.response))
+                continue
             offer = self.equip_activation_offer
             if hint == 518 and offer is not None and offer["player"] == player:
                 self.equip_activation_offer = None
@@ -1742,6 +1786,12 @@ class PlayableDuel:
                               and hint == RELEASE_SELECTION_HINT)
             choices = scoped_choices(view, player, actions, self.pending_tribute, hint, self.state.cards,
                                      self.resources.cards, summon_tribute=summon_tribute)
+            if self.grave_tribute_prompt:
+                choices = tuple(replace(choice, action=(
+                    "tribute" if actions[choice.index].label == "select_toggle" else "untribute"
+                ) if actions[choice.index].target[1] == LOCATION_MZONE else actions[choice.index].label)
+                    if actions[choice.index].label in ("select_toggle", "unselect_toggle") else choice
+                    for choice in choices)
             # The native summon/set hint distinguishes a monster to summon
             # from an ordinary hand selection (which may be a discard).
             if hint in (508, 509, 510):
@@ -1805,7 +1855,8 @@ class PlayableDuel:
             if not self.is_ai(player) and kind != CHAIN:
                 available = [self.present(choice, actions[choice.index], hint) for choice in choices
                              if choice.action in PRESENT_ACTIONS
-                             and (not actions[choice.index].debug_reposition or self.native_debug_mode)]
+                             and (not actions[choice.index].debug_reposition or self.native_debug_mode)
+                             and (choice.action != "add_random_spell_trap" or self.outside_cards)]
                 if not available:
                     raise RuntimeError(f"This build cannot present engine prompt {kind}.")
                 self.identifier += 1
@@ -2335,7 +2386,9 @@ class PlayableDuel:
             presented["variable_selection"] = True
         if choice.action == "select_option":
             code, index = divmod(action.code, 1 << 20)
-            if code == 80921533 and index in (1, 2):
+            if action.code == GRAVE_TRIBUTE_PROCEDURE:
+                presented["option_text"] = "Tribute from the field or Graveyard"
+            elif code == 80921533 and index in (1, 2):
                 presented["option_text"] = f"{index * 1000} Life Points"
                 presented["option_question"] = "Choose amount of Life Points to pay"
             else:
@@ -2396,7 +2449,19 @@ class PlayableDuel:
         self.stamp_hand_events(order, order)
 
     def respond_native(self, player, choice, raw, slots=None):
-        if self.pending_tribute or self.special_summon_pending:
+        if choice.action == "add_random_spell_trap":
+            code = self.outside_card_rng.choice(self.outside_cards)
+            script = f"YugiohSimOutsideCard = {code}".encode("ascii")
+            if not self.core.load_script(self.duel.handle, script, len(script), b"outside_spell_trap.lua"):
+                raise RuntimeError("Could not prepare an outside card.")
+            self.duel.check_errors()
+            self.outside_card_in_transit = code
+        if self.grave_tribute_prompt:
+            if choice.action in ("tribute", "select_toggle"):
+                self.summon_tribute_picks.append(raw.target)
+            elif choice.action in ("untribute", "unselect_toggle") and raw.target in self.summon_tribute_picks:
+                self.summon_tribute_picks.remove(raw.target)
+        if (self.pending_tribute or self.special_summon_pending) and not self.grave_tribute_prompt:
             if choice.action == "tribute":
                 self.summon_tribute_picks.append(raw.target)
             elif choice.action == "tribute_group" and self.is_ai(player):
@@ -2486,7 +2551,7 @@ class PlayableDuel:
                                    if info.get("player")==player and info.get("code")==source),None)
                         if link is not None:self.ai_backrow_commitments.setdefault(link,set()).update(targets)
                         else:self.ai_backrow_pending=(player,source,targets)
-        if choice.action in TARGET_ACTIONS or (choice.action == "select_toggle" and not self.fusion_material_prompt):
+        if choice.action in TARGET_ACTIONS or (choice.action == "select_toggle" and not self.fusion_material_prompt and not self.grave_tribute_prompt):
             locations = raw.targets or (raw.target,)
             if self.is_ai(player) and self.ai_profiles[player] in RULE_PILOTS and (
                     self.resolving_code or self.activating_code) in FLIP_REMOVAL | {TWO_PRONGED}:
@@ -2541,6 +2606,40 @@ class PlayableDuel:
         return ({slot: self.describe_owned_card(card, 1, LOCATION_HAND, slot)
                  for slot, card in enumerate(self.state.hands[1])}
                 if self.debug_mode else self.revealed_hands[1].copy())
+
+    def refresh_house_rules(self, actions):
+        if self.native_house_rules == self.house_rules:
+            return False
+        command = next((action for action in actions if action.label == "refresh_house_rules"), None)
+        if command is None:
+            return False
+        self.core.respond(self.duel.handle, command.response, len(command.response))
+        self.native_house_rules = self.house_rules.copy()
+        return True
+
+    def set_house_rules(self, rules):
+        if (self.result is not None or self.self_play or not isinstance(rules, dict)
+                or set(rules) != set(HOUSE_RULES) or any(type(value) is not bool for value in rules.values())):
+            raise ValueError("Invalid house rules for this duel.")
+        if rules != self.house_rules:
+            # Publish only booleans. Any changes to native summon procedures
+            # occur in the refresh command, never within a suspended selection.
+            script = "\n".join(f"YugiohSimHouseRules.{key} = {str(value).lower()}"
+                               for key, value in rules.items()).encode("ascii")
+            self.house_rules_revision += 1
+            name = f"house_rules_update_{self.house_rules_revision}.lua".encode("ascii")
+            if not self.core.load_script(self.duel.handle, script, len(script), name):
+                raise RuntimeError("Could not update duel house rules.")
+            self.duel.check_errors()
+            self.house_rules = rules.copy()
+            self.native_house_rules["draw_two"] = rules["draw_two"]
+        if self.waiting is not None:
+            kind, actions, _, _ = self.waiting
+            if kind in (IDLE, BATTLE) and self.refresh_house_rules(actions):
+                self.waiting = None
+                return self.advance()
+        return {"type": "house_rules_state", "house_rules": self.house_rules,
+                "native_house_rules": self.native_house_rules}
 
     def set_debug_mode(self, enabled):
         """Change inspection immediately; change native rules only at a legal prompt."""
@@ -2708,6 +2807,11 @@ class PlayableDuel:
             kind, _, _, available = self.waiting
             prompt = {"id": self.identifier, "kind": kind,
                       "actions": [HumanHandOrder.action(action, hand_order) for action in available]}
+            if self.grave_tribute_prompt:
+                prompt["grave_tribute"] = True
+                prompt["tribute_materials"] = [pick for pick in self.summon_tribute_picks if pick[1] == LOCATION_MZONE]
+                prompt["grave_tribute_slots"] = [slot for seat, location, slot in self.summon_tribute_picks
+                                                 if seat == 0 and location == LOCATION_GRAVE]
             if kind == PLACE and self.resolving_chain:
                 prompt["effect_placement"] = True
             if kind == SELECT_POSITION:
@@ -2814,5 +2918,6 @@ class PlayableDuel:
                 "prompt": prompt, "result": self.result, "debug_mode": self.debug_mode,
                 "native_debug_mode": self.native_debug_mode,
                 "classic_field_spells": self.classic_field_spells,
+                "house_rules": self.house_rules, "native_house_rules": self.native_house_rules,
                 "in_damage_step": self.in_damage_step,
                 "normal_placement_used": 0 in self.normal_placements}
