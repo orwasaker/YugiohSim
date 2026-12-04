@@ -1,4 +1,4 @@
-"""Regression coverage for the four PoC decks with an unavailable Barrel Dragon ID."""
+"""Regression coverage for the imported Kaiba decks."""
 import unittest
 from engine.kaiba_decks import KAIBA_DECKS
 
@@ -12,7 +12,10 @@ class KaibaDeckTests(unittest.TestCase):
             self.assertIn(code,main)
 
     def test_barrel_dragon_uses_standard_passcode(self):
-        expected = {"kaiba_dragon": 2, "kaiba_k": 1, "kaiba_kk": 2, "kaiba_kkk": 2}
+        expected = {
+            "kaiba_dragon": 2, "kaiba_k": 1, "kaiba_kk": 2, "kaiba_kkk": 2,
+            "kaiba_yk_kk": 1, "kaiba_yk_kkk": 2,
+        }
         actual = {}
         for key, (_, _, main, extra) in KAIBA_DECKS.items():
             self.assertNotIn(81480461, main + extra)
