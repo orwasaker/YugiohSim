@@ -4,8 +4,8 @@ The model distinguishes activation prohibition, effect negation and delayed
 card activation. It never submits actions not present in the native prompt.
 """
 from dataclasses import dataclass, replace
+from engine.resources import IMPERIAL_ORDER, IMPERIAL_ORDER_PRINTS
 
-IMPERIAL_ORDER=61740673
 ROYAL_DECREE=51452091
 ANTI_SPELL=58921041
 JINZO=77585513
@@ -17,7 +17,7 @@ HAND=2
 MZONE=4
 SZONE=8
 FZONE=256
-BACKROW_GATES={IMPERIAL_ORDER,ROYAL_DECREE,ANTI_SPELL,SKILL_DRAIN}
+BACKROW_GATES=IMPERIAL_ORDER_PRINTS|{ROYAL_DECREE,ANTI_SPELL,SKILL_DRAIN}
 MONSTER_GATES={JINZO,SPELL_CANCELLER}
 FLOODGATES=BACKROW_GATES|MONSTER_GATES
 # Known early-era removal that can break a continuous restriction.
@@ -54,7 +54,7 @@ def restrictions(own,opp,own_face_up,other_face_up,disabled=()):
     active={code for code in BACKROW_GATES if code in face and code not in disabled
             and (not traps_off or code==ROYAL_DECREE and decree)}
     active.update(live_monsters&MONSTER_GATES)
-    return Restrictions(IMPERIAL_ORDER in active or canceller,traps_off,canceller,jinzo,
+    return Restrictions(bool(IMPERIAL_ORDER_PRINTS & active) or canceller,traps_off,canceller,jinzo,
                         ANTI_SPELL in active,SKILL_DRAIN in active,frozenset(active))
 
 def from_view(v):
@@ -144,7 +144,7 @@ def gate_removal_projection(v,code,opposing):
 # Initial tuning margins, in the same score units as net_floodgate_value.
 # Free continuous traps retain their previous threshold; LP-costing locks
 # need a more substantial advantage than a marginally positive score.
-FLOODGATE_COMMIT_MARGIN={SKILL_DRAIN:12.0,IMPERIAL_ORDER:8.0}
+FLOODGATE_COMMIT_MARGIN={SKILL_DRAIN:12.0,**dict.fromkeys(IMPERIAL_ORDER_PRINTS,8.0)}
 FIELD_EFFECT_ON_SUMMON={23401839,57617178}
 # These effects activate in the hand, Graveyard or after leaving the field
 # and are not generally lost just because Skill Drain is active.
@@ -260,7 +260,7 @@ def gate_removal_value(code,v,removal,opposing):
     # A hostile card is a resource even if its effect is currently inactive.
     # Spending a removal card on our own gate needs a meaningful net gain.
     score=(35 if opposing else -25)+delta
-    if not opposing and code==IMPERIAL_ORDER and code in before.active:
+    if not opposing and code in IMPERIAL_ORDER_PRINTS and code in before.active:
         score+=8 # avoiding maintenance
     return max(-1000,min(160,score))
 
@@ -271,7 +271,7 @@ def gate_is_obstructing(code,v):
     types=dict(v.card_types)
     spells=any(types.get(c.code,0)&SPELL for c in (*v.hand,*v.ready_set_spells))
     traps=any(types.get(c,0)&TRAP for c in v.own_backrow if c not in BACKROW_GATES)
-    if code in (IMPERIAL_ORDER,SPELL_CANCELLER):
+    if code in IMPERIAL_ORDER_PRINTS or code==SPELL_CANCELLER:
         return spells or any(not enemy and ec in v.own_face_up_backrow and types.get(ec,0)&SPELL
                              for _,enemy,_,ec in v.equip_links)
     if code==ANTI_SPELL:
@@ -356,13 +356,13 @@ def floodgate_activation_value(code,v):
         if gate in enemy_gates:score+=35 if gate in MONSTER_GATES else 15
     if code==SKILL_DRAIN:
         score-=14+14000/max(1000,v.life-1000)
-    if code==IMPERIAL_ORDER:score-=5+3500/max(1000,v.life)
+    if code in IMPERIAL_ORDER_PRINTS:score-=5+3500/max(1000,v.life)
     score-=FLOODGATE_COMMIT_MARGIN.get(code,0)
     # Immediate chain benefit is separate from ongoing restriction value.
     chain=v.chain_code
     typ=types.get(chain,0)
     zone=v.chain_origin_zone
-    stops=(code==IMPERIAL_ORDER and typ&SPELL and zone in (0,HAND,SZONE,FZONE)
+    stops=(code in IMPERIAL_ORDER_PRINTS and typ&SPELL and zone in (0,HAND,SZONE,FZONE)
            or code==ROYAL_DECREE and typ&TRAP and zone in (0,HAND,SZONE)
            or code==SKILL_DRAIN and zone==MZONE and chain!=74131780 and
                 any(m.face_up and m.card and m.card.code==chain and not m.disabled for m in (v.own if v.chain_is_own else v.opposing)))

@@ -7,6 +7,7 @@ natural-language or Lua effect classifier. Keep unusual cards in OVERRIDES.
 Scores are not activation desirability, deck legality, or a full board search.
 """
 from collections import Counter
+from engine.resources import IMPERIAL_ORDER_PRINTS
 
 RITUAL_PAIRS={64631466:41426869}
 DELINQUENT_DUO=44763025
@@ -100,7 +101,7 @@ CARD_TRAITS={
     77414722:(("negate_effect",1),("discard_self",1)),
     3819470:(("negate_effect",1),("pay_1000_lp",1)),
     51452091:(("continuous_negation",1),), # Royal Decree
-    61740673:(("continuous_negation",1),("maintenance",1)), # Imperial Order
+    **dict.fromkeys(IMPERIAL_ORDER_PRINTS,(("continuous_negation",1),("maintenance",1))),
     58921041:(("activation_delay",1),), # Anti-Spell Fragrance
     77585513:(("continuous_negation",1),), # Jinzo
     84636823:(("continuous_negation",1),), # Spell Canceller
@@ -129,7 +130,7 @@ OVERRIDES={
     18144506:88,18144507:88,44095762:84,
     78010363:86,26202165:82,34124316:83,78706415:86,33508719:78,
     53129443:80,5318639:74,83555666:76,53582587:78,
-    17375316:87,42829885:89,61740673:80,51452091:70,
+    17375316:87,42829885:89,**dict.fromkeys(IMPERIAL_ORDER_PRINTS,80),51452091:70,
     74191942:75,31560081:73,28933734:62,72302403:63,
     54652250:57,4206964:52,12607053:55,14315573:46,36361633:55,
     56830749:54,71044499:58,60082869:52,17449108:42,

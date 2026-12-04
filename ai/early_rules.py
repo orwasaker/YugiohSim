@@ -3,7 +3,7 @@ from dataclasses import replace
 from itertools import combinations
 from ai.observation import Card, Monster
 from ai.early_effects import POT, CHARITY, REBORN, RAIGEKI, CHANGE, SWORDS, YAMI, TRAP_HOLE, TWO_PRONGED, BUG
-from ai.floodgates import from_view, card_activation_state, delayed_spell_value
+from ai.floodgates import IMPERIAL_ORDER_PRINTS, from_view, card_activation_state, delayed_spell_value
 
 HANE_HANE = 7089711
 TRAP_MASTER = 46461247
@@ -146,7 +146,7 @@ def bounce_priority(target, v):
     return 40 if flags & SPECIAL else 25 if target.card.level > 4 else 0
 
 
-IMPORTANT_TRAPS = frozenset({61740673,51452091,18807108,18807109,58921041,88279736,82732705,94212438})
+IMPORTANT_TRAPS = IMPERIAL_ORDER_PRINTS | {51452091,18807108,18807109,58921041,88279736,82732705,94212438}
 
 
 def trap_master_targets(v):

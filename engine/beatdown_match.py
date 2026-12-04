@@ -18,7 +18,7 @@ from .core import (
 )
 from .yugi_deck import YUGI_DECK, YUGI_DECK_ID, YUGI_DECKS
 from .kaiba_decks import KAIBA_DECKS
-from .resources import PRE_ERRATA_RING_OF_DESTRUCTION, RING_OF_DESTRUCTION, TYPE_FIELD
+from .resources import PRE_ERRATA_IMPERIAL_ORDER, PRE_ERRATA_RING_OF_DESTRUCTION, RING_OF_DESTRUCTION, TYPE_FIELD
 from .smoke_duel import (
     BATTLE, CHAIN, DAMAGE, DECKS, IDLE, NEW_TURN, PAY_LPCOST, RECOVER, LPUPDATE, RETRY, SEED, WIN,
     action_response, decode_prompt, messages,
@@ -427,7 +427,7 @@ def make_decks(names, resources, rng):
             if code in (ANCIENT_FOREST, MAUSOLEUM_OF_THE_EMPEROR, YAMI):
                 valid_type = card.type == (TYPE_FIELD | 0x2)
             # These aliases deliberately share a name with their corresponding original card.
-            valid_region = card.ot & 3 or code in (PRE_ERRATA_RING_OF_DESTRUCTION, pre_errata_crush)
+            valid_region = card.ot & 3 or code in (PRE_ERRATA_RING_OF_DESTRUCTION, PRE_ERRATA_IMPERIAL_ORDER, pre_errata_crush)
             # Imported PoC lists can use legitimate alternate-print passcodes.
             # Keep their original IDs for artwork and deck composition, but
             # validate the alias target rather than rejecting every alias.

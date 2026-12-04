@@ -28,7 +28,7 @@ from .smoke_duel import (
     ANNOUNCE_NUMBER, BATTLE, CHAIN, DAMAGE, IDLE, NEW_TURN, PAY_LPCOST, RECOVER, LPUPDATE, RETRY, WIN,
     PLACE, SELECT_POSITION, SELECT_UNSELECT, SELECT_SUM, SORT_CHAIN, action_response, decode_prompt, messages, sum_combinations,
 )
-from .resources import TYPE_FIELD
+from .resources import IMPERIAL_ORDER_PRINTS, TYPE_FIELD
 from .hand_presentation import HumanHandOrder
 from .stat_presentation import order_equip_stat_events
 from .yugi_deck import YUGI_DECK_ID, YUGI_DECKS
@@ -865,7 +865,7 @@ class PlayableDuel:
             if pending is not None and pending[:2]==(player,code):
                 self.ai_backrow_commitments[chain_id]=pending[2]
                 self.ai_backrow_pending=None
-            if code in (61740673,51452091,58921041,82732705) and location==LOCATION_SZONE:
+            if location==LOCATION_SZONE and (code in IMPERIAL_ORDER_PRINTS or code in (51452091,58921041,82732705)):
                 self.ai_pending_gate_links[chain_id]=(player,slot,code)
             if location == LOCATION_SZONE:
                 self.backrow_arrivals.pop((player, slot), None)

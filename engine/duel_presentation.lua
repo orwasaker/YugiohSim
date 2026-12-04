@@ -100,7 +100,7 @@ ai_caps:SetOperation(function()
     local gates=Duel.GetMatchingGroup(Card.IsFaceup,0,LOCATION_SZONE,LOCATION_SZONE,nil)
     for c in aux.Next(gates) do
         local code=c:GetCode()
-        if (code==61740673 or code==51452091 or code==58921041 or code==82732705) and c:IsDisabled() then
+        if (code==61740673 or code==511002996 or code==51452091 or code==58921041 or code==82732705) and c:IsDisabled() then
             local loc=c:GetControler()*16+c:GetSequence()
             Duel.Hint(HINT_MESSAGE,0,0x59534f0000000000|loc)
         end
