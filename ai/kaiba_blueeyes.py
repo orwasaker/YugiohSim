@@ -103,7 +103,12 @@ def search_rank(c,v):
 def counter_worth(code,v):
     if v.chain_is_own or not v.chain_code or not (dict(v.card_types).get(v.chain_code,0)&(2 if code==JAMMER else 4)):
         return False
-    if code==JAMMER:return bool(v.hand)
+    if code==JAMMER:
+        # Against single-card hand disruption, discarding our last card
+        # loses it anyway AND spends Jammer. Let the spell resolve.
+        if len(v.hand)<=1 and v.chain_code in (17375316,42829885,44763025):
+            return False
+        return bool(v.hand)
     if code!=SEVEN:return True
     if v.life<=1000:return False
     # Protect a significant board swing, not a marginal paid hand effect

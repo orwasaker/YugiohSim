@@ -254,3 +254,69 @@ def prefer_equip_over_tribute(v,result,plan_intents=None):
     result[i]=ScoredChoice(item.choice,{"equip_instead_of_unnecessary_tribute":best.score+1})
     if plan_intents is not None:
         plan_intents[item.choice.index]={"role":"equip","slot":slot,"opposing":False}
+
+
+def public_battle_win(v):
+    """Existing attack force can win, without a new card or paid effect.
+
+    One visible lethal attack is enough even with unrelated unknown sets.
+    Longer sequences must use a wholly public board. This is a tactical
+    projection, not a guarantee against unknown hand effects.
+    """
+    from ai.predictive import (initial, projected_battle, battle_restricted,
+        attack_step, possible_targets, ready_slots, morph_targets,
+        metalmorph_slots, pendant_links, attack_cost)
+    if v.opponent_turn or v.battle_active or v.main_phase_2 or not v.battle_available:
+        return False
+    if v.opposing_backrow:
+        return False # Do not assume that a live/unknown backrow is harmless.
+    s=initial(v)
+    if battle_restricted(s) or s.deck<attack_cost(s):
+        return False
+    ready=ready_slots(s.own)
+    for attacker in s.own:
+        if attacker.slot not in ready or not attacker.card:continue
+        for target in possible_targets(attacker,s.opp):
+            if target is not None and (not target.face_up or not target.card or not target.in_attack):
+                continue
+            step=attack_step(s.own,s.opp,s.life,s.enemy_life,attacker,target,
+                             morph_targets(s),s.own_battle_protected,metalmorph_slots(s),pendant_links(s))
+            if step.life>0 and step.enemy_life<=0:return True
+    if any(not m.face_up or not m.card for m in s.opp):
+        return False
+    battle=projected_battle(s,rule_trades=True)
+    return battle.life>0 and battle.enemy_life<=0
+
+
+def conserve_optional_lp(v,result):
+    """Prefer a ready attack win to redundant paid development. Preserve
+    paid outs and hand disruption when they really matter."""
+    from ai.predictive import (CONFISCATION, DELINQUENT_DUO,
+        CRITICAL_HAND_CARDS)
+    from ai.early_rules import KURIBOH
+    paid_hand={CONFISCATION,DELINQUENT_DUO}
+    premature=70828912
+    if v.opponent_turn or v.battle_active or not result:return
+    paid=[i for i,x in enumerate(result) if x.choice.action=="activate"
+          and _code(x.choice) in paid_hand|{premature} and x.score>0]
+    if not paid:return
+    known_defense=any(c.code==KURIBOH for c in v.known_opposing_hand)
+    phase=next((i for i,x in enumerate(result) if x.choice.action=="battle_phase"),None)
+    lethal=phase is not None and public_battle_win(v)
+    declined=False
+    for i in paid:
+        item=result[i]
+        code=_code(item.choice)
+        if lethal and not known_defense:
+            result[i]=ScoredChoice(item.choice,{"conserve_lp_ready_battle_win":-10000})
+            declined=True
+        elif code in paid_hand and v.life-1000<1500 and not any(
+                c.code in CRITICAL_HAND_CARDS or c.code==KURIBOH for c in v.known_opposing_hand):
+            # Recalculate after each payment. Do not spend most of the
+            # remaining LP just to disrupt an unknown hand.
+            result[i]=ScoredChoice(item.choice,{"preserve_lp_after_hand_cost":-10000})
+    if declined and phase is not None:
+        # Only outrank the declined payments, not good free effects.
+        # The common monster pass can still prioritize Barrel/Megacyber.
+        item=result[phase]
+        result[phase]=ScoredChoice(item.choice,{"take_available_battle_win":max(item.score,1250)})

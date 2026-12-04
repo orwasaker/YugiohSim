@@ -114,5 +114,53 @@ class MixedMonsterTests(unittest.TestCase):
         prefer_equip_over_tribute(view,options)
         self.assertLess(options[1].score,options[0].score)
 
+    def test_jammer_does_not_discard_last_card_against_hand_disruption(self):
+        from ai.kaiba_blueeyes import counter_worth, JAMMER
+        for code in (17375316,42829885,44763025):
+            view=v(hand=(JAR,),chain_code=code,card_types=((code,2),))
+            self.assertFalse(counter_worth(JAMMER,view))
+            self.assertTrue(counter_worth(JAMMER,replace(view,hand=(JAR,OX))))
+        view=v(hand=(JAR,),chain_code=12580477,card_types=((12580477,2),))
+        self.assertTrue(counter_worth(JAMMER,view))
+
+    def test_ready_lethal_ignores_unrelated_unknown_set(self):
+        from ai.kaiba_mixed import public_battle_win, conserve_optional_lp
+        view=v(own=(Monster(0,M,True,True),),opposing=(Monster(0,JAR,True,True),Monster(1,None,False,False)),
+               opposing_life=1050,life=1800)
+        self.assertTrue(public_battle_win(view))
+        options=[c(0,"activate",Card(70828912,0,0,0),1000000),c(1,"battle_phase",score=100)]
+        conserve_optional_lp(view,options)
+        self.assertGreater(options[1].score,options[0].score)
+        self.assertFalse(public_battle_win(replace(view,opposing_backrow=(None,))))
+        self.assertFalse(public_battle_win(replace(view,attack_declarations_blocked=True)))
+
+    def test_paid_hand_disruption_preserves_low_lp(self):
+        from ai.kaiba_mixed import conserve_optional_lp
+        spell=Card(17375316,0,0,0)
+        view=v(life=2100,opposing_hand_count=3)
+        options=[c(0,"activate",spell,1100),c(1,"end_phase",score=0)]
+        conserve_optional_lp(view,options)
+        self.assertLess(options[0].score,0)
+        options=[c(0,"activate",spell,1100),c(1,"end_phase",score=0)]
+        conserve_optional_lp(replace(view,known_opposing_hand=(Card(12580477,0,0,0),)),options)
+        self.assertGreater(options[0].score,0)
+
+    def test_paid_revival_still_allowed_when_needed(self):
+        from ai.kaiba_mixed import conserve_optional_lp
+        view=v(own=(Monster(0,M,True,True),),opposing=(Monster(0,BLUE,True,True),),
+               life=1100,opposing_life=1050)
+        options=[c(0,"activate",Card(70828912,0,0,0),900),c(1,"battle_phase",score=0)]
+        conserve_optional_lp(view,options)
+        self.assertEqual(options[0].score,900)
+
+    def test_known_kuriboh_keeps_paid_win_preparation(self):
+        from ai.kaiba_mixed import conserve_optional_lp
+        from ai.early_rules import KURIBOH
+        view=v(own=(Monster(0,M,True,True),),opposing_life=1050,life=3000,
+               known_opposing_hand=(Card(KURIBOH,300,200,1),),opposing_hand_count=1)
+        options=[c(0,"activate",Card(17375316,0,0,0),1100),c(1,"battle_phase",score=100)]
+        conserve_optional_lp(view,options)
+        self.assertEqual(options[0].score,1100)
+
 if __name__=="__main__":
     unittest.main()
