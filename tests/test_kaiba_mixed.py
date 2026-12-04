@@ -71,5 +71,48 @@ class MixedMonsterTests(unittest.TestCase):
         apply_mixed_monster_preferences(view,options)
         self.assertLess(options[0].score,options[1].score)
 
+    def test_order_pay_only_for_advantage_and_safe_lp(self):
+        from ai.kaiba_mixed import OLD_IMPERIAL_ORDER, imperial_order_payment, apply_imperial_order_payment
+        io=OLD_IMPERIAL_ORDER
+        view=v(own=(Monster(0,B,True,True),Monster(1,OX,True,True)),
+               opposing=(Monster(0,RAT,True,False),),own_face_up_backrow=(io,),
+               own_backrow=(io,),opposing_hand_count=4,effect_code=io,life=6050)
+        self.assertTrue(imperial_order_payment(view))
+        self.assertFalse(imperial_order_payment(replace(view,life=2400)))
+        self.assertFalse(imperial_order_payment(replace(view,own=())))
+        self.assertFalse(imperial_order_payment(replace(view,hand=(Card(83764719,0,0,0),),
+                                card_types=((83764719,2),))))
+        self.assertFalse(imperial_order_payment(replace(view,own_face_up_backrow=(io,51452091))))
+        options=[c(0,"yes",score=-5),c(1,"no",score=0)]
+        apply_imperial_order_payment(view,options)
+        self.assertGreater(options[0].score,options[1].score)
+
+    def test_equip_preserves_body_against_wall(self):
+        from ai.kaiba_mixed import prefer_equip_over_tribute
+        axe=Card(40619825,0,0,0)
+        vorse=Card(14898066,1900,1200,4)
+        view=v(own=(Monster(0,vorse,True,True),),opposing=(Monster(0,RAT,True,False),),
+               hand=(M,axe),card_types=((M.code,0x21),(axe.code,0x40002),(vorse.code,0x11)))
+        options=[c(0,"normal_summon",M,1000000),c(1,"activate",axe,65,origin_zone=2),
+                 c(2,"battle_phase",score=0)]
+        intents={}
+        prefer_equip_over_tribute(view,options,intents)
+        self.assertGreater(options[1].score,options[0].score)
+        self.assertEqual(intents[1]["slot"],0)
+
+    def test_equip_not_preferred_if_tribute_is_stronger_lethal(self):
+        from ai.kaiba_mixed import prefer_equip_over_tribute
+        axe=Card(40619825,0,0,0)
+        vorse=Card(14898066,1900,1200,4)
+        enemy=Monster(0,Card(1,2400,1000),True,True)
+        # Axe on Vorse would deal 500; Axe on a stronger tribute would
+        # deal 800 and win immediately.
+        view=v(own=(Monster(0,vorse,True,True),),opposing=(enemy,),opposing_life=700,
+               hand=(M,axe),card_types=((M.code,0x21),(axe.code,0x40002),(vorse.code,0x11)))
+        options=[c(0,"normal_summon",M,1000000),c(1,"activate",axe,65,origin_zone=2),
+                 c(2,"battle_phase",score=0)]
+        prefer_equip_over_tribute(view,options)
+        self.assertLess(options[1].score,options[0].score)
+
 if __name__=="__main__":
     unittest.main()

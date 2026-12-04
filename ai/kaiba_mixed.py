@@ -89,3 +89,168 @@ def apply_mixed_monster_preferences(v,result):
         high=max(0,max(item.score for item in result))+( -500 if preserve_free else 1000)
         for i in barrel_indices:
             result[i]=ScoredChoice(result[i].choice,{"barrel_activate_immediately":high})
+
+
+# The optional maintenance prompt belongs to the old print only.
+OLD_IMPERIAL_ORDER=511002996
+
+def imperial_order_payment(v):
+    """Keep the old lock only when a further turn is worth 700 LP.
+
+    Use own cards, public board and known opposing hand information only.
+    """
+    from dataclasses import replace
+    from ai.floodgates import restrictions, restriction_option_value, SPELL
+    from ai.early_rules import projected_incoming, battle_out
+    code=OLD_IMPERIAL_ORDER
+    if v.opponent_turn or v.life<=2500 or code not in v.own_face_up_backrow:
+        return False
+    before=from_view(v)
+    if code not in before.active:
+        return False # Do not pay for a negated Order.
+    own_face=v.own_face_up_backrow if v.active_own_backrow is None else v.active_own_backrow
+    enemy_face=v.opposing_backrow if v.active_opposing_backrow is None else v.active_opposing_backrow
+    after=restrictions(v.own,v.opposing,tuple(k for k in own_face if k!=code),
+                       enemy_face,v.disabled_floodgates)
+    if after.spell_negated or after.spell_prohibited:
+        return False # Another lock already does the job.
+    paid=replace(v,life=v.life-700)
+    incoming=projected_incoming(paid)
+    if paid.life-incoming<1500:
+        return False
+    own_live=tuple(m for m in v.own if m.face_up and m.card and not m.cannot_attack)
+    enemies=tuple(m for m in v.opposing if m.face_up and m.card)
+    if not own_live or len(v.own)<len(v.opposing):
+        return False
+    if any(not battle_out(v,m,include_hand=False) for m in enemies):
+        return False
+    # Require real pressure: at parity a useless lock can just stall
+    # while we pay. A numerical advantage or a clear strong attacker
+    # gives the remaining turn a purpose.
+    own_atk=max(m.card.attack for m in own_live)
+    enemy_atk=max((m.card.attack for m in enemies),default=0)
+    if len(own_live)<=len(v.opposing) and own_atk<=enemy_atk:
+        return False
+    if own_atk<1500:
+        return False
+    types=dict(v.card_types)
+    own_spells=tuple(c for c in (*v.hand,*v.ready_set_spells) if types.get(c.code,0)&SPELL)
+    # Especially avoid paying to deny our own immediate development,
+    # removal or draw. A currently unusable spell need not be decisive.
+    urgent={55144522,79571449,12580477,53129443,4031928,45986603,83764719,
+            70828912,19613556,18144507,5318639}
+    if any(c.code in urgent for c in own_spells):
+        return False
+    known=sum(types.get(c.code,0)&SPELL!=0 for c in v.known_opposing_hand)
+    if v.opposing_hand_count<3 and not known:
+        return False
+    # The common floodgate scale already discounts unknown enemy
+    # resources and charges our own blocked hand/backrow options.
+    value=restriction_option_value(v,before)-restriction_option_value(v,after)
+    value+=min(known,3)*10
+    cost=12+18000/max(1000,paid.life)
+    return value>cost
+
+
+def apply_imperial_order_payment(v,result):
+    if not any(item.choice.action=="yes" for item in result) or not any(item.choice.action=="no" for item in result):
+        return
+    if v.effect_code!=OLD_IMPERIAL_ORDER and not any(
+            item.choice.source_code==OLD_IMPERIAL_ORDER for item in result):
+        return
+    pay=imperial_order_payment(v)
+    for i,item in enumerate(result):
+        if item.choice.action in ("yes","no"):
+            result[i]=ScoredChoice(item.choice,{"imperial_order_optional_upkeep":
+                1000 if (item.choice.action=="yes")==pay else -10000})
+
+
+def prefer_equip_over_tribute(v,result,plan_intents=None):
+    """Preserve a useful body and a normal summon if one legal equip
+    provides at least the same immediate battle payoff.
+
+    Only compare visible board states and the native legal equip actions.
+    Do not cancel a stronger lethal tribute line, or a planned cleanup
+    of borrowed monsters / Destiny Board slots.
+    """
+    from ai.early_rules import boosted, tribute_groups, beats, temporary_tribute
+    from ai.kaiba_equip import usable_equips
+    from ai.predictive import (initial, projected_battle, battle_restricted,
+        equip_transition, remove_field, summon, EQUIPS)
+    from ai.consequences import pendant_damage
+    if (v.opponent_turn or v.battle_active or v.main_phase_2 or not v.battle_available
+            or not v.normal_available or v.extra_tribute_slots or not v.opposing
+            or any(not t.face_up or not t.card for t in v.opposing)
+            or not result):
+        return
+    best=max(result,key=lambda x:x.score)
+    c=best.choice
+    if (c.action!="normal_summon" or not c.card or c.card.level<=4 or best.score<=0
+            or c.card.code in BARRELS or c.card.code in (52675689,77585513,84636823)
+            or best.contributions.get("destiny_clear_equipped_zone")
+            or v.stolen_slots):
+        return
+    state=initial(v)
+    if battle_restricted(state):return
+    groups=tribute_groups(c.card,v)
+    if not groups:return
+    # Use the planned native group if one is known, otherwise the
+    # cheapest legal group. Compare all eligible tribute groups below.
+    before=projected_battle(state,rule_trades=True)
+    if before.enemy_life<=0:return
+    codes=set(usable_equips(v))
+    # Stable, positive ATK boosts only. Megamorph may reverse after
+    # inflicting damage, so leave that combination to the full planner.
+    equips=[(i,x) for i,x in enumerate(result)
+            if x.choice.action=="activate" and _code(x.choice) in codes
+            and _code(x.choice)!=22046459 and EQUIPS.get(_code(x.choice),0)>0
+            and x.score>-100000000 and not card_activation_state(x.choice,v)]
+    if not equips:return
+    tribute_results=[]
+    for group in groups:
+        slots=tuple(m.slot for m in group)
+        if any(temporary_tribute(v,m) for m in group):return
+        child=remove_field(state,slots)
+        child=summon(child,boosted(c.card,v),True)
+        if child is None:continue
+        # The projection does not trigger native GY effects. Charge
+        # any known opposing Pendant before comparing the battle.
+        from dataclasses import replace
+        child=replace(child,life=child.life-pendant_damage(v,slots))
+        if child.life<=0:continue
+        tribute_results.append(projected_battle(child,rule_trades=True))
+        # Do not bypass a tribute+equip line that is an immediate win.
+        new=next((m for m in child.own if m.slot not in {a.slot for a in state.own if a.slot not in slots}),None)
+        if new is not None:
+            for _,item in equips:
+                t=projected_battle(equip_transition(child,_code(item.choice),new),rule_trades=True)
+                if t.enemy_life<=0 and t.life>0:
+                    tribute_results.append(t)
+    if not tribute_results:return
+    candidates=[]
+    before_remaining={m.slot for m in before.opp}
+    for i,item in equips:
+        code=_code(item.choice)
+        for body in state.own:
+            if (not body.card or not body.face_up or not body.in_attack or body.cannot_attack
+                    or body.effect_target_restricted or body.slot in v.stolen_slots):
+                continue
+            equipped=equip_transition(state,code,body)
+            after=projected_battle(equipped,rule_trades=True)
+            remaining={m.slot for m in after.opp}
+            # Require the boost actually to solve a blocker, not just
+            # decorate a monster that was already able to attack.
+            if (not before_remaining-remaining or after.life<before.life
+                    or after.life<=0 or not any(m.slot==body.slot for m in after.own)):
+                continue
+            if any(after.life<t.life or after.enemy_life>t.enemy_life
+                   or not remaining.issubset({m.slot for m in t.opp})
+                   or len(after.own)<len(t.own) for t in tribute_results):
+                continue
+            candidates.append((after.life,-after.enemy_life,-len(remaining),len(after.own),i,body.slot))
+    if not candidates:return
+    _,_,_,_,i,slot=max(candidates)
+    item=result[i]
+    result[i]=ScoredChoice(item.choice,{"equip_instead_of_unnecessary_tribute":best.score+1})
+    if plan_intents is not None:
+        plan_intents[item.choice.index]={"role":"equip","slot":slot,"opposing":False}
