@@ -206,6 +206,9 @@ def material_cost(m, v):
         return 0
     if is_flip(m.card, v) and not from_view(v).monster_negated:
         return 65
+    if m.card.code==64631466 and m.absorbed_card>=0 and not m.disabled:
+        # Keep its reusable control and battle shield, not just its ATK.
+        return 65+max(m.card.attack,m.card.defense*.8)/100
     if m.cannot_attack:
         return 5 + m.card.defense / 250
     equip_cost=20*sum(not source and not enemy and slot==m.slot for source,enemy,slot,_ in v.equip_links)

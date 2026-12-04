@@ -6,6 +6,7 @@ from functools import lru_cache
 from contextvars import ContextVar
 from time import perf_counter
 from ai.observation import Card, Monster
+from ai.ritual_policy import absorption_rank, prefer_attack, material_cost as ritual_material_cost
 from ai.mass_removal import MASS_TRAPS
 from ai.floodgates import restrictions, spell_type, MONSTER_GATES, BACKROW_GATES, SKILL_DRAIN, SINGLE_GATE_REMOVAL, project_gate_change
 
@@ -93,6 +94,7 @@ class State:
     disabled_floodgates: tuple=()
     ready_set_spells: tuple=()
     set_spell_codes: tuple=()
+    own_deck_counts: tuple=()
 
 def initial(v):
     return State(v.hand,v.own,v.opposing,v.own_grave,v.opposing_grave,v.own_backrow,v.opposing_backrow,v.normal_available,v.life,v.opposing_life,v.deck_count,v.opposing_deck_count,v.opposing_hand_count,v.extra_cards,v.stolen_slots,battle=v.battle_available,types=v.card_types,original_attacks=v.original_attacks,position_locks=v.position_locks,equips=v.equip_links,external_tributes=v.extra_tribute_slots,own_face_up_backrow=v.own_face_up_backrow if v.active_own_backrow is None else v.active_own_backrow,
@@ -103,7 +105,7 @@ def initial(v):
                  swords_locked_slots=v.swords_locked_slots,known_enemy_hand=v.known_opposing_hand,
                  original_defenses=v.original_defenses,absorption_used=v.relinquished_used_slots,
                  active_other_backrow=v.active_opposing_backrow,disabled_floodgates=v.disabled_floodgates,
-                 ready_set_spells=v.ready_set_spells,set_spell_codes=v.set_spell_codes)
+                 ready_set_spells=v.ready_set_spells,set_spell_codes=v.set_spell_codes,own_deck_counts=v.own_deck_counts)
 
 def remove(seq,item):
     a=list(seq); a.remove(item); return tuple(a)
@@ -216,7 +218,7 @@ def combat_value(m):
         current*=.45
     flexibility=.25*min(3000,alternate)/3000 if not m.cannot_change_position else 0
     flip_value=.6 if not m.face_up and m.card.code in FLIPS|FIELD_RESET_FLIPS else 0
-    shield=.6 if m.absorbed_card>=0 else 0
+    shield=(1.25+.65*int(m.card.attack>=1500)) if m.card.code==RELINQUISHED and m.absorbed_card>=0 and not m.disabled else 0
     return 2.0+min(4000,current)/1300+flexibility+flip_value+shield
 
 def stat(m, attack):
@@ -804,7 +806,10 @@ def transitions(s,types):
     limits=state_restrictions(s)
     for source in s.own:
         if source.card and source.card.code==RELINQUISHED and not limits.monster_negated:
-            for target in s.opp:
+            targets=[(absorption_rank(target,s.original_attacks,s.original_defenses),target) for target in s.opp]
+            best=max((rank for rank,_ in targets),default=-10000)
+            for rank,target in targets:
+                if rank!=best or rank<=-10000:continue
                 child=absorb_monster(s,source,target)
                 if child is not None:yield ("activate",RELINQUISHED),child
     for m in s.own:
@@ -944,17 +949,31 @@ def transitions(s,types):
                 pool=[("h",i,m) for i,m in enumerate(s.hand)
                       if i!=ritual_index and m.level>=1 and types.get(m.code,0)&1]
                 pool += [("f",m.slot,m.card) for m in s.own if m.card and m.card.level>=1]
+                def cost(entry):
+                    where,i,m=entry
+                    field=next((x for x in s.own if x.slot==i),None) if where=="f" else None
+                    return ritual_material_cost(m,s.hand,s.own_deck_counts,types,field,
+                                                where=="f" and i in s.temporary)
+                cheapest=min((cost(entry) for entry in pool),default=0)
                 for where,i,m in pool:
+                    extra_cost=max(0,cost((where,i,m))-cheapest)
                     t=material_spend(s,((where,i,m),))
+                    # An expensive material must earn back its opportunity
+                    # cost through a genuinely better tactical continuation.
+                    t=replace(t,risk=t.risk+extra_cost/25)
                     # Remove the spell and then the Ritual Monster from
                     # the resulting hand. Using the pre-spend hand here
                     # resurrected the spent spell in the simulated hand,
                     # making the planner classify this as a retained spell.
                     t=spend(t,c)
                     t=replace(t,hand=remove(t.hand,r))
-                    child=summon(t,r)
+                    attack=prefer_attack(t.life,t.opp)
+                    child=summon(t,r,attack)
                     if child and len(child.back)<5:
-                        yield ("activate",code),replace(child,last_ritual=(r.code,((2 if where=="h" else 4,i,m.code),)))
+                        # Ritual defense is face-up, unlike a Normal Set.
+                        new_slot=slot(t)
+                        child=replace(child,own=tuple(replace(x,face_up=True) if x.slot==new_slot else x for x in child.own))
+                        yield ("activate",code),replace(child,last_ritual=(r.code,((2 if where=="h" else 4,i,m.code),),attack))
         elif code==12580477 and s.opp:
             yield ("activate",code),remove_field(spend(s,c),enemy_slots=tuple(m.slot for m in s.opp if not m.effect_protection))
         elif code==5318639:
@@ -1066,8 +1085,8 @@ def action_intent(before, after, key):
             return {}
         return {"role":"tribute","slots":removed,"enemy_slots":removed_enemy}
     if action=="activate" and code==RITUAL and after.last_ritual:
-        ritual,materials=after.last_ritual
-        return {"role":"ritual","code":ritual,"materials":materials,"attack":True}
+        ritual,materials,attack=after.last_ritual
+        return {"role":"ritual","code":ritual,"materials":materials,"attack":attack}
     if action=="activate" and code==RELINQUISHED and after.last_absorb:
         source,target=after.last_absorb
         return {"role":"control","slot":target,"opposing":True,"source_slot":source}
@@ -1102,8 +1121,11 @@ def intent_matches(choice, intent):
     if role=="fusion":
         return choice.action=="fusion_target" and choice.card is not None and choice.card.code==intent["code"]
     if role=="ritual":
-        if choice.action in ("ritual_target","summon_attack"):
+        if choice.action=="ritual_target":
             return choice.card is not None and choice.card.code==intent["code"]
+        if choice.action in ("summon_attack","summon_defense"):
+            return (choice.card is not None and choice.card.code==intent["code"] and
+                    (choice.action=="summon_attack")==intent.get("attack",True))
         if choice.action in ("tribute","discard","select_toggle","effect_target") and not choice.opposing_target and choice.card is not None:
             return any(zone==choice.target_zone and code==choice.card.code and (zone==2 or slot==choice.slot)
                        for zone,slot,code in intent["materials"])

@@ -6,6 +6,7 @@ from ai.decks.beatdown import ScoredChoice
 from ai.floodgates import from_view, card_activation_state
 
 BOARD=94212438
+FAKE_TRAP=3027001
 MESSAGES=frozenset({31893528,67287533,94772232,30170981})
 PIECES=MESSAGES|{BOARD}
 PERSISTENT=0x20000|0x40000|0x1000000
@@ -128,7 +129,7 @@ def normal_defense(v,result,progress):
             elif progress==4 and (battle.life-danger<v.life-incoming and len(battle.own)<len(v.own)):
                 result[i]=ScoredChoice(c,{"destiny_preserve_defenders":min(item.score,1)})
 
-def shared_destiny_preferences(v,result):
+def shared_destiny_preferences(v,result,profile=None):
     """After ordinary pilot scores, before the final common safety guard."""
     from ai.early_rules import VOLUNTARY, projected_incoming
     visible=visible_pieces(v)
@@ -136,7 +137,7 @@ def shared_destiny_preferences(v,result):
     viable=combo_possible(v)
     has_board=board_present(v)
     has_hand_board=any(c.code==BOARD for c in v.hand)
-    if not (has_board or has_hand_board or any(c.code in PIECES for c in v.hand) or visible):
+    if not (has_board or has_hand_board or any(c.code in PIECES for c in v.hand) or visible or (profile=="kaiba_j" and viable)):
         return
     types=dict(v.card_types)
     count=occupied(v)
@@ -154,6 +155,11 @@ def shared_destiny_preferences(v,result):
             value=90 if viable and not has_board and count<=3 else -10000
         elif a=="set_spell_trap" and code in MESSAGES:
             value=-10000
+        elif a=="set_spell_trap" and code==FAKE_TRAP and viable:
+            # Unlike a set quick-play removal, Fake Trap cannot reliably
+            # vacate its slot before the next Spirit Message.
+            value=-10000
+            reason="destiny_never_block_message_with_fake_trap"
         elif a in ("activate","chain") and code==BOARD:
             if c.origin_face_up or not optional:
                 # The native mandatory EP trigger must resolve even if

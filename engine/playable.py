@@ -1827,7 +1827,11 @@ class PlayableDuel:
                 if not groups:
                     raise RuntimeError("No valid material sum in native prompt.")
                 if self.is_ai(player):
+                    from ai.ritual_policy import RITUAL, view_material_cost
                     def cost(group):
+                        if self.resolving_code==RITUAL:
+                            return sum(view_material_cost(view,self.state.cards.get(raw.candidate_codes[i]),
+                                                         raw.targets[i][1],raw.targets[i][2]) for i in group)
                         return sum(hand_value(self.state.cards[raw.candidate_codes[i]], view)
                                    if raw.candidate_codes[i] in self.state.cards else 20 for i in group)
                     chosen = min(groups, key=cost)
@@ -2274,6 +2278,13 @@ class PlayableDuel:
                     k,face=row.get((seat!=player,slot),(None,False))
                     return target_value(view.effect_code,seat!=player,slot,k,face,view)
                 slots=tuple(sorted(range(len(raw.targets)),key=backrow_rank,reverse=True)[:lo])
+        if raw.label=="select_group" and view.effect_code==64631466 and raw.targets and all(t[1]==LOCATION_MZONE for t in raw.targets):
+            from ai.ritual_policy import absorption_rank
+            lo,hi=raw.selection_bounds
+            row={m.slot:m for m in view.opposing}
+            slots=tuple(sorted(range(len(raw.targets)),key=lambda i:absorption_rank(
+                row.get(raw.targets[i][2]) if raw.targets[i][0]!=player else None,
+                view.original_attacks,view.original_defenses),reverse=True)[:lo])
         if raw.label == "select_group" and view.effect_code in (25880422,79759861,56830749) and raw.targets and all(t[1]==LOCATION_MZONE for t in raw.targets):
             from ai.kaiba_position import block_target_rank, doomed_target_rank, share_material_rank, SHARE_PAIN
             from ai.early_rules import material_cost

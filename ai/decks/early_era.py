@@ -308,16 +308,13 @@ def tactical(c,v,profile,mandatory):
             if a=="set_monster":return 40 if code in RECOVERY and v.own_grave or code==81843628 and profile=="kaiba_deck" or v.opposing else 25
             if a=="reposition" and any(m.slot==c.slot and not m.face_up for m in v.own):return 55
         if a=="normal_summon" and code==93013676 and any(x.code in EQUIPS for x in v.hand):return 65
-    if a=="summon_attack" and card and card.code==64631466:
-        return 80 if any(m.face_up and m.card and not m.effect_target_restricted for m in v.opposing) else 5
-    if a=="summon_defense" and card and card.code==64631466:
-        return 40 if not any(m.face_up and m.card and not m.effect_target_restricted for m in v.opposing) else 0
-    if a in ("equip_target","effect_target","select_toggle") and v.effect_code==64631466 and c.target_zone==4:
-        if not c.opposing_target:return -10000
-        target=next((m for m in v.opposing if m.slot==c.slot),None)
-        if target is None:return -10000
-        # A set target is removable, but it does not supply usable stats.
-        return 50+(target.card.attack+target.card.defense*.35)/50 if target.face_up and target.card else 45
+    if a in ("summon_attack","summon_defense") and card and card.code==64631466:
+        from ai.ritual_policy import prefer_attack
+        return 100 if (a=="summon_attack")==prefer_attack(v.life,v.opposing) else 0
+    if a in ("equip_target","effect_target","select_toggle","select_card") and v.effect_code==64631466 and c.target_zone==4:
+        from ai.ritual_policy import absorption_rank
+        target=next((m for m in v.opposing if m.slot==c.slot),None) if c.opposing_target else None
+        return absorption_rank(target,v.original_attacks,v.original_defenses)
     if a=="equip_target" and card:
         if v.effect_code in CONTROL:
             return 100+monster_value(card) if c.opposing_target else -10000
@@ -706,4 +703,5 @@ def score_choices(view,choices,profile,planning=False,diagnostics=None,plan_inte
             result=[ScoredChoice(item.choice,{**item.contributions,"last_defender":1-item.score})
                     if item==best_set else item for item in result]
     if not result:result=[ScoredChoice(c,{"legal_fallback":-100}) for c in choices if c.action not in ("unselect_toggle","untribute")] or [ScoredChoice(c,{"legal_fallback":-100}) for c in choices]
-    return result
+    from ai.ritual_policy import apply_ritual_preferences
+    return apply_ritual_preferences(view,result)
