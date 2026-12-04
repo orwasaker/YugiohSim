@@ -2316,6 +2316,12 @@ class PlayableDuel:
                 rank=crush_material_rank(monster.card,view)
                 return rank if rank>0 else 100-material_cost(monster,view)
             slots=tuple(sorted(range(len(raw.targets)),key=crush_cost,reverse=True)[:max(lo,min(1,hi))])
+        if raw.label=="select_group" and view.effect_code==94212438 and raw.targets and all(
+                t[0]==player and t[1] in (LOCATION_HAND,LOCATION_DECK) for t in raw.targets):
+            # The Lua script supplies only the next required letter.
+            # Prefer the copy in hand to a duplicate in our Deck.
+            lo,hi=raw.selection_bounds
+            slots=tuple(sorted(range(len(raw.targets)),key=lambda i:raw.targets[i][1]!=LOCATION_HAND)[:lo])
         if raw.label == "discard_group":
             slots = best_discards(view, (target[2] for target in raw.targets), raw.selection_count)
         return replace(choice, card=card, slot=raw.target[2] if raw.target else choice.slot, slots=slots, source_code=raw.code if raw.label == "select_option" or (raw.origin and raw.origin[0] == player) else 0,
