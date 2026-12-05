@@ -44,6 +44,33 @@ class YKTests(unittest.TestCase):
         shared_yk_preferences(replace(v,hand=v.hand+(pot,)),result)
         self.assertLess(result[0].score,0)
 
+    def test_card_destruction_registered_in_generic_scorer(self):
+        from ai.decks.early_era import score_choices
+        from ai.shared_decisions import apply_shared_preferences
+        axe=Card(40619825,0,0,0)
+        morph=Card(22046459,0,0,0)
+        v=view(hand=(CD,axe,morph),card_types=((CD.code,2),(axe.code,0x40002),(morph.code,0x40002)))
+        choices=(Choice(0,"activate",CD,origin_zone=2),Choice(1,"end_phase"))
+        ranked=score_choices(v,choices,"kaiba_yk_bokori",planning=False)
+        self.assertIn(0,{x.choice.index for x in ranked})
+        ranked=apply_shared_preferences(v,ranked,profile="kaiba_yk_bokori")
+        self.assertEqual(max(ranked,key=lambda x:x.score).choice.index,0)
+        # Floodgate still prevents the optional spell.
+        locked=replace(v,own_backrow=(OLD_IMPERIAL_ORDER,),own_face_up_backrow=(OLD_IMPERIAL_ORDER,))
+        ranked=score_choices(locked,choices,"kaiba_yk_bokori",planning=False)
+        ranked=apply_shared_preferences(locked,ranked,profile="kaiba_yk_bokori")
+        self.assertLess(next(x.score for x in ranked if x.choice.index==0),0)
+
+    def test_card_destruction_keeps_live_equip_combination(self):
+        from ai.early_defense import card_destruction_value
+        axe=Card(40619825,0,0,0)
+        morph=Card(22046459,0,0,0)
+        v=view(hand=(CD,axe,morph,OX),card_types=((CD.code,2),(axe.code,0x40002),
+                  (morph.code,0x40002),(OX.code,17)))
+        self.assertLess(card_destruction_value(v,Choice(0,"activate",CD,origin_zone=2)),0)
+        v=replace(v,hand=(CD,axe,morph,Card(83764719,0,0,0)),card_types=v.card_types+((83764719,2),))
+        self.assertLess(card_destruction_value(v,Choice(0,"activate",CD,origin_zone=2)),0)
+
     def test_hane_hane_last_resort_not_preferred_to_normal_development(self):
         v=view(hand=(HANE,),opposing_hand_count=3)
         result=[score(0,"set_monster",HANE,-55),score(1,"end_phase")]

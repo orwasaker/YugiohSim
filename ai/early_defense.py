@@ -309,18 +309,29 @@ def card_destruction_value(v,choice):
         return -10000
     if v.exodia_possible and any(c.code in EXODIA for c in hand):
         return -10000
-    valuable={POT,CHARITY,RAIGEKI,CHANGE,REBORN,MIRROR_FORCE,TRAP_HOLE,WABOKU,SWORDS,SPELLBINDING}
+    from ai.predictive import EQUIPS, REBORN as REVIVAL, CONTROL
+    valuable={POT,CHARITY,RAIGEKI,CHANGE,REBORN,MIRROR_FORCE,TRAP_HOLE,WABOKU,SWORDS,SPELLBINDING}|REVIVAL|CONTROL
     # Reconsider after playing useful resources; never discard these
     # merely to fish for an upgrade.
     if any(c.code in valuable for c in hand):
         return -10000
     values=[]
-    revive=spell_ready(REBORN,v)
+    revive=any(spell_ready(code,v) for code in REVIVAL)
+    # A hand of equipment without any prospect of a monster to equip
+    # should not be valued like a functioning monster/equip combination.
+    # Preserve the weakening use of Megamorph on a known hostile body
+    # when our LP are higher, and do not assume future draws.
+    no_equip_body=(not v.own and not any(normal_monster(c,v) and c.level<=4 for c in hand)
+                   and not any(spell_ready(code,v) for code in REVIVAL|CONTROL))
+    enemy_megamorph_out=v.life>v.opposing_life and any(
+        m.face_up and m.card and not m.effect_target_restricted for m in v.opposing)
     for c in hand:
         value=hand_card_value(c,v)
         if c.level>4 and normal_monster(c,v) and not (tribute_groups(c,v) or tribute_groups(c,v,defensive=True)):
             value=min(value,16)
             if revive and c.attack>=2000: value-=8
+        if no_equip_body and c.code in EQUIPS and not (c.code==22046459 and enemy_megamorph_out):
+            value=min(value,12)
         values.append(value)
     useful=sum(value>=40 for value in values)
     average=sum(values)/count

@@ -2,7 +2,8 @@
 from dataclasses import replace
 from ai.decks.beatdown import score_choices as combat, ScoredChoice, capability_adjustments
 from ai.decks.yugi_set1 import score_choices as yugi
-from ai.early_rules import RULE_PILOTS
+from ai.early_rules import RULE_PILOTS, CARD_DESTRUCTION
+from ai.early_defense import card_destruction_value
 from ai.early_effects import effect_score, monster_value, hand_value
 from ai.card_strength import hand_removal_score, ritual_search_bonus, base_strength
 from ai.floodgates import card_activation_state, delayed_spell_value, from_view, gate_removal_target, gate_is_obstructing, BACKROW_GATES, SINGLE_GATE_REMOVAL, MONSTER_REMOVAL, IMPERIAL_ORDER, ROYAL_DECREE, ANTI_SPELL, SKILL_DRAIN
@@ -225,6 +226,10 @@ def tactical(c,v,profile,mandatory):
         if code in TRAPS:return 28 if code not in v.own_backrow else 4
         return -25
     if a in ("activate","chain"):
+        # Register Card Destruction before the generic scorer drops
+        # unrecognized actions. The shared pass reuses the same policy.
+        if code==CARD_DESTRUCTION and a=="activate":
+            return card_destruction_value(v,c) if not v.opponent_turn else -10000
         if code in SEARCHERS|RECOVERY:return 80
         if code in FLIPS:return 90 if mandatory or v.opposing or code in RECOVERY else 10
         if code==31786629:return 75
