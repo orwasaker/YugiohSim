@@ -880,6 +880,8 @@ def apply_shared_preferences(v,ranked,profile=None,plan_intents=None):
             val=quick_removal_priority(c,v)
             if card_activation_state(c,v):val=-10000
             result[i]=_with_score(item,val,"quick_removal_end_phase_or_threatened")
+    from ai.kaiba_yk import shared_yk_preferences, empty_field_defense
+    shared_yk_preferences(v,result)
     from ai.kaiba_destiny import shared_destiny_preferences
     shared_destiny_preferences(v,result,profile=profile,plan_intents=plan_intents)
     from ai.ritual_policy import apply_ritual_preferences, apply_relinquished_combat
@@ -891,6 +893,7 @@ def apply_shared_preferences(v,ranked,profile=None,plan_intents=None):
     apply_imperial_order_payment(v,result)
     conserve_optional_lp(v,result)
     apply_mixed_monster_preferences(v,result)
+    empty_field_defense(v,result)
     # Final voluntary safety veto, after all tactical and plan bonuses.
     from ai.consequences import wipe_damage, target_is_unsafe, unsafe_materials
     from ai.backrow_removal import SINGLE_DESTRUCTION, records, target_value

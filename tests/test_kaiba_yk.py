@@ -1,0 +1,80 @@
+import unittest
+from dataclasses import replace
+from ai.observation import Card, Monster, Observation, Choice
+from ai.decks.beatdown import ScoredChoice
+from ai.kaiba_yk import shared_yk_preferences, empty_field_defense, WHITE_HOLE, CALL_OF_GRAVE
+from ai.kaiba_mixed import OLD_IMPERIAL_ORDER, imperial_order_prompt_source
+from ai.backrow_removal import target_value
+
+HANE=Card(7089711,450,500,2)
+GERM=Card(95178994,1000,100,2)
+OX=Card(5053103,1700,1000,4)
+MEGA=Card(66362965,4400,1200,6)
+LAJINN=Card(97590747,1800,1000,4)
+CD=Card(72892473,0,0,0)
+JAMMER=Card(77414722,0,0,0)
+
+def view(**kw):
+    return replace(Observation((),(),(),0,8000,8000,2,normal_available=True),**kw)
+
+def score(i,action,card=None,value=0,**kw):
+    return ScoredChoice(Choice(i,action,card,**kw),{"base":value})
+
+class YKTests(unittest.TestCase):
+    def test_specialized_counters_set_and_prefer_to_jammer(self):
+        for code in (WHITE_HOLE,CALL_OF_GRAVE):
+            trap=Card(code,0,0,0)
+            v=view(hand=(trap,),card_types=((code,4),))
+            result=[score(0,"set_spell_trap",trap,-25),score(1,"end_phase")]
+            shared_yk_preferences(v,result)
+            self.assertGreater(result[0].score,result[1].score)
+            result=[score(0,"chain",trap,-100,origin_zone=8),score(1,"chain",JAMMER,1000000),score(2,"pass_chain")]
+            shared_yk_preferences(replace(v,opponent_turn=True),result)
+            self.assertGreater(result[0].score,result[1].score)
+
+    def test_card_destruction_refreshes_dead_tribute_hand(self):
+        tributes=(Card(30113682,2200,1500,6),Card(89631139,3000,2500,8),
+                  Card(67284908,0,3000,5),Card(48649353,2150,1950,6))
+        v=view(hand=(CD,)+tributes,card_types=((CD.code,2),)+tuple((c.code,17) for c in tributes))
+        result=[score(0,"activate",CD,-100,origin_zone=2),score(1,"end_phase")]
+        shared_yk_preferences(v,result)
+        self.assertGreater(result[0].score,result[1].score)
+        pot=Card(55144522,0,0,0)
+        result=[score(0,"activate",CD,1000000,origin_zone=2),score(1,"end_phase")]
+        shared_yk_preferences(replace(v,hand=v.hand+(pot,)),result)
+        self.assertLess(result[0].score,0)
+
+    def test_hane_hane_last_resort_not_preferred_to_normal_development(self):
+        v=view(hand=(HANE,),opposing_hand_count=3)
+        result=[score(0,"set_monster",HANE,-55),score(1,"end_phase")]
+        empty_field_defense(v,result)
+        self.assertGreater(result[0].score,result[1].score)
+        result=[score(0,"set_monster",HANE,-55),score(1,"end_phase"),score(2,"normal_summon",OX,100)]
+        empty_field_defense(v,result)
+        self.assertLess(result[0].score,result[2].score)
+
+    def test_emergency_empty_field_defense(self):
+        v=view(life=3700,opposing=(Monster(0,MEGA,True,True),Monster(1,LAJINN,True,True)),hand=(GERM,))
+        result=[score(0,"set_monster",GERM,-55),score(1,"end_phase")]
+        empty_field_defense(v,result)
+        self.assertGreater(result[0].score,result[1].score)
+
+    def test_own_megamorph_now_boosts_enemy(self):
+        v=view(life=3700,opposing_life=5200,
+               opposing=(Monster(0,MEGA,True,True),Monster(1,LAJINN,True,True)),
+               own_backrow=(22046459,),own_face_up_backrow=(22046459,),
+               original_attacks=((MEGA.code,2200),),equip_links=((False,True,0,22046459),))
+        self.assertGreaterEqual(target_value(5318639,False,0,22046459,True,v),100)
+        self.assertLess(target_value(5318639,False,0,22046459,True,replace(v,life=6000)),0)
+
+    def test_old_order_native_description(self):
+        v=view(own_face_up_backrow=(OLD_IMPERIAL_ORDER,))
+        self.assertEqual(imperial_order_prompt_source(OLD_IMPERIAL_ORDER<<20,"standby",v),OLD_IMPERIAL_ORDER)
+        self.assertEqual(imperial_order_prompt_source(61740673<<4,"standby",v),OLD_IMPERIAL_ORDER)
+        self.assertEqual(imperial_order_prompt_source(0,"standby",v,"kaiba_yk_counter"),OLD_IMPERIAL_ORDER)
+        self.assertEqual(imperial_order_prompt_source(0,"main",v,"kaiba_yk_counter"),0)
+        self.assertEqual(imperial_order_prompt_source(7089711<<20,"standby",v,"kaiba_yk_counter",(7089711,)),0)
+        self.assertEqual(imperial_order_prompt_source(0,"standby",replace(v,opponent_turn=True),"kaiba_yk_counter"),0)
+
+if __name__=="__main__":
+    unittest.main()

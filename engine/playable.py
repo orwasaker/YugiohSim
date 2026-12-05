@@ -2365,7 +2365,12 @@ class PlayableDuel:
             slots=tuple(sorted(range(len(raw.targets)),key=lambda i:raw.targets[i][1]!=LOCATION_HAND)[:lo])
         if raw.label == "discard_group":
             slots = best_discards(view, (target[2] for target in raw.targets), raw.selection_count)
-        return replace(choice, card=card, slot=raw.target[2] if raw.target else choice.slot, slots=slots, source_code=raw.code if raw.label == "select_option" or (raw.origin and raw.origin[0] == player) else 0,
+        source=raw.code if raw.label == "select_option" or (raw.origin and raw.origin[0] == player) else 0
+        if raw.label in ("yes","no") and raw.description is not None and not source:
+            from ai.kaiba_mixed import imperial_order_prompt_source
+            source=imperial_order_prompt_source(raw.description,self.phase[0],view,
+                                                self.ai_profiles[player],self.resources.cards)
+        return replace(choice, card=card, slot=raw.target[2] if raw.target else choice.slot, slots=slots, source_code=source,
                        target_zone=raw.target[1] if raw.target else 0,
                        origin_zone=raw.origin[1] if raw.origin else 0,
                        origin_slot=raw.origin[2] if raw.origin else None,

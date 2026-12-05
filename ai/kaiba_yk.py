@@ -1,0 +1,91 @@
+"""Shared tactics for the imported YK decks and other classic decks.
+
+Native legal choices are authoritative. Hane-Hane's bounce valuation is
+unchanged; the emergency set is only a fallback after ordinary development.
+"""
+from dataclasses import replace
+from ai.decks.beatdown import ScoredChoice
+from ai.observation import Monster
+from ai.floodgates import card_activation_state, from_view
+from ai.early_rules import (CARD_DESTRUCTION, HANE_HANE, KURIBOH, EXODIA,
+    VOLUNTARY, boosted, projected_incoming, bounce_priority, flip_removable)
+from ai.early_defense import card_destruction_value
+
+WHITE_HOLE=43487744
+CALL_OF_GRAVE=16970158
+SPECIAL_COUNTERS=frozenset((WHITE_HOLE,CALL_OF_GRAVE))
+
+def _code(c):
+    return c.card.code if c.card else c.source_code
+
+def shared_yk_preferences(v,result):
+    """Register specialized counters and reuse the weak-hand refresh policy."""
+    optional=any(x.choice.action in VOLUNTARY for x in result)
+    if not optional:return
+    r=from_view(v)
+    # Reserve room for other useful cards rather than fill the last zone
+    # with a narrow counter when the entire backrow is already occupied.
+    occupied=sum(not enemy and 0<=slot<5 for enemy,slot,_,_ in v.backrow_slots) if v.backrow_slots else len(v.own_backrow)
+    for i,item in enumerate(tuple(result)):
+        c=item.choice
+        code=_code(c)
+        if item.score<=-100000000:continue
+        if c.action=="set_spell_trap" and code in SPECIAL_COUNTERS:
+            if not r.trap_negated and not r.trap_prohibited and occupied<5 and code not in v.own_backrow:
+                result[i]=ScoredChoice(c,{"prepare_specialized_counter":max(85,item.score)})
+        elif c.action=="activate" and code==CARD_DESTRUCTION and not v.opponent_turn:
+            value=-10000 if card_activation_state(c,v) else card_destruction_value(v,c)
+            # Do not let a stale plan override the decision to preserve a
+            # useful hand; develop available cards and reconsider afterward.
+            result[i]=ScoredChoice(c,{"refresh_weak_hand":value})
+    # An offered counter window is sufficient: no speculative assessment
+    # of whether the native target/chain was Raigeki or Monster Reborn.
+    # Prefer the narrow free answer to a discard or LP-cost counter.
+    indices=[i for i,item in enumerate(result)
+             if item.choice.action in ("activate","chain") and _code(item.choice) in SPECIAL_COUNTERS
+             and item.score>-100000000 and not card_activation_state(item.choice,v)]
+    if indices:
+        high=max(0,max(item.score for item in result))+1000
+        for i in indices:
+            result[i]=ScoredChoice(result[i].choice,{"always_use_specialized_counter":high})
+
+
+def empty_field_defense(v,result):
+    """Never voluntarily leave an undefended empty field when a usable
+    low-level set is the remaining sensible action. Do not treat Hane-Hane
+    as Man-Eater Bug or displace a useful normal summon/attack/combination.
+    """
+    if (v.opponent_turn or v.battle_active or v.own or not v.normal_available
+            or not result or v.extra_tribute_slots):
+        return
+    best=max(result,key=lambda x:x.score)
+    if best.choice.action!="end_phase":
+        return
+    if not v.opposing and not v.opposing_hand_count:
+        return
+    before=projected_incoming(v)
+    candidates=[]
+    for i,item in enumerate(result):
+        c=item.choice
+        if (c.action!="set_monster" or not c.card or c.card.level>4
+                or item.score<=-100000000
+                or (v.exodia_possible and c.card.code in EXODIA)
+                or c.card.code==KURIBOH):
+            continue
+        card=boosted(c.card,v)
+        body=Monster(0,card,False,False)
+        future=replace(v,own=(body,),normal_available=False)
+        after=projected_incoming(future)
+        # Preserve ordinary tactical rankings except when a set actually
+        # prevents visible lethal or absorbs more projected damage.
+        # Hane-Hane retains a preference for resource-intensive bounce
+        # targets rather than receiving generic destruction value.
+        bounce=0
+        if card.code==HANE_HANE and not from_view(v).monster_negated:
+            bounce=max((bounce_priority(t,v) for t in v.opposing
+                        if t.face_up and flip_removable(HANE_HANE,t,v)),default=0)
+        candidates.append((after<v.life,before-after,item.score,bounce,card.defense,i))
+    if not candidates:return
+    _,_,_,_,_,i=max(candidates)
+    item=result[i]
+    result[i]=ScoredChoice(item.choice,{"empty_field_last_resort_set":max(45,best.score+1)})

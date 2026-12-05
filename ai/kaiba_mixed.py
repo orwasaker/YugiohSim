@@ -94,6 +94,29 @@ def apply_mixed_monster_preferences(v,result):
 # The optional maintenance prompt belongs to the old print only.
 OLD_IMPERIAL_ORDER=511002996
 
+def imperial_order_prompt_source(description,phase,v,profile=None,known_cards=()):
+    """Recover the source of the old print's generic Standby yes/no.
+
+    Modern and legacy cores encode string IDs differently; accept both.
+    The YK Counter deck's sole anonymous optional Standby upkeep is Order.
+    Never infer an Order payment for a known different effect or outside
+    the controller's Standby Phase.
+    """
+    if (description is None or phase!="standby" or v.opponent_turn
+            or OLD_IMPERIAL_ORDER not in v.own_face_up_backrow):
+        return 0
+    if v.effect_code:
+        return OLD_IMPERIAL_ORDER if v.effect_code==OLD_IMPERIAL_ORDER else 0
+    candidates={description,description>>20,description>>4}
+    if candidates.intersection({OLD_IMPERIAL_ORDER,61740673}):
+        return OLD_IMPERIAL_ORDER
+    if candidates.intersection(known_cards):
+        return 0
+    if profile=="kaiba_yk_counter":
+        return OLD_IMPERIAL_ORDER
+    return 0
+
+
 def imperial_order_payment(v):
     """Keep the old lock only when a further turn is worth 700 LP.
 

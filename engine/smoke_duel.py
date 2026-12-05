@@ -60,6 +60,8 @@ class Action:
     sum_mode: int = 0
     sum_values: tuple[int, ...] = ()
     sum_mandatory: tuple[int, ...] = ()
+    # Generic yes/no messages carry a description rather than a card location.
+    description: int | None = None
 
 
 def valid_sum(action, slots):
@@ -314,8 +316,9 @@ def decode_prompt(kind, body, *, include_cancel=False):
         choices = [Action("yes", pack("<i", 1), code, origin=(controller, location, sequence)),
                    Action("no", pack("<i", 0))]
     elif kind == YES_NO:
-        cursor.read("Q")
-        choices = [Action("yes", pack("<I", 1)), Action("no", pack("<I", 0))]
+        description, = cursor.read("Q")
+        choices = [Action("yes", pack("<I", 1), description=description),
+                   Action("no", pack("<I", 0), description=description)]
     elif kind == SELECT_OPTION:
         count, = cursor.read("B")
         options = cursor.read("Q" * count)

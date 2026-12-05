@@ -75,8 +75,14 @@ def target_value(removal,opposing,slot,code,face,v):
             if bodies:return 95+min(35,max(m.card.attack for m in bodies)/100)
         return 80
     if not opposing:
+        # Our own Megamorph on a hostile monster can reverse from a
+        # weakening effect into an offensive boost after the LP change.
+        # Only the unambiguous public copy qualifies.
+        if face and code==22046459 and sum(not e and f and k==code for e,_,k,f in records(v))==1:
+            urgent=urgent_equip_target(code,v,source_enemy=False)
+            if urgent>=100:return urgent
         # Own cards are not ordinary removal targets. An obstructing gate
-        # can be an exception, evaluated above.
+        # or a now-harmful equip can be an exception.
         return -10000
     if not face:
         # Newly set opposing cards before older sets; identical unknown
@@ -141,14 +147,14 @@ def urgent_public_backrow(code,v,removal,slot=None):
         return gain if gain is not None and gain>=100 else 0
     return 0
 
-def urgent_equip_target(code,v):
-    """Single-target removal of a public wall created by enemy equips."""
+def urgent_equip_target(code,v,source_enemy=True):
+    """Single-target removal of a public wall created by active equips."""
     from ai.predictive import EQUIPS
     from ai.early_rules import beats, normal_monster, boosted, is_flip
     r=from_view(v)
     if r.spell_negated:return 0
     for source,target,i,k in v.equip_links:
-        if not source or not target or k!=code:continue
+        if source!=source_enemy or not target or k!=code:continue
         m=next((m for m in v.opposing if m.slot==i and m.card and m.face_up),None)
         if not m:continue
         own=tuple(a.card.attack for a in v.own if a.card and a.face_up and a.in_attack and not a.cannot_attack)
@@ -160,11 +166,12 @@ def urgent_equip_target(code,v):
         if code in EQUIPS and m.in_attack and not m.battle_protection:
             boost=EQUIPS[code]
             if code==22046459:
-                boost=dict(v.original_attacks).get(m.card.code,m.card.attack//2) if v.opposing_life<v.life else 0
+                lower=v.opposing_life<v.life if source_enemy else v.life<v.opposing_life
+                boost=dict(v.original_attacks).get(m.card.code,m.card.attack//2) if lower else 0
             if m.card.code==93013676 and not m.disabled and not r.monster_negated:boost+=500
             if boost>0 and any(atk>m.card.attack-boost for atk in own):
                 return 125+min(20,boost/100)
-            total=sum(EQUIPS.get(ec,0) for src,t,j,ec in v.equip_links if src and t and j==i)
+            total=sum(EQUIPS.get(ec,0) for src,t,j,ec in v.equip_links if src==source_enemy and t and j==i)
             if boost>0 and any(atk>m.card.attack-total for atk in own):
                 return 100+min(15,boost/100)
             # Even without an attacker, remove a genuine offensive boost.
