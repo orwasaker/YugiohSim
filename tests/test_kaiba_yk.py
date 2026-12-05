@@ -99,6 +99,33 @@ class YKTests(unittest.TestCase):
             shared_yk_preferences(v,options)
             self.assertGreater(options[0].score,options[1].score)
 
+    def test_jammer_allows_enemy_card_destruction_to_refresh_brick(self):
+        from ai.kaiba_blueeyes import counter_worth
+        blue=Card(89631139,3000,2500,8)
+        skull=Card(70781052,2500,1200,6)
+        v=view(hand=(blue,),opponent_turn=True,normal_available=False,
+               opposing=(Monster(0,skull,True,True),),opposing_hand_count=2,
+               chain_code=CD.code,card_types=((CD.code,2),(blue.code,17),(JAMMER.code,4)))
+        self.assertFalse(counter_worth(JAMMER.code,v))
+        # A dangerous deck-out or a valuable defensive card still warrants a counter.
+        self.assertTrue(counter_worth(JAMMER.code,replace(v,deck_count=1)))
+        self.assertTrue(counter_worth(JAMMER.code,replace(v,hand=(OX,))))
+        self.assertTrue(counter_worth(JAMMER.code,replace(v,opposing_hand_count=4)))
+        self.assertFalse(counter_worth(JAMMER.code,replace(v,opposing_deck_count=1)))
+
+    def test_card_destruction_preserves_live_soul_exchange(self):
+        from ai.early_defense import card_destruction_value
+        soul=Card(68005187,0,0,0)
+        judge=Card(30113682,2200,1500,6)
+        v=view(hand=(CD,soul,judge),own=(Monster(0,LAJINN,True,True),),
+               opposing=(Monster(0,OX,True,True),),
+               card_types=((CD.code,2),(soul.code,2),(judge.code,17)))
+        choice=Choice(0,"activate",CD,origin_zone=2)
+        self.assertLess(card_destruction_value(v,choice),0)
+        self.assertLess(card_destruction_value(replace(v,normal_available=False),choice),0)
+        # Without a target or our own bodies, this is still a dead hand.
+        self.assertGreater(card_destruction_value(replace(v,own=(),opposing=()),choice),0)
+
     def test_hane_hane_last_resort_not_preferred_to_normal_development(self):
         v=view(hand=(HANE,),opposing_hand_count=3)
         result=[score(0,"set_monster",HANE,-55),score(1,"end_phase")]

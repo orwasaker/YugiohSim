@@ -108,6 +108,10 @@ def counter_worth(code,v):
         # loses it anyway AND spends Jammer. Let the spell resolve.
         if len(v.hand)<=1 and v.chain_code in (17375316,42829885,44763025):
             return False
+        if v.chain_code==72892473:
+            from ai.early_defense import welcome_enemy_card_destruction
+            if welcome_enemy_card_destruction(v):
+                return False
         return bool(v.hand)
     if code!=SEVEN:return True
     if v.life<=1000:return False

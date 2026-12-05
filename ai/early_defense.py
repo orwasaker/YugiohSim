@@ -316,6 +316,16 @@ def card_destruction_value(v,choice):
     # merely to fish for an upgrade.
     if any(c.code in valuable for c in hand):
         return -10000
+    # Soul Exchange and an actual eligible tribute form a live removal
+    # combination even if the ordinary tribute valuation is small.
+    # Preserve it; do not force activation ahead of a better battle.
+    if any(c.code==68005187 for c in hand) and spell_ready(68005187,v):
+        from ai.kaiba_blueeyes import soul_options
+        future=v if v.normal_available else (
+            replace(v,normal_available=True,battle_available=False)
+            if offensive_control(v) else None)
+        if future is not None and soul_options(future):
+            return -10000
     values=[]
     revive=any(spell_ready(code,v) for code in REVIVAL)
     # A hand of equipment without any prospect of a monster to equip
@@ -355,6 +365,52 @@ def card_destruction_value(v,choice):
     # Below ordinary development/setting priority, so a good normal
     # summon or Trap is used first; empty enemy hand improves the trade.
     return 40+min(12,count*2)+(3 if not v.opposing_hand_count else -min(5,v.opposing_hand_count)) if average<32 else -10000
+
+
+def welcome_enemy_card_destruction(v):
+    """Keep Jammer when the enemy offers a useful refresh of our brick.
+
+    Compare the actual hand sizes after the enemy spell left their hand.
+    Do not guess its hidden cards. Keep the counter option if our deck is
+    nearly exhausted, our hand has a live resource, the enemy would draw
+    substantially more cards, or we already have lasting field control.
+    """
+    from ai.early_rules import offensive_control
+    from ai.predictive import EQUIPS
+    hand=v.hand
+    if not hand or v.deck_count<=len(hand):
+        return False
+    if v.opposing_deck_count<v.opposing_hand_count:
+        return True
+    if v.opposing_hand_count>len(hand)+1 or offensive_control(v):
+        return False
+    if v.exodia_possible and any(c.code in EXODIA for c in hand):
+        return False
+    if any(k in v.crush_card_codes for k in v.own_backrow) or any(
+            c.code in v.crush_card_codes for c in hand):
+        return False
+    for c in hand:
+        if c.code in EQUIPS and not v.own:
+            if c.code==22046459 and v.life>v.opposing_life and any(
+                    m.face_up and m.card and not m.effect_target_restricted for m in v.opposing):
+                return False
+            continue
+        if normal_monster(c,v):
+            if c.level>4:
+                # The next own turn may allow a tribute even when the
+                # observation currently belongs to the opponent's turn.
+                needed=2 if c.level>=7 else 1
+                if len(v.own)>=needed:
+                    return False
+                continue
+            body=boosted(c,v)
+            if (body.attack>=1500 or body.defense>=1800 or is_flip(c,v)
+                    or c.code in (KURIBOH,26202165,78010363,95178994,83011278)
+                    or hand_card_value(c,v)>=40):
+                return False
+        elif hand_card_value(c,v)>=40 or c.code in (68005187,5318639,14315573,18807109):
+            return False
+    return True
 
 
 def waboku_worth(v):
