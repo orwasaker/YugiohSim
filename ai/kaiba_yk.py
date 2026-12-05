@@ -38,8 +38,26 @@ def shared_yk_preferences(v,result):
             # Do not let a stale plan override the decision to preserve a
             # useful hand; develop available cards and reconsider afterward.
             result[i]=ScoredChoice(c,{"refresh_weak_hand":value})
+    # Protect useful traps from our own hand reset. Choose only actual
+    # legal sets and leave ordinary deployment / stronger tactics ahead.
+    # A guaranteed deck-out wins immediately, so no extra set is required.
+    refresh=[x for x in result if x.choice.action=="activate"
+             and _code(x.choice)==CARD_DESTRUCTION and 0<x.score<1250]
+    if refresh and not v.opponent_turn and not r.trap_negated and not r.trap_prohibited and occupied<5:
+        types=dict(v.card_types)
+        defensive_traps={14315573,18807108,18807109,44095762,4206964,12607053,
+                         511000824,511000825,83555666,36361633,60082869,68540058,68540059}
+        priority=max(x.score for x in refresh)+1
+        for i,item in enumerate(tuple(result)):
+            c=item.choice
+            code=_code(c)
+            if (c.action=="set_spell_trap" and c.card and types.get(code,0)&4
+                    and item.score>-10000000 and
+                    (item.score>0 or code in defensive_traps)
+                    and (code not in v.own_backrow or item.score>0)):
+                result[i]=ScoredChoice(c,{"set_useful_trap_before_card_destruction":max(item.score,priority)})
     # An offered counter window is sufficient: no speculative assessment
-    # of whether the native target/chain was Raigeki or Monster Reborn.
+    # of whether the native target/chain was Dark Hole or Monster Reborn.
     # Prefer the narrow free answer to a discard or LP-cost counter.
     indices=[i for i,item in enumerate(result)
              if item.choice.action in ("activate","chain") and _code(item.choice) in SPECIAL_COUNTERS

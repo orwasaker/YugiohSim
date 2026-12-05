@@ -71,6 +71,34 @@ class YKTests(unittest.TestCase):
         v=replace(v,hand=(CD,axe,morph,Card(83764719,0,0,0)),card_types=v.card_types+((83764719,2),))
         self.assertLess(card_destruction_value(v,Choice(0,"activate",CD,origin_zone=2)),0)
 
+    def test_card_destruction_keeps_attackers_after_normal_used(self):
+        from ai.early_defense import card_destruction_value
+        vorse=Card(14898066,1900,1200,4)
+        ryu=Card(24611934,1600,1200,4)
+        blue=Card(89631139,3000,2500,8)
+        v=view(hand=(CD,LAJINN,LAJINN,ryu,blue),normal_available=False,main_phase_2=True,
+               own=(Monster(0,vorse,True,True),Monster(1,vorse,True,True),Monster(2,LAJINN,True,True)))
+        choice=Choice(0,"activate",CD,origin_zone=2)
+        self.assertLess(card_destruction_value(v,choice),0)
+        # Keep the explicit guaranteed opponent deck-out exception.
+        self.assertGreater(card_destruction_value(replace(v,opposing_deck_count=1,opposing_hand_count=2),choice),0)
+
+    def test_card_destruction_sets_useful_trap_first(self):
+        for code in (14315573,18807109):
+            trap=Card(code,0,0,0)
+            blue=Card(89631139,3000,2500,8)
+            axe=Card(40619825,0,0,0)
+            v=view(hand=(CD,trap,blue,axe),card_types=((CD.code,2),(code,4),(axe.code,2)))
+            options=[score(0,"activate",CD,50,origin_zone=2),score(1,"set_spell_trap",trap,-25),score(2,"end_phase")]
+            shared_yk_preferences(v,options)
+            self.assertGreater(options[0].score,0)
+            self.assertGreater(options[1].score,options[0].score)
+            # Once the useful trap has been set, allow the refresh.
+            v=replace(v,hand=(CD,blue,axe),own_backrow=(code,))
+            options=[score(0,"activate",CD,50,origin_zone=2),score(2,"end_phase")]
+            shared_yk_preferences(v,options)
+            self.assertGreater(options[0].score,options[1].score)
+
     def test_hane_hane_last_resort_not_preferred_to_normal_development(self):
         v=view(hand=(HANE,),opposing_hand_count=3)
         result=[score(0,"set_monster",HANE,-55),score(1,"end_phase")]

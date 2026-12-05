@@ -310,6 +310,7 @@ def card_destruction_value(v,choice):
     if v.exodia_possible and any(c.code in EXODIA for c in hand):
         return -10000
     from ai.predictive import EQUIPS, REBORN as REVIVAL, CONTROL
+    from ai.early_rules import offensive_control
     valuable={POT,CHARITY,RAIGEKI,CHANGE,REBORN,MIRROR_FORCE,TRAP_HOLE,WABOKU,SWORDS,SPELLBINDING}|REVIVAL|CONTROL
     # Reconsider after playing useful resources; never discard these
     # merely to fish for an upgrade.
@@ -325,14 +326,28 @@ def card_destruction_value(v,choice):
                    and not any(spell_ready(code,v) for code in REVIVAL|CONTROL))
     enemy_megamorph_out=v.life>v.opposing_life and any(
         m.face_up and m.card and not m.effect_target_restricted for m in v.opposing)
+    # The generic hand score is deliberately low for ordinary attackers;
+    # do not confuse a 1800 ATK normal summon with a dead card just because
+    # the current turn's normal summon has already been used.
+    usable_bodies=0
     for c in hand:
         value=hand_card_value(c,v)
+        if normal_monster(c,v) and c.level<=4:
+            body=boosted(c,v)
+            if body.attack>=1500 or body.defense>=1800 or is_flip(c,v):
+                usable_bodies+=1
+                value=max(value,45)
         if c.level>4 and normal_monster(c,v) and not (tribute_groups(c,v) or tribute_groups(c,v,defensive=True)):
             value=min(value,16)
             if revive and c.attack>=2000: value-=8
         if no_equip_body and c.code in EQUIPS and not (c.code==22046459 and enemy_megamorph_out):
             value=min(value,12)
         values.append(value)
+    # Do not trade known reserves for random draws while our permanent
+    # attackers already control the public board. Retain the deck-out
+    # exception above and the weak-hand refresh when there are no reserves.
+    if usable_bodies>=2 or (usable_bodies and offensive_control(v)):
+        return -10000
     useful=sum(value>=40 for value in values)
     average=sum(values)/count
     if count<2 or useful>=2 or average>=38:
