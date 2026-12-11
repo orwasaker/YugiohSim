@@ -1793,12 +1793,10 @@ func animate_discard(event: Dictionary, seat: int) -> void:
 	if source != null:
 		origin = field_card_center(source)
 	var face := card_texture(event.card)
-	var texture := card_back if seat == 1 or face == null else face
 	var source_art := source.find_child("CardArt", true, false) as TextureRect if source != null else null
+	var texture := source_art.texture if source_art != null and source_art.texture != null else card_back
 	var hand_size := source_art.size if source_art != null else portrait_card_size(Vector2(HAND_CARD_SIZE.x, hand_art_height()))
-	# A cost goes straight to the Graveyard; expose a hidden card only on landing.
-	var landing_face := texture if bool(event.get("cost", false)) else face
-	await effects.move_hand_to_pile(texture, landing_face, origin, effects.center_of(grave), hand_size, grave.size,
+	await effects.move_hand_to_pile(texture, face, origin, effects.center_of(grave), hand_size, grave.size,
 		monster_card_angle(seat, true), monster_card_angle(int(event.grave_player), true), hand_departure(seat, index))
 	advance_grave_pile(event)
 
@@ -2116,6 +2114,8 @@ func animate_banish(event: Dictionary, targeted := false) -> void:
 			sword = tile.find_child("AttackSword", true, false) as Control
 	elif location == 16:
 		texture = source.texture if source != null and source.texture != null else face
+	elif location == 64 and source != null and source.texture != null:
+		texture = source.texture
 	var depart := func():
 		if caption != null:
 			effects.hide_monster_stats(caption)
@@ -2140,7 +2140,8 @@ func animate_banish(event: Dictionary, targeted := false) -> void:
 	await effects.banish_card(texture, face, origin, destination, starting_size, landing_size.y,
 		angle, monster_card_angle(owner, true), depart, slide,
 		present_banish_landing.bind(event), reveal_stats, targeted and revealing_monster,
-		func(lit: bool): set_banish_button_flash(owner, lit), texture == card_back and face != card_back)
+		func(lit: bool): set_banish_button_flash(owner, lit),
+		location in [4, 8] and texture == card_back and face != card_back)
 
 
 func set_banish_count(seat: int, count: int) -> void:
@@ -2390,15 +2391,13 @@ func animate_spell(event: Dictionary, seat: int) -> void:
 			var source: Control = ui_buttons.get(("hand:%d" if seat == 0 else "opponent-hand:%d") % index)
 			var origin := field_card_center(source) if source != null else hand_card_point(seat, index)
 			var face := card_texture(event.card) if event.card != null else null
-			var starting := face if seat == 0 and face != null else card_back
 			var source_art := source.find_child("CardArt", true, false) as TextureRect if source != null else null
+			var starting := source_art.texture if source_art != null and source_art.texture != null else card_back
 			var source_size := source_art.size if source_art != null else portrait_card_size(HAND_CARD_SIZE)
 			if not face_up:
 				await effects.show_spell_set(starting, card_back, origin, source_size, art, hand_departure(seat, index))
 				return
-			if seat == 1 and source_art != null and source_art.texture != null:
-				starting = source_art.texture
-			var revealed := face if seat == 1 and starting != face else null
+			var revealed := face if starting != face else null
 			var flight_time := DuelEffects.FIELD_SPELL_TRAVEL if field_spell else 0.300
 			var travel := flight_time * DuelEffects.DEFAULT_HAND_SPEED / effects.hand_speed
 			if seat == 0 and spell_activation_clicked_at >= 0:
@@ -3036,7 +3035,7 @@ func animate_summon(event: Dictionary, seat: int, tile: Control, launch_at_usec:
 	if source != null:
 		source_art = source.find_child("CardArt", true, false) as TextureRect
 		origin = field_card_center(source)
-	var texture := card_back
+	var texture := source_art.texture if source_art != null and source_art.texture != null else card_back
 	var face_up := bool(event.face_up)
 	var sideways := not bool(event.attack)
 	var stance := "DEF" if sideways else "ATK"
@@ -3044,15 +3043,9 @@ func animate_summon(event: Dictionary, seat: int, tile: Control, launch_at_usec:
 	var flip_to: Texture2D
 	if face_up:
 		var face := card_texture(event.card)
-		if face != null:
-			if seat == 1 and card_back != null:
-				texture = source_art.texture if source_art != null and source_art.texture != null else card_back
-				if texture != face:
-					flip_to = face
-			else:
-				texture = face
-	elif seat == 0 and source_art != null and card_back != null:
-		texture = source_art.texture
+		if face != null and texture != face:
+			flip_to = face
+	elif texture != card_back:
 		flip_to = card_back
 	var bounds := monster_picture_bounds(tile)
 	var picture_size := field_picture_size(bounds)
@@ -3099,6 +3092,8 @@ func animate_summon(event: Dictionary, seat: int, tile: Control, launch_at_usec:
 			depart = advance_grave_pile.bind(grave_source)
 		var show_stats := show_entry_stats.bind(caption, seat, int(event.slot), event.card, stance)
 		var face := flip_to if face_up and flip_to != null else texture
+		if not face_up:
+			face = card_back
 		var cyber_release := Callable()
 		if cyber:
 			cyber_release = func():

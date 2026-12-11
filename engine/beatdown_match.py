@@ -53,6 +53,7 @@ GATE_GUARDIAN = 25833572
 BAZOO_THE_SOUL_EATER = 40133511
 BLAST_SPHERE, INJECTION_FAIRY_LILY = 26302522, 79575620
 MALEVOLENT_NUZZLER = 99597615
+MAGIC_JAMMER = 77414722
 GATE_GUARDIAN_TRIBUTES = (25955164, 62340868, 98434877)  # Sanga, Kazejin, Suijin
 METALMORPH, RED_EYES_BLACK_DRAGON, RED_EYES_BLACK_METAL_DRAGON = 68540058, 74677422, 64335804
 FUSION_TARGET_HINT, FUSION_MATERIAL_HINT = 509, 511
@@ -384,14 +385,14 @@ def make_decks(names, resources, rng):
                 deck.extend((CYBER_JAR, YAMI, DNA_SURGERY, CHAIN_DESTRUCTION, GRACEFUL_DICE, WABOKU))
                 if pre_errata_crush is not None:
                     deck.append(pre_errata_crush)
-                deck.extend((MAGIC_ARM_SHIELD, MARSHMALLON))
+                deck.extend((MAGIC_ARM_SHIELD, MARSHMALLON, MAGIC_JAMMER))
                 deck.extend((7359741, 7359741))
                 removed = {INJECTION_FAIRY_LILY, GRACEFUL_DICE, SORCIERE_DE_FLEUR,
                            DARK_MAGICIAN, MALEVOLENT_NUZZLER}
                 deck = [code for code in deck if code not in removed]
         if name in KAIBA_DECKS or name in YUGI_DECKS:
             deck=historical_main(deck,resources,pre_errata_crush)
-        expected_size = 46 + int(pre_errata_crush is not None) if name == "balanced" else 40
+        expected_size = 47 + int(pre_errata_crush is not None) if name == "balanced" else 40
         if len(deck) != expected_size or max(Counter(deck).values()) > 3:
             raise RuntimeError(f"Invalid {name} fixture deck size or copy count.")
         shuffle[name].shuffle(deck)
@@ -410,6 +411,8 @@ def make_decks(names, resources, rng):
                 valid_type = card.type == 0x10002
             if code in (RING_OF_DESTRUCTION, PRE_ERRATA_RING_OF_DESTRUCTION, METALMORPH, CHAIN_DESTRUCTION, WABOKU, MAGIC_ARM_SHIELD, pre_errata_crush):
                 valid_type = card.type == 0x4
+            if code == MAGIC_JAMMER:
+                valid_type = card.type == 0x100004
             if code in (ROBBIN_GOBLIN, ROYAL_DECREE, SPELLBINDING_CIRCLE, DNA_SURGERY):
                 valid_type = card.type == 0x20004
             if code in (SORCIERE_DE_FLEUR, RED_EYES_BLACK_METAL_DRAGON):

@@ -26,7 +26,8 @@ from .core import (
 )
 from .smoke_duel import (
     ANNOUNCE_NUMBER, BATTLE, CHAIN, DAMAGE, IDLE, NEW_TURN, PAY_LPCOST, RECOVER, LPUPDATE, RETRY, WIN,
-    PLACE, SELECT_POSITION, SELECT_UNSELECT, SELECT_SUM, SORT_CHAIN, action_response, decode_prompt, messages, sum_combinations,
+    PLACE, SELECT_CARD, SELECT_POSITION, SELECT_UNSELECT, SELECT_SUM, SORT_CHAIN, YES_NO,
+    action_response, decode_prompt, messages, sum_combinations,
 )
 from .resources import IMPERIAL_ORDER_PRINTS, TYPE_FIELD
 from .hand_presentation import HumanHandOrder
@@ -52,6 +53,7 @@ BATTLE_ATTACK_DISABLED = 112
 BATTLE_RESULT, DAMAGE_STEP_START, DAMAGE_STEP_END = 111, 113, 114
 HINT_EVENT, HINT_MESSAGE, DAMAGE_CALCULATION_HINT = 1, 2, 42
 BATTLE_RESOLVED_HINT = 43
+ATTACK_REPLAY_QUESTION, ATTACK_TARGET_HINT = 30, 549
 DAMAGE_PREVIEW_TAG = 0x5953440000000000
 BATTLE_DAMAGE_TAG = 0x5953450000000000
 REASON_DESTROY = 0x1
@@ -1677,6 +1679,12 @@ class PlayableDuel:
                 raise RuntimeError("The engine requested a response without a prompt.")
             kind, body = batch[-1]
             player, actions = decode_prompt(kind, body, include_cancel=True)
+            if self.is_ai(player) and kind == YES_NO and actions[0].description == ATTACK_REPLAY_QUESTION:
+                # The core only offers a replay when the attack has a legal continuation.
+                self.state.selection_hints.pop(player, None)
+                replay = next(action for action in actions if action.label == "yes")
+                self.core.respond(self.duel.handle, replay.response, len(replay.response))
+                continue
             if kind in (IDLE, BATTLE) and player == 0 and self.refresh_house_rules(actions):
                 continue
             if kind in (IDLE, BATTLE) and not self.is_ai(player) and self.debug_mode != self.native_debug_mode:
@@ -1737,6 +1745,15 @@ class PlayableDuel:
                 self.summon_tribute_picks.clear()
                 self.confirmed_targets.clear()
                 self.fusion = None
+            hint = self.state.selection_hints.pop(player, None)
+            if (self.is_ai(player) and kind == SELECT_CARD and hint == ATTACK_TARGET_HINT
+                    and self.battle_source is not None and self.battle_source[0] == player):
+                # The first attack announcement cleared the attacker's selection state.
+                # During a replay, rank the newly offered targets as battle choices.
+                targets = [action for action in actions if action.label == "select_card"]
+                if targets:
+                    self.state.attacker = self.battle_source
+                    actions = targets
             view = self.state.observe(player)
             if self.is_ai(player):
                 # Predict from actual public combat stats, including equipment.
@@ -1763,7 +1780,6 @@ class PlayableDuel:
                                    for victim, source in self.ai_attack_locks if victim // 16 == player))
             if kind != CHAIN and len(view.hand) != self.count(player, LOCATION_HAND):
                 raise RuntimeError("Tracked hand size differs from the engine.")
-            hint = self.state.selection_hints.pop(player, None)
             self.grave_tribute_prompt = player == 0 and kind == SELECT_UNSELECT and hint == GRAVE_TRIBUTE_HINT
             grave_procedure = next((action for action in actions
                                     if action.label == "select_option" and action.code == GRAVE_TRIBUTE_PROCEDURE), None)

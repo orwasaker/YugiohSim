@@ -1311,10 +1311,11 @@ func show_card_activation(art: TextureRect, hold := SPELL_FIELD_HOLD, monster :=
 
 
 func send_backrow_to_grave(source: TextureRect, grave: TextureRect, face: Texture2D) -> TextureRect:
+	var starting_texture := source.texture if source.texture != null else face
 	source.texture = null
-	if face == null:
+	if starting_texture == null:
 		return null
-	var flight := card_sprite(face, center_of(source), source.size.y)
+	var flight := card_sprite(starting_texture, center_of(source), source.size.y)
 	flight.name = "BackrowGraveFlight"
 	flight.size = source.size
 	flight.pivot_offset = flight.size * 0.5
@@ -1322,10 +1323,13 @@ func send_backrow_to_grave(source: TextureRect, grave: TextureRect, face: Textur
 	sfx.play(&"card_move")
 	var duration := SPELL_GRAVE_TRAVEL * playback_scale
 	await play_timeline(duration, func(seconds: float):
-		var travel := sin(seconds / duration * PI * 0.5)
+		var progress := seconds / duration
+		var travel := sin(progress * PI * 0.5)
+		var width := flight_flip_width(flight, face, progress) if face != starting_texture else 1.0
+		flight.visible = width >= 0.20
 		flight.position = center_of(source).lerp(center_of(grave), travel) - flight.pivot_offset
 		flight.rotation = lerp_angle(source.rotation, grave.rotation, travel)
-		flight.scale = source.size.lerp(grave.size, travel) / flight.size)
+		flight.scale = source.size.lerp(grave.size, travel) / flight.size * Vector2(width, 1.0))
 	moving_card = null
 	return flight
 
@@ -1836,7 +1840,8 @@ func banish_card(source: Texture2D, face: Texture2D, origin: Vector2, destinatio
 	card.rotation = start_angle
 	if targeted:
 		await get_tree().create_timer(BANISH_TARGET_PAUSE * playback_scale, false).timeout
-	if face != null and face != source:
+	var flip_in_flight := face != null and face != source and not targeted
+	if face != null and face != source and targeted:
 		await turn_card(card, face, start_angle, BANISH_REVEAL, Callable(), BANISH_REVEAL, reveal_face)
 		if on_reveal.is_valid():
 			on_reveal.call()
@@ -1848,7 +1853,13 @@ func banish_card(source: Texture2D, face: Texture2D, origin: Vector2, destinatio
 	sfx.play(&"card_move")
 	await play_timeline(duration, func(seconds: float):
 		var progress := seconds / duration
-		card.scale = Vector2.ONE.lerp(end_size / start_size, progress)
+		var width := 1.0
+		if flip_in_flight:
+			if reveal_face and progress >= 0.5 and card.texture != face:
+				sfx.play(&"card_open")
+			width = flight_flip_width(card, face, progress)
+		card.visible = width >= 0.20
+		card.scale = Vector2.ONE.lerp(end_size / start_size, progress) * Vector2(width, 1.0)
 		card.position = origin.lerp(destination, progress) - card.pivot_offset
 		card.rotation = lerp_angle(start_angle, landing_angle, progress)
 		if slide_hand.is_valid():
@@ -2828,11 +2839,9 @@ func draw_card(back: Texture2D, face: Texture2D, origin: Vector2, destination: V
 		var width := 1.0
 		if reveal:
 			var flip := clampf(inverse_lerp(0.12, 0.98, progress), 0.0, 1.0)
-			width = absf(cos(PI * flip))
+			width = flight_flip_width(card, face, flip)
 			# The card disappears briefly when it turns edge-on.
 			card.visible = width >= 0.20
-			if flip >= 0.5 and card.texture != face:
-				card.texture = face
 		card.position = origin.lerp(destination, sin(progress * PI * 0.5)) - card.pivot_offset
 		card.scale = deck_size.lerp(hand_size, progress) / hand_size * Vector2(width, 1.0))
 	if is_instance_valid(card):
@@ -2865,12 +2874,8 @@ func move_to_pile(texture: Texture2D, landing_texture: Texture2D, origin: Vector
 	await play_timeline(duration, func(seconds: float):
 		var progress := clampf(seconds / duration, 0.0, 1.0)
 		var distance := float(distance_curve.call(progress)) if distance_curve.is_valid() else smoothstep(0.0, 1.0, progress)
-		var width := 1.0
-		if flip:
-			var turn := smoothstep(flip_window.x, flip_window.y, progress)
-			width = absf(cos(PI * turn))
-			if turn >= 0.5 and card.texture != landing_texture:
-				card.texture = landing_texture
+		var width := flight_flip_width(card, landing_texture,
+			smoothstep(flip_window.x, flip_window.y, progress)) if flip else 1.0
 		card.visible = width >= 0.20
 		card.position = origin.lerp(destination, distance) - card.pivot_offset
 		card.rotation = lerp_angle(starting_angle, landing_angle, progress)
@@ -2885,10 +2890,16 @@ func move_to_pile(texture: Texture2D, landing_texture: Texture2D, origin: Vector
 	return null
 
 
-func hand_reveal_width(card: TextureRect, revealed: Texture2D, progress: float) -> float:
+func flight_flip_width(card: TextureRect, revealed: Texture2D, progress: float) -> float:
+	if revealed == null:
+		return 1.0
 	if progress >= 0.5 and card.texture != revealed:
 		card.texture = revealed
-	return maxf(0.06, absf(cos(PI * progress)))
+	return absf(cos(PI * progress))
+
+
+func hand_reveal_width(card: TextureRect, revealed: Texture2D, progress: float) -> float:
+	return maxf(0.06, flight_flip_width(card, revealed, progress))
 
 
 func move_card(texture: Texture2D, revealed: Texture2D, origin: Vector2, destination: Vector2,
@@ -2916,10 +2927,7 @@ func move_card(texture: Texture2D, revealed: Texture2D, origin: Vector2, destina
 		card.rotation = lerp_angle(starting_angle, landing_angle, progress)
 		var zoom := start_scale.lerp(Vector2.ONE, progress)
 		if full_travel_flip:
-			# One continuous half-turn over the entire flight, including same-face returns.
-			if revealed != null and progress >= 0.5:
-				card.texture = revealed
-			zoom.x *= maxf(0.025, absf(cos(PI * progress)))
+			zoom.x *= maxf(0.025, flight_flip_width(card, revealed, progress))
 		elif reveal_from_hand and revealed != null:
 			zoom.x *= hand_reveal_width(card, revealed, progress)
 		elif revealed != null or setting:
