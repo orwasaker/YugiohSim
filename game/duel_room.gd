@@ -2,6 +2,8 @@ extends Control
 
 const Connection = preload("res://duel_connection.gd")
 var medieval_bridge_pending := false
+var medieval_menu_request := ""
+var medieval_poll_at := 0
 const ArenaBackdrop = preload("res://arena_backdrop.gd")
 const DuelArt = preload("res://duel_art.gd")
 const FieldSpellAssets = preload("res://field_spell_assets.gd")
@@ -650,6 +652,7 @@ func flush_house_rules_request() -> void:
 
 
 func _process(_delta: float) -> void:
+	poll_medieval_menu()
 	flush_debug_request()
 	flush_house_rules_request()
 	refresh_chain_button()
@@ -672,6 +675,30 @@ func _process(_delta: float) -> void:
 		surrender_requested = false
 		if not snapshot.is_empty() and snapshot.result == null and not bool(snapshot.debug_mode):
 			send({"command": "surrender"})
+
+
+func poll_medieval_menu() -> void:
+	if smoke_mode or Time.get_ticks_msec() < medieval_poll_at:
+		return
+	medieval_poll_at = Time.get_ticks_msec() + 500
+	if pending or playing_animation or duel_paused or not connection.running or not connection.greeted:
+		return
+	var root := ProjectSettings.globalize_path("res://").trim_suffix("/").get_base_dir().path_join(".runtime/appdata/YugiohSimBridge")
+	var path := root.path_join("request.json")
+	if not FileAccess.file_exists(path):
+		medieval_menu_request = ""
+		return
+	var request = JSON.parse_string(FileAccess.get_file_as_string(path))
+	if not request is Dictionary or not bool(request.get("auto_menu", false)):
+		return
+	var id := str(request.get("id", ""))
+	if id.length() != 32 or id == medieval_menu_request or FileAccess.file_exists(root.path_join("result-" + id + ".json")):
+		return
+	# Do not abandon an unrelated ongoing duel. The user can return to Deck Menu.
+	if not snapshot.is_empty() and snapshot.get("result") == null:
+		return
+	medieval_menu_request = id
+	send({"command": "menu"})
 
 
 func send(request: Dictionary, keep_deck_list := false) -> void:

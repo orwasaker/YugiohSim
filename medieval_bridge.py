@@ -31,8 +31,10 @@ def result_for(root, request):
     outcome = result.get("outcome")
     return outcome if outcome in ("WIN", "LOSS") else None
 
-def begin(root, side):
+def begin(root, side, auto_menu=False):
     request = {"version": 1, "id": uuid.uuid4().hex, "side": side}
+    if auto_menu:
+        request["auto_menu"] = True
     # Exclusive creation prevents accidentally replacing another pending battle.
     with (root / "request.json").open("x", encoding="utf-8") as file:
         json.dump(request, file)

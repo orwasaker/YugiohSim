@@ -1,10 +1,11 @@
 @echo off
 cd /d "%~dp0"
 setlocal
-set "BRIDGE_ARGS=%*"
+set "BRIDGE_SCRIPT=medieval_bridge.py"
+if "%~1"=="" set "BRIDGE_SCRIPT=medieval_battle_controller.py"
 if exist ".runtime\python-x86\tools\python.exe" (
-  ".runtime\python-x86\tools\python.exe" -B medieval_bridge.py %BRIDGE_ARGS%
+  ".runtime\python-x86\tools\python.exe" -B %BRIDGE_SCRIPT% %*
 ) else (
-  py -3 medieval_bridge.py %BRIDGE_ARGS%
+  py -3 %BRIDGE_SCRIPT% %*
 )
 pause
