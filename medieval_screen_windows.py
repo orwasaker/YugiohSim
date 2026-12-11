@@ -72,6 +72,10 @@ def require_focus(hwnd):
 def key_down(vk):
     return bool(U.GetAsyncKeyState(vk) & 0x8000)
 
+def key_pressed(vk):
+    # High bit catches held keys; low bit also catches quick presses between polls.
+    return bool(U.GetAsyncKeyState(vk) & 0x8001)
+
 def wait_key(vk, hwnd=None):
     while True:
         if key_down(F10):

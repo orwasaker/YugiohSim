@@ -1,5 +1,6 @@
 """Stage 1B experimental visual bridge for local Medieval II campaign battles."""
 import json
+import struct
 import time
 from pathlib import Path
 from medieval_bridge import begin, command_for, read_json, result_for, root_dir, main as manual_main
@@ -125,6 +126,16 @@ def resolve(hwnd, profile, identity, side, outcome, console_scan):
     screen.click(hwnd,profile["auto_point"])
     say("[M2] Auto-resolve clicked. Check native battle result.")
 
+def save_frame(frame):
+    w,h,raw=frame
+    path=ROOT / "last-unmatched-screen.bmp"
+    # Top-down 32-bit BGRA bitmap, no external dependencies.
+    header=struct.pack("<2sIHHI",b"BM",54+len(raw),0,0,54)
+    info=struct.pack("<IiiHHIIiiII",40,w,-h,1,32,0,len(raw),0,0,0,0)
+    path.write_bytes(header+info+raw)
+    say("Saved screen diagnostic:",path)
+
+
 def run_controller(dry=False):
     cfg=config()
     profiles=cfg["profiles"]
@@ -137,28 +148,38 @@ def run_controller(dry=False):
     say("Controller ready. On the battle deployment screen press F8 to resolve by duel.")
     say("F10 exits. Only matching calibrated screens can start a linked duel.")
     previous=""
+    next_scan=0.0
     while True:
-        if screen.key_down(screen.F10): return
+        if screen.key_pressed(screen.F10): return
+        pressed=screen.key_pressed(screen.F8)
         hwnd=screen.game_foreground()
         if not hwnd:
-            time.sleep(.15); continue
+            if pressed: say("[M2] F8 detected but Medieval II is not focused.")
+            time.sleep(.035); continue
+        if not pressed and time.monotonic()<next_scan:
+            time.sleep(.035); continue
+        next_scan=time.monotonic()+.65
+        frame=None
+        if pressed:
+            say("[M2] F8 detected.")
+            while screen.key_down(screen.F8): time.sleep(.03)
         try:
             frame=screen.capture(hwnd)
             matches=role_matches(frame,profiles)
+            current=" / ".join(matches)
+            if current!=previous:
+                if len(matches)==1: say("[M2] Battle screen recognized:",matches[0].upper())
+                elif len(matches)>1: say("[M2] Ambiguous role markers; recalibrate.")
+                previous=current
         except (RuntimeError,ValueError) as exc:
             matches=[]
             if str(exc)!=previous:
                 say("[M2]",exc)
                 previous=str(exc)
-        current=" / ".join(matches)
-        if current!=previous:
-            if len(matches)==1: say("[M2] Battle screen recognized:",matches[0].upper())
-            elif len(matches)>1: say("[M2] Ambiguous role markers; recalibrate.")
-            previous=current
-        if screen.key_down(screen.F8):
-            while screen.key_down(screen.F8): time.sleep(.03)
+        if pressed:
             if len(matches)!=1:
                 say("[M2] F8 ignored: no unique calibrated battle screen.")
+                if frame is not None: save_frame(frame)
                 continue
             side=matches[0]
             profile=profiles[side]
@@ -188,7 +209,7 @@ def run_controller(dry=False):
                 (ROOT/"request.json").unlink()
             say("Ready for the next battle. F8 links; F10 exits.")
             previous=""
-        time.sleep(.25)
+        time.sleep(.035)
 
 def main():
     ROOT.mkdir(parents=True,exist_ok=True)
