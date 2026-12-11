@@ -1,6 +1,8 @@
 extends Control
 
 const Connection = preload("res://duel_connection.gd")
+const MedievalBridge = preload("res://medieval_bridge.gd")
+var medieval_bridge := MedievalBridge.new()
 const ArenaBackdrop = preload("res://arena_backdrop.gd")
 const DuelArt = preload("res://duel_art.gd")
 const FieldSpellAssets = preload("res://field_spell_assets.gd")
@@ -676,6 +678,8 @@ func _process(_delta: float) -> void:
 func send(request: Dictionary, keep_deck_list := false) -> void:
 	if duel_paused or pending or playing_animation:
 		return
+	if not smoke_mode:
+		medieval_bridge.on_command(str(request.get("command", "")))
 	if is_instance_valid(deck_list) and not keep_deck_list:
 		deck_list.hide()
 		deck_list.queue_free()
@@ -3690,6 +3694,8 @@ func render_menu() -> void:
 	var content := padded_column(card, 34, 28, 17)
 	title(content, "Choose your deck", 48)
 	label_item(content, "Play a full offline duel against Beatdown AI.", 19, MUTED)
+	if not smoke_mode and medieval_bridge.has_pending_request():
+		label_item(content, "Medieval II battle pending — choose both decks freely.", 17, GOLD)
 	content.add_child(rule())
 	var split := row(content, 16)
 	for index in range(2):
@@ -5951,6 +5957,7 @@ func show_result() -> void:
 	surrender_requested = false
 	var winner = snapshot.result.winner
 	var headline := "Draw" if winner == null else ("Victory" if int(winner) == 0 else "Defeat")
+	var bridge_status := "" if smoke_mode else medieval_bridge.on_result(winner)
 	var reasons := {1: "Life Points reached zero.", 2: "A player could not draw a card."}
 	var message := str(reasons.get(int(snapshot.result.reason), "The duel has ended."))
 	if bool(snapshot.result.get("surrendered", false)):
@@ -5962,6 +5969,8 @@ func show_result() -> void:
 	var content := padded_column(card, 26, 24, 14)
 	title(content, headline, 42)
 	label_item(content, message, 17, MUTED)
+	if not bridge_status.is_empty():
+		label_item(content, bridge_status, 17, GOLD)
 	var buttons := row(content, 10)
 	ui_buttons["rematch"] = button_item(buttons, "Rematch", func():
 		selected_card = null
