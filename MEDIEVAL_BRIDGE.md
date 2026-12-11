@@ -12,3 +12,6 @@ Optional arguments: `--side attacker` or `--side defender` bypass the prompt. `-
 The files are local to `%LOCALAPPDATA%/YugiohSimBridge`. Each battle has a unique ID and the final result is published via atomic rename. Restarting the bridge retains the request. To explicitly cancel, run `Launch Medieval Bridge.bat --cancel`. Never reuse a pending request for a different battle. Ordinary duels without a request do not write battle results.
 
 Python checks: `python -m unittest discover -s tests -p test_medieval_bridge.py`. Godot/Windows and native Medieval II integration still need local testing. No odds, siege bonuses, casualty overrides or native UI modifications in this stage.
+
+## Engine-side diagnostics (revision 2)
+Close and restart the simulator after pulling this revision so the Python worker loads the new code. The bridge now receives STARTED only after the actual duel engine creates a duel, DRAW on a draw, ABANDONED on exit to menu or engine failure, and WIN/LOSS directly from the engine snapshot (not the result UI). The launcher prints the common folder and battle ID. Choose N if offered to replace a stale test request. If no STARTED appears, check the most recent logs/duel-*.log for the bridge folder or "Duel started without a pending Medieval bridge request". A rematch after a draw remains linked. No changes to native Medieval II yet.

@@ -58,7 +58,14 @@ def main():
         request = read_json(path)
         if not isinstance(request, dict) or request.get("version") != 1 or request.get("side") not in ("attacker", "defender") or not isinstance(request.get("id"), str) or len(request["id"]) != 32 or any(c not in "0123456789abcdef" for c in request["id"]):
             raise SystemExit("Invalid pending request. Use --cancel to clear it.")
-        print("Resuming pending battle:", request["id"])
+        print("Existing battle request:", request["id"])
+        answer = input("[R]esume it or start a [N]ew test? [R/N]: ").strip().lower()
+        if answer == "n":
+            path.unlink()
+            request = begin(root, request["side"])
+            print("Created fresh test request:", request["id"])
+        else:
+            print("Resuming pending battle:", request["id"])
     else:
         side = args.side
         if windows and not side:
@@ -73,14 +80,36 @@ def main():
         request = begin(root, side)
         if windows:
             windows.open_simulator(Path(__file__).resolve().parent)
+    print("Bridge folder:", root, flush=True)
+    print("Battle ID:", request["id"], flush=True)
     print("Leave Medieval II at the pending battle screen.")
     print("Open the simulator's deck menu, choose both decks and Start Duel.")
     print("Draws do not resolve the battle; use Rematch. Ctrl+C leaves the request pending.")
+    seen = set()
+    print("Waiting for the duel engine to confirm a duel started...", flush=True)
     try:
         while True:
             if read_json(path) != request:
                 print("Pending battle was cancelled or replaced; no command generated.")
                 return
+            for event_path in sorted(root.glob("event-" + request["id"] + "-*.json")):
+                if event_path in seen:
+                    continue
+                event = read_json(event_path)
+                if not isinstance(event, dict) or event.get("id") != request["id"]:
+                    continue
+                seen.add(event_path)
+                kind = event.get("event")
+                if kind == "STARTED":
+                    print("[SIM] Duel started! (" + str(event.get("command")) + ")", flush=True)
+                elif kind == "DRAW":
+                    print("[SIM] Draw detected. Waiting for rematch...", flush=True)
+                elif kind == "ABANDONED":
+                    print("[SIM] Duel abandoned: " + str(event.get("reason")) + ". Waiting for another duel.", flush=True)
+                elif kind == "ERROR":
+                    print("[SIM] Bridge error: " + str(event.get("message")), flush=True)
+                elif kind == "FINISHED":
+                    print("[SIM] Duel finished: " + str(event.get("outcome")), flush=True)
             outcome = result_for(root, request)
             if outcome:
                 break

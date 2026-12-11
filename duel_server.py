@@ -7,6 +7,8 @@ from pathlib import Path
 import secrets
 import socket
 
+from medieval_duel_link import DuelLink
+
 from engine.core import Core
 from engine.playable import PlayableDuel, deck_menu, deck_view, construction_card, construction_owned_codes
 from engine.ydke_decks import load_library, import_deck
@@ -39,8 +41,9 @@ def serve(stream, core, resources, token, test_seed):
     first = read(stream)
     if not first or first.get("command") != "hello" or first.get("token") != token:
         return
+    link = DuelLink(enabled=test_seed is None)
     load_library(resources)
-    write(stream, {"type": "menu", "decks": deck_menu()})
+    write(stream, {"type": "menu", "decks": deck_menu(), "medieval_bridge_pending": link.pending()})
     duel = None
     previous_decks = None
     previous_classic_field_spells = True
@@ -76,6 +79,7 @@ def serve(stream, core, resources, token, test_seed):
                     previous_house_rules = rules
                     starts += 1
                     response = duel.snapshot()
+                    link.started(command)
                 elif command == "import_ydke" and duel is None:
                     try:
                         key = import_deck(request.get('name'), request.get('ydke'), resources)
@@ -139,6 +143,7 @@ def serve(stream, core, resources, token, test_seed):
                     except (OSError, ValueError) as error:
                         response = {"type": "artwork_error", "message": str(error)}
                 elif command == "menu":
+                    link.abandon("deck menu")
                     if duel:
                         duel.close()
                         duel = None
@@ -167,8 +172,17 @@ def serve(stream, core, resources, token, test_seed):
                     duel = None
                 response = {"type": "error", "message": "The duel stopped. Return to the deck menu to try again.",
                             "fatal": True}
+            if response.get("type") == "menu":
+                response["medieval_bridge_pending"] = link.pending()
+            elif response.get("type") == "duel":
+                status = link.observe(response.get("result"))
+                if status:
+                    response["medieval_bridge_status"] = status
+            elif response.get("fatal"):
+                link.abandon("engine error")
             write(stream, response)
     finally:
+        link.abandon("simulator closed")
         if duel:
             duel.close()
 
