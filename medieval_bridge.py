@@ -41,6 +41,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--side", choices=["attacker", "defender"])
     parser.add_argument("--cancel", action="store_true")
+    parser.add_argument("--hotkey", action="store_true", help="Wait for Alt+Y in Medieval II")
     args = parser.parse_args()
     root = root_dir()
     root.mkdir(parents=True, exist_ok=True)
@@ -49,6 +50,10 @@ def main():
         if path.exists() and input("Cancel the pending battle link? [y/N] ").lower() == "y":
             path.unlink()
         return
+    windows = None
+    battle_window = None
+    if args.hotkey and os.name == "nt":
+        import medieval_windows as windows
     if path.exists():
         request = read_json(path)
         if not isinstance(request, dict) or request.get("version") != 1 or request.get("side") not in ("attacker", "defender") or not isinstance(request.get("id"), str) or len(request["id"]) != 32 or any(c not in "0123456789abcdef" for c in request["id"]):
@@ -56,10 +61,18 @@ def main():
         print("Resuming pending battle:", request["id"])
     else:
         side = args.side
+        if windows and not side:
+            print("Press Alt+Y on the Medieval II pre-battle screen.", flush=True)
+            battle_window, side = windows.wait_for_battle()
+            if not side:
+                print("Cancelled. No battle started.")
+                return
         while side not in ("attacker", "defender"):
             answer = input("Your Medieval II side [A]ttacker / [D]efender: ").strip().lower()
             side = {"a": "attacker", "d": "defender", "attacker": "attacker", "defender": "defender"}.get(answer)
         request = begin(root, side)
+        if windows:
+            windows.open_simulator(Path(__file__).resolve().parent)
     print("Leave Medieval II at the pending battle screen.")
     print("Open the simulator's deck menu, choose both decks and Start Duel.")
     print("Draws do not resolve the battle; use Rematch. Ctrl+C leaves the request pending.")
@@ -79,6 +92,8 @@ def main():
     print("\nDuel result:", outcome)
     print("Return to the SAME Medieval II battle. Enter:", command)
     print("Then click Auto-resolve. The native game determines the casualties and result label.")
+    if windows:
+        windows.show_outcome(battle_window, outcome, command)
     if input("Mark this battle link consumed after resolving it? [y/N] ").lower() == "y":
         if read_json(path) == request:
             path.unlink()
