@@ -1,9 +1,11 @@
 import json
+import os
+from unittest.mock import patch
 import tempfile
 import unittest
 from pathlib import Path
-from medieval_bridge import begin, result_for
-from medieval_duel_link import DuelLink
+from medieval_bridge import begin, result_for, root_dir
+from medieval_duel_link import DuelLink, bridge_root
 
 class DuelLinkTests(unittest.TestCase):
     def setUp(self):
@@ -15,6 +17,13 @@ class DuelLinkTests(unittest.TestCase):
 
     def events(self):
         return [json.loads(p.read_text())["event"] for p in sorted(self.root.glob("event-*.json"))]
+
+    def test_workspace_path_ignores_environment_overrides(self):
+        expected = Path(__file__).resolve().parents[1] / ".runtime" / "appdata" / "YugiohSimBridge"
+        with patch.dict(os.environ, {"LOCALAPPDATA": "C:/Users/Test/AppData/Local"}):
+            self.assertEqual(root_dir(), expected)
+        with patch.dict(os.environ, {"LOCALAPPDATA": "C:/OtherRuntime/appdata"}):
+            self.assertEqual(bridge_root(), expected)
 
     def test_win(self):
         self.link.started("start")

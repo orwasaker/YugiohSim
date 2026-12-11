@@ -98,7 +98,7 @@ def open_simulator(workspace):
         if not focus(matches[0]):
             print("Windows blocked automatic focus; switch to the simulator manually.")
     elif not matches:
-        launcher = workspace / "Launch Simulator.vbs"
+        launcher = workspace / "Yu-gi-oh Simulator.vbs"
         if launcher.is_file():
             try:
                 os.startfile(str(launcher))

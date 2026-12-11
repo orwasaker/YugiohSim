@@ -1,14 +1,14 @@
 """Local file-based duel lifecycle adapter. Never modifies the duel engine state."""
 import json
 import logging
-import os
 from pathlib import Path
 import time
 import uuid
 
 def bridge_root():
-    value = os.environ.get("LOCALAPPDATA")
-    return Path(value) / "YugiohSimBridge" if value else None
+    # VBS deliberately overrides APPDATA and LOCALAPPDATA for Godot and its worker.
+    # Both processes must derive this path from their shared source directory instead.
+    return Path(__file__).resolve().parent / ".runtime" / "appdata" / "YugiohSimBridge"
 
 def read_request(root):
     if root is None:

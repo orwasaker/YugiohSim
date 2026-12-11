@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import time
 import uuid
+from medieval_duel_link import bridge_root
 
 def command_for(side, outcome):
     if side not in ("attacker", "defender") or outcome not in ("WIN", "LOSS"):
@@ -13,7 +14,7 @@ def command_for(side, outcome):
     return "auto_win " + (side if outcome == "WIN" else other)
 
 def root_dir():
-    return Path(os.environ["LOCALAPPDATA"]) / "YugiohSimBridge"
+    return bridge_root()
 
 def read_json(path):
     try:
