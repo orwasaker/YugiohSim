@@ -18,6 +18,7 @@ import zipfile
 from ai.batch_reporting import make_jobs, log_flags, summarize
 
 ROOT = Path(__file__).resolve().parent
+LAST_TEST = ROOT / ".runtime" / "last_ai_test.json"
 os.environ.setdefault("LOCALAPPDATA", str(ROOT / ".runtime" / "appdata"))
 os.environ.setdefault("APPDATA", os.environ["LOCALAPPDATA"])
 
@@ -208,6 +209,119 @@ def load_manifest(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+TEST_SETTINGS = ("player1","player2","duels","workers","policy1","policy2",
+                 "timeout","max_turns","modern_field_spells")
+
+
+def test_settings(args):
+    return {key:getattr(args,key) for key in TEST_SETTINGS}
+
+
+def settings_from_manifest(manifest,defaults):
+    """Recover a previous matchup, including the original configured sides.
+
+    Older archives did not record worker count or random-deck settings.
+    Use the default worker count and infer random when a side varies.
+    """
+    if isinstance(manifest.get("test_settings"),dict):
+        return {**defaults,**manifest["test_settings"]}
+    jobs=manifest["jobs"]
+    if not jobs:
+        raise ValueError("Empty previous batch")
+    decks=[set(),set()]
+    policies=[set(),set()]
+    for job in jobs:
+        for seat,side in enumerate(job["sides"]):
+            if side not in (0,1):
+                raise ValueError("Invalid configured side")
+            decks[side].add(job["decks"][seat])
+            policies[side].add(job["policies"][seat])
+    return {**defaults,
+            "player1":next(iter(decks[0])) if len(decks[0])==1 else "random",
+            "player2":next(iter(decks[1])) if len(decks[1])==1 else "random",
+            "duels":len(jobs),
+            "workers":manifest.get("workers",defaults["workers"]),
+            "policy1":next(iter(policies[0])) if len(policies[0])==1 else defaults["policy1"],
+            "policy2":next(iter(policies[1])) if len(policies[1])==1 else defaults["policy2"],
+            "timeout":manifest.get("timeout",defaults["timeout"]),
+            "max_turns":manifest.get("max_turns",defaults["max_turns"]),
+            "modern_field_spells":not jobs[0].get("classic_field_spells",False)}
+
+
+def valid_test_settings(settings,menu):
+    ids={"random",*(item["id"] for item in menu)}
+    try:
+        return (all(settings[key] in ids for key in ("player1","player2"))
+                and all(settings[key] in ("current","beatdown") for key in ("policy1","policy2"))
+                and all(type(settings[key]) is int and low<=settings[key]<=high
+                        for key,low,high in (("duels",1,10000),("workers",1,32),
+                                             ("timeout",1,2**31-1),("max_turns",2,2**31-1)))
+                and isinstance(settings["modern_field_spells"],bool))
+    except (KeyError,TypeError):
+        return False
+
+
+def previous_test(args,menu,settings_path=None):
+    """Prefer the saved configuration; bootstrap from older local ZIPs."""
+    settings_path=LAST_TEST if settings_path is None else Path(settings_path)
+    defaults=test_settings(args)
+    try:
+        saved=json.loads(settings_path.read_text(encoding="utf-8"))
+        if isinstance(saved,dict) and valid_test_settings(saved,menu):
+            return {key:saved[key] for key in TEST_SETTINGS}
+        # A removed or renamed deck is not silently replaced by an older test.
+        return None
+    except (OSError,ValueError,TypeError):
+        pass
+    folders={ROOT,ROOT/"logs"/"ai-simulation",args.output.resolve()}
+    archives={path for folder in folders for path in folder.glob("batch_*.zip")}
+    for path in sorted(archives,key=lambda p:(p.name,str(p)),reverse=True):
+        try:
+            settings=settings_from_manifest(load_manifest(path),defaults)
+            if valid_test_settings(settings,menu):
+                return settings
+            return None
+        except (OSError,ValueError,TypeError,KeyError,IndexError,zipfile.BadZipFile):
+            continue
+    return None
+
+
+def choose_test(args,menu):
+    print("\n=== Yu-Gi-Oh! AI Batch Simulator ===")
+    saved=previous_test(args,menu)
+    if saved is not None:
+        names={item["id"]:item["name"] for item in menu}
+        names["random"]="Random built-in deck"
+        print(f"Last test: {names[saved['player1']]} vs {names[saved['player2']]}")
+        while True:
+            answer=input("Same as before? [Y/N]: ").strip().lower()
+            if answer in ("y","yes"):
+                for key in TEST_SETTINGS:
+                    setattr(args,key,saved[key])
+                args.seed=None
+                return
+            if answer in ("n","no"):
+                break
+            print("Enter Y or N.")
+    print("0. Random built-in deck")
+    for i,item in enumerate(menu,1):
+        folder="/".join(item.get("folder",[]))
+        print(f"{i:2}. {folder+' / ' if folder else ''}{item['name']} ({item['id']})")
+    args.player1=pick_deck("Player 1 deck",menu,args.player1)
+    args.player2=pick_deck("Player 2 deck",menu,args.player2)
+    args.duels=pick_int("Number of duels",args.duels,1,10000)
+    args.workers=pick_int("Parallel workers",args.workers,1,32)
+    args.seed=None
+
+
+def save_last_test(settings):
+    try:
+        LAST_TEST.parent.mkdir(parents=True,exist_ok=True)
+        write_json(LAST_TEST,settings)
+    except OSError as exc:
+        print(f"Warning: could not remember last test settings ({exc}).",flush=True)
+
+
 def archive_batch(batch):
     """Delete the working folder only after a complete, verified ZIP exists."""
     archive=batch.with_suffix(".zip")
@@ -299,18 +413,7 @@ def main():
     load_library(resources)
     menu = deck_menu()
     if args.interactive and not args.jobs:
-        print("\n=== Yu-Gi-Oh! AI Batch Simulator ===\n0. Random built-in deck")
-        for i,item in enumerate(menu,1):
-            folder="/".join(item.get("folder",[]))
-            print(f"{i:2}. {folder+' / ' if folder else ''}{item['name']} ({item['id']})")
-        args.player1 = pick_deck("Player 1 deck",menu,args.player1)
-        args.player2 = pick_deck("Player 2 deck",menu,args.player2)
-        args.duels = pick_int("Number of duels",args.duels,1,10000)
-        args.workers = pick_int("Parallel workers",args.workers,1,32)
-        # Alternate starters while giving every new duel an independent seed.
-        # Always include forward predictions.
-        # New interactive runs use a fresh seed; old batches can be replayed.
-        args.seed = None
+        choose_test(args,menu)
     if not 1 <= args.workers <= 32 or args.timeout < 1 or args.max_turns < 2:
         raise SystemExit("Invalid worker count, timeout or turn limit.")
     seed = args.seed if args.seed is not None else secrets.randbits(64)
@@ -333,6 +436,12 @@ def main():
             job["classic_field_spells"]=not args.modern_field_spells
         used = {deck for job in jobs for deck in job["decks"]}
         imported = {deck:IMPORTED[deck] for deck in used if deck in IMPORTED}
+    settings=test_settings(args)
+    if args.jobs:
+        # Remember the matchup actually replayed, not the CLI's default decks.
+        settings=settings_from_manifest(manifest,settings)
+        settings.update(duels=len(jobs),workers=args.workers,timeout=args.timeout,max_turns=args.max_turns,
+                        modern_field_spells=not jobs[0].get("classic_field_spells",False))
     batch = args.output.resolve()/("batch_"+datetime.now().strftime("%Y%m%d-%H%M%S")+"_"+secrets.token_hex(3))
     batch.mkdir(parents=True)
     # Replayed manifests keep their exact jobs (including any legacy
@@ -340,7 +449,8 @@ def main():
     manifest = {"schema":1,"seed":seed,"fingerprint":code_fingerprint(),
                 "unique_duel_seeds":len({job["seed"] for job in jobs}),
                 "jobs":jobs,"imported":imported,"detailed":True,
-                "max_turns":args.max_turns,"timeout":args.timeout}
+                "max_turns":args.max_turns,"timeout":args.timeout,
+                "test_settings":settings}
     write_json(batch/"jobs.json",manifest)
     started = time.perf_counter()
     results = []
@@ -386,6 +496,7 @@ def main():
         raise SystemExit(f"All duels have finished, but final output is locked or inaccessible: {exc}\n"
                          f"Working logs retained at {batch}\n"
                          f'After closing the program locking the files, run: Launch AI Simulation.bat --recover "{batch}"') from exc
+    save_last_test(settings)
     print(f"\nFinished: {summary['totals']}. {elapsed:.1f} seconds; {summary['duels_per_minute']} duels/minute.")
     print("Upload this ZIP for analysis:\n"+str(archive))
 
