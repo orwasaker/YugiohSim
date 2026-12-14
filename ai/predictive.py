@@ -96,6 +96,7 @@ class State:
     ready_set_spells: tuple=()
     set_spell_codes: tuple=()
     own_deck_counts: tuple=()
+    opening_turn: bool=False
 
 def initial(v):
     return State(v.hand,v.own,v.opposing,v.own_grave,v.opposing_grave,v.own_backrow,v.opposing_backrow,v.normal_available,v.life,v.opposing_life,v.deck_count,v.opposing_deck_count,v.opposing_hand_count,v.extra_cards,v.stolen_slots,battle=v.battle_available,types=v.card_types,original_attacks=v.original_attacks,position_locks=v.position_locks,equips=v.equip_links,external_tributes=v.extra_tribute_slots,own_face_up_backrow=v.own_face_up_backrow if v.active_own_backrow is None else v.active_own_backrow,
@@ -106,7 +107,8 @@ def initial(v):
                  swords_locked_slots=v.swords_locked_slots,known_enemy_hand=v.known_opposing_hand,
                  original_defenses=v.original_defenses,absorption_used=v.relinquished_used_slots,
                  active_other_backrow=v.active_opposing_backrow,disabled_floodgates=v.disabled_floodgates,
-                 ready_set_spells=v.ready_set_spells,set_spell_codes=v.set_spell_codes,own_deck_counts=v.own_deck_counts)
+                 ready_set_spells=v.ready_set_spells,set_spell_codes=v.set_spell_codes,own_deck_counts=v.own_deck_counts,
+                 opening_turn=v.turn==1 and not v.opponent_turn)
 
 def remove(seq,item):
     a=list(seq); a.remove(item); return tuple(a)
@@ -842,7 +844,7 @@ def transitions(s,types):
                           grave=t.grave+tuple(m.card for enemy,m in trib if not enemy and m.card),
                           other_grave=t.other_grave+tuple(m.card for enemy,m in trib if enemy and m.card))
                 # Match the fixed native placement policy for FLIP monsters.
-                for atk in ((False,) if requires_flip_resolution(c,types) else (True,False)):
+                for atk in ((False,) if requires_flip_resolution(c,types) or (s.opening_turn and 1<=c.level<=4 and c.defense>c.attack) else (True,False)):
                     if any(not enemy and not relinquished_tribute_allowed(m,c,s.opp,s.life,
                                 m.slot in s.temporary,not atk) for enemy,m in trib):continue
                     q=summon(t,c,atk)
@@ -905,7 +907,7 @@ def transitions(s,types):
                 t=spend(s,c)
                 t=replace(t,grave=remove(t.grave,target) if not enemy else t.grave,other_grave=remove(t.other_grave,target) if enemy else t.other_grave)
                 if code==70828912:t=change_life(t,life=t.life-800)
-                for attack in ((True,) if code==70828912 else (True,False)):
+                for attack in ((True,) if code==70828912 else (False,) if s.opening_turn and 1<=target.level<=4 and target.defense>target.attack else (True,False)):
                     child=summon(t,target,attack)
                     if child:
                         if not attack:

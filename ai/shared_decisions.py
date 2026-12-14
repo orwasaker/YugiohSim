@@ -906,7 +906,8 @@ def apply_shared_preferences(v,ranked,profile=None,plan_intents=None):
             val=quick_removal_priority(c,v)
             if card_activation_state(c,v):val=-10000
             result[i]=_with_score(item,val,"quick_removal_end_phase_or_threatened")
-    from ai.kaiba_yk import shared_yk_preferences, empty_field_defense, prefer_facedown_flips
+    from ai.kaiba_yk import (shared_yk_preferences, empty_field_defense, prefer_facedown_flips,
+                            prefer_opening_defensive_sets)
     shared_yk_preferences(v,result)
     from ai.kaiba_destiny import shared_destiny_preferences
     shared_destiny_preferences(v,result,profile=profile,plan_intents=plan_intents)
@@ -919,6 +920,7 @@ def apply_shared_preferences(v,ranked,profile=None,plan_intents=None):
     apply_imperial_order_payment(v,result)
     conserve_optional_lp(v,result)
     apply_mixed_monster_preferences(v,result)
+    prefer_opening_defensive_sets(v,result)
     empty_field_defense(v,result)
     # Final voluntary safety veto, after all tactical and plan bonuses.
     from ai.consequences import wipe_damage, target_is_unsafe, unsafe_materials
@@ -947,5 +949,16 @@ def apply_shared_preferences(v,ranked,profile=None,plan_intents=None):
             if groups and all(unsafe_materials(v,tuple(m.slot for m in g)) for g in groups):unsafe=True
         if unsafe:result[i]=_with_score(item,min(item.score,-10000000),"avoid_known_lethal_consequence")
     prefer_facedown_flips(v,result)
+    prefer_opening_defensive_sets(v,result)
+    # A downstream tactical bonus may not turn a rejected hand refresh
+    # into an activation. Deck-out and other existing exceptions remain.
+    from ai.early_defense import card_destruction_value
+    from ai.early_rules import CARD_DESTRUCTION
+    for i,item in enumerate(result):
+        c=item.choice
+        if c.action=="activate" and (c.card.code if c.card else c.source_code)==CARD_DESTRUCTION and item.score>0:
+            value=card_destruction_value(v,c)
+            if value<=0:
+                result[i]=_with_score(item,value,"preserve_playable_hand_before_refresh")
     _prefer_strongest_reborn(v,result)
     return result

@@ -152,6 +152,28 @@ def negate_worth(v):
         return a.card.attack>(card.attack if d.in_attack else card.defense) or d.in_attack and a.card.attack==card.attack
     return a.card.attack>0
 
+def ring_draw_out(m,v,code):
+    """Last resort: simultaneous LP damage from the historical Ring.
+    Only a currently declared, visibly lethal hit qualifies. Do not
+    sacrifice a survivable position, or ignore a known Kuriboh response.
+    Native legality and any counter-chain still govern resolution.
+    """
+    if code not in (RING,511000825) or not m or not m.card or not m.face_up or not removable(m):
+        return False
+    if not v.opponent_turn or not v.battle_active or v.incoming_attacker_slot is None:
+        return False
+    if v.own_battle_protected or v.opposing_attack_declarations_blocked:
+        return False
+    if from_view(v).trap_negated or from_view(v).trap_prohibited:
+        return False
+    if any(not enemy for enemy,_,_,_ in v.chain_sources):
+        return False
+    if any(c.code==KURIBOH for c in v.hand):
+        return False
+    return (m.card.attack>=max(v.life,v.opposing_life)
+            and incoming_damage(v)>=v.life and not pending_removed(v,m))
+
+
 def ring_rank(m,v,code):
     if not m or not m.card or not m.face_up or not removable(m):
         return -10000
@@ -162,7 +184,8 @@ def ring_rank(m,v,code):
             return -10000
         atk=dict(v.original_attacks).get(m.card.code,atk)
     if atk>=v.life:
-        return -10000
+        # Below normal lifesaving responses and winning Ring targets.
+        return 100 if ring_draw_out(m,v,code) else -10000
     if atk>=v.opposing_life:
         return 1300+atk/100
     from ai.consequences import unsafe_materials

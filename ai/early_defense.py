@@ -326,6 +326,17 @@ def card_destruction_value(v,choice):
             if offensive_control(v) else None)
         if future is not None and soul_options(future):
             return -10000
+    # A hand refresh is not a substitute for using a known playable
+    # defensive FLIP, recruiter/searcher, or normal monster. The old
+    # average diluted these resources with otherwise weak cards.
+    if v.normal_available and len(v.own)<5:
+        for c in hand:
+            if not normal_monster(c,v) or not 1<=c.level<=4:
+                continue
+            body=boosted(c,v)
+            if (is_flip(c,v) or c.code in (26202165,78010363,95178994,83011278)
+                    or body.attack>=1500 or body.defense>=1800):
+                return -10000
     values=[]
     revive=any(spell_ready(code,v) for code in REVIVAL)
     # A hand of equipment without any prospect of a monster to equip
@@ -344,7 +355,7 @@ def card_destruction_value(v,choice):
         value=hand_card_value(c,v)
         if normal_monster(c,v) and c.level<=4:
             body=boosted(c,v)
-            if body.attack>=1500 or body.defense>=1800 or is_flip(c,v):
+            if body.attack>=1500 or body.defense>=1800 or is_flip(c,v) or c.code in (26202165,78010363,95178994,83011278):
                 usable_bodies+=1
                 value=max(value,45)
         if c.level>4 and normal_monster(c,v) and not (tribute_groups(c,v) or tribute_groups(c,v,defensive=True)):

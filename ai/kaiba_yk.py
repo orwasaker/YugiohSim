@@ -110,6 +110,36 @@ def empty_field_defense(v,result):
     result[i]=ScoredChoice(item.choice,{"empty_field_last_resort_set":max(45,best.score+1)})
 
 
+def prefer_opening_defensive_sets(v,result):
+    """Turn one: low-level DEF > ATK monsters must not be Normal Summoned.
+    Prefer a legal face-down DEF special summon position, then face-up DEF.
+    Never invent a position or a set the native core does not offer.
+    """
+    if v.turn!=1 or v.opponent_turn:
+        return
+    def defensive(c):
+        return c is not None and 1<=c.level<=4 and c.defense>c.attack
+    sets={_code(x.choice):i for i,x in enumerate(result)
+          if x.choice.action=="set_monster" and defensive(x.choice.card)}
+    for i,item in enumerate(tuple(result)):
+        c=item.choice
+        if c.action!="normal_summon" or not defensive(c.card):
+            continue
+        j=sets.get(_code(c))
+        if j is not None and result[j].score>-10000000 and item.score>result[j].score:
+            result[j]=ScoredChoice(result[j].choice,{"opening_defensive_set":item.score})
+        result[i]=ScoredChoice(c,{"never_opening_defensive_normal_summon":min(item.score,-10000000)})
+    positions={"summon_attack","summon_defense","summon_set_attack","summon_set_defense"}
+    for i,item in enumerate(tuple(result)):
+        c=item.choice
+        if not defensive(c.card) or c.action not in ("summon_defense","summon_set_defense"):
+            continue
+        alternatives=[x for x in result if x.choice.action in positions and _code(x.choice)==_code(c)]
+        preferred="summon_set_defense" if any(x.choice.action=="summon_set_defense" for x in alternatives) else "summon_defense"
+        if c.action==preferred:
+            result[i]=ScoredChoice(c,{"opening_defensive_position":max(x.score for x in alternatives)+1})
+
+
 def prefer_facedown_flips(v,result):
     """Fixed placement rule, independent of speculative lethal or plan bonuses.
 
