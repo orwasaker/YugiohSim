@@ -8,7 +8,7 @@ from ai.decks.beatdown import ScoredChoice
 from ai.observation import Monster
 from ai.floodgates import card_activation_state, from_view
 from ai.early_rules import (CARD_DESTRUCTION, HANE_HANE, KURIBOH, EXODIA,
-    VOLUNTARY, boosted, projected_incoming, bounce_priority, flip_removable)
+    VOLUNTARY, boosted, projected_incoming, bounce_priority, flip_removable, is_flip)
 from ai.early_defense import card_destruction_value
 
 WHITE_HOLE=43487744
@@ -79,7 +79,8 @@ def empty_field_defense(v,result):
     best=max(result,key=lambda x:x.score)
     if best.choice.action!="end_phase":
         return
-    if not v.opposing and not v.opposing_hand_count:
+    if not v.opposing and not v.opposing_hand_count and not any(
+            x.choice.action=="set_monster" and _code(x.choice)==HANE_HANE for x in result):
         return
     before=projected_incoming(v)
     candidates=[]
@@ -107,3 +108,27 @@ def empty_field_defense(v,result):
     _,_,_,_,_,i=max(candidates)
     item=result[i]
     result[i]=ScoredChoice(item.choice,{"empty_field_last_resort_set":max(45,best.score+1)})
+
+
+def prefer_facedown_flips(v,result):
+    """Fixed placement rule, independent of speculative lethal or plan bonuses.
+
+    Do not force a summon when another action is better. If a legal Normal
+    Set exists, never Normal Summon that FLIP monster face-up instead.
+    At a mandatory position prompt, prefer face-down DEF if offered; leave
+    ordinary face-up ATK/DEF scoring intact when it is not legal.
+    Ancient Lamp is not a FLIP monster and retains its separate policy.
+    """
+    sets={_code(x.choice):x.score for x in result if x.choice.action=="set_monster"
+          and is_flip(x.choice.card,v) and x.score>-100000000}
+    for i,item in enumerate(tuple(result)):
+        c=item.choice
+        if c.action=="normal_summon" and _code(c) in sets:
+            result[i]=ScoredChoice(c,{"preserve_facedown_flip":min(item.score,sets[_code(c)]-1,-10000)})
+    positions={"summon_attack","summon_defense","summon_set_attack","summon_set_defense"}
+    for i,item in enumerate(tuple(result)):
+        c=item.choice
+        if c.action!="summon_set_defense" or not is_flip(c.card,v):
+            continue
+        alternatives=[x.score for x in result if x.choice.action in positions and _code(x.choice)==_code(c)]
+        result[i]=ScoredChoice(c,{"fixed_facedown_flip_position":max(alternatives)+1})

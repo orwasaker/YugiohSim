@@ -51,6 +51,12 @@ class OriginalPolicy(unittest.TestCase):
         self.assertLess(mesmeric_rank(view(own=(Monster(0,B,True,True),))),0)
     def test_mesmeric_visible_defense_threat(self):
         self.assertGreater(mesmeric_rank(view(own=(Monster(0,V,True,True),),opposing=(Monster(0,B,True,False),))),0)
+    def test_mesmeric_waits_for_main_phase_two(self):
+        v=view(own=(Monster(0,B,True,True),),opposing=(Monster(0,V,True,True),),
+               battle_available=True)
+        self.assertLess(mesmeric_rank(v),0)
+        self.assertGreater(mesmeric_rank(replace(v,battle_available=False,main_phase_2=True)),0)
+        self.assertGreater(mesmeric_rank(replace(v,battle_available=False)),0)
     def test_upstart_does_not_spoil_equip_lethal(self):
         v=view(own=(Monster(0,B,True,True),Monster(1,V,True,True)),
                hand=(E,),battle_available=True,opposing_life=5300)
