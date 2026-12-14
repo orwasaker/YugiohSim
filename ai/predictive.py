@@ -11,7 +11,8 @@ from ai.mass_removal import MASS_TRAPS
 from ai.floodgates import restrictions, spell_type, MONSTER_GATES, BACKROW_GATES, SKILL_DRAIN, SINGLE_GATE_REMOVAL, project_gate_change
 
 EQUIPS={40619825:1000,65169794:500,98495314:500,64047146:700,99597615:700,83225447:700,22046459:0}
-REBORN={83764718,83764719,70828912}
+MONSTER_REBORN={83764718,83764719}
+REBORN=MONSTER_REBORN|{70828912}
 TEMPORARY_CONTROL={4031928,87910978}
 EQUIPPED_CONTROL={45986603}
 CONTROL=TEMPORARY_CONTROL|EQUIPPED_CONTROL
@@ -888,21 +889,31 @@ def transitions(s,types):
                             child=summon(t,boss,attack)
                             if child:yield ("activate",code),child
         elif code in REBORN and slot(s)!=None and (code!=70828912 or s.life>800):
+            candidates=[]
             for enemy,grave in ((False,s.grave),(True,s.other_grave if code!=70828912 else ())):
                 for target in sorted(set(grave),key=lambda c:c.code):
                     if not types.get(target.code,0)&1 or types.get(target.code,0)&(0x40|0x80|0x2000|0x800000|0x4000000|0x2000000):continue
-                    t=spend(s,c)
-                    t=replace(t,grave=remove(t.grave,target) if not enemy else t.grave,other_grave=remove(t.other_grave,target) if enemy else t.other_grave)
-                    if code==70828912:t=change_life(t,life=t.life-800)
-                    for attack in ((True,) if code==70828912 else (True,False)):
-                        child=summon(t,target,attack)
-                        if child:
-                            if not attack:
-                                child=replace(child,own=tuple(replace(m,face_up=True) if m.slot==slot(s) else m for m in child.own))
-                            if code==70828912:
-                                child=replace(child,grave=remove(child.grave,c),back=child.back+(code,),
-                                              equips=child.equips+((False,False,slot(s),code),))
-                            yield ("activate",code),child
+                    candidates.append((enemy,target))
+            # Match the fixed Monster Reborn targeting rule. Do not model a
+            # weaker sacrificial revival that the native controller will not
+            # choose. This list is approximate; the native prompt determines
+            # the actually legal candidates when the card resolves.
+            if code in MONSTER_REBORN and candidates:
+                strongest=max(target.attack for _,target in candidates)
+                candidates=[(enemy,target) for enemy,target in candidates if target.attack==strongest]
+            for enemy,target in candidates:
+                t=spend(s,c)
+                t=replace(t,grave=remove(t.grave,target) if not enemy else t.grave,other_grave=remove(t.other_grave,target) if enemy else t.other_grave)
+                if code==70828912:t=change_life(t,life=t.life-800)
+                for attack in ((True,) if code==70828912 else (True,False)):
+                    child=summon(t,target,attack)
+                    if child:
+                        if not attack:
+                            child=replace(child,own=tuple(replace(m,face_up=True) if m.slot==slot(s) else m for m in child.own))
+                        if code==70828912:
+                            child=replace(child,grave=remove(child.grave,c),back=child.back+(code,),
+                                          equips=child.equips+((False,False,slot(s),code),))
+                        yield ("activate",code),child
         elif code in CONTROL and slot(s)!=None:
             for m in s.opp:
                 if not m.card and code!=CHANGE_OF_HEART:continue

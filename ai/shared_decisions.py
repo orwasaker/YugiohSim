@@ -42,6 +42,32 @@ def _reorder(result, indices, key, reason):
             result[right]=_with_score(result[right],result[left].score-0.0001,reason)
 
 
+def _prefer_strongest_reborn(v,result):
+    """Fixed Monster Reborn policy over the native legal Graveyard targets.
+
+    Highest ATK wins across both Graveyards. Existing tactical scores only
+    break equal-ATK ties. Apply after continuation bonuses so a stale plan
+    cannot force a weaker sacrifice. Other revival effects are unchanged.
+    """
+    from ai.predictive import MONSTER_REBORN
+    if v.effect_code not in MONSTER_REBORN:
+        return
+    indices=[i for i,item in enumerate(result)
+             if item.choice.action=="grave_target" and item.choice.card is not None]
+    if not indices:
+        return
+    _reorder(result,indices,lambda item:(item.choice.card.attack,item.score),
+             "monster_reborn_highest_attack")
+    # Target selection can include a cancel option. Once Reborn has been
+    # chosen, select the strongest offered monster rather than abandoning
+    # its target on account of an old tactical penalty.
+    best=max(indices,key=lambda i:(result[i].choice.card.attack,result[i].score))
+    highest=max(item.score for item in result)
+    if result[best].score<=highest and any(i!=best and item.score>=result[best].score
+                                          for i,item in enumerate(result)):
+        result[best]=_with_score(result[best],highest+1,"monster_reborn_highest_attack")
+
+
 def _identical_target_key(m,v):
     # The observed Monster includes current ATK/DEF, face/position,
     # disabled state and restrictions. Also compare public equip effects.
@@ -921,4 +947,5 @@ def apply_shared_preferences(v,ranked,profile=None,plan_intents=None):
             if groups and all(unsafe_materials(v,tuple(m.slot for m in g)) for g in groups):unsafe=True
         if unsafe:result[i]=_with_score(item,min(item.score,-10000000),"avoid_known_lethal_consequence")
     prefer_facedown_flips(v,result)
+    _prefer_strongest_reborn(v,result)
     return result
