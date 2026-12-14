@@ -2,7 +2,7 @@ import unittest
 from dataclasses import replace
 from ai.observation import Card, Monster, Observation, Choice
 from ai.decks.beatdown import ScoredChoice
-from ai.kaiba_yk import shared_yk_preferences, empty_field_defense, WHITE_HOLE, CALL_OF_GRAVE
+from ai.kaiba_yk import shared_yk_preferences, empty_field_defense, prefer_facedown_flips, WHITE_HOLE, CALL_OF_GRAVE
 from ai.kaiba_mixed import OLD_IMPERIAL_ORDER, imperial_order_prompt_source
 from ai.backrow_removal import target_value
 
@@ -134,6 +134,35 @@ class YKTests(unittest.TestCase):
         result=[score(0,"set_monster",HANE,-55),score(1,"end_phase"),score(2,"normal_summon",OX,100)]
         empty_field_defense(v,result)
         self.assertLess(result[0].score,result[2].score)
+
+    def test_hane_hane_empty_enemy_hand_still_sets(self):
+        v=view(hand=(HANE,),opposing_hand_count=0)
+        result=[score(0,"normal_summon",HANE,-82),score(1,"set_monster",HANE,-84),score(2,"end_phase")]
+        empty_field_defense(v,result)
+        prefer_facedown_flips(v,result)
+        self.assertEqual(max(result,key=lambda x:x.score).choice.index,1)
+
+    def test_fixed_flip_position_overrides_prediction(self):
+        for card in (Card(34124316,900,900,3),Card(54652250,450,600,2),HANE,Card(12345,2000,100,4)):
+            v=view(card_types=((card.code,0x200021),))
+            result=[score(0,"summon_attack",card,1000000),score(1,"summon_defense",card,1),
+                    score(2,"summon_set_defense",card,-100)]
+            prefer_facedown_flips(v,result)
+            self.assertEqual(max(result,key=lambda x:x.score).choice.index,2)
+            result=[score(0,"summon_attack",card,10),score(1,"summon_defense",card,0)]
+            prefer_facedown_flips(v,result)
+            self.assertEqual(max(result,key=lambda x:x.score).choice.index,0)
+            result=[score(0,"normal_summon",card,1000000),score(1,"set_monster",card,10),
+                    score(2,"end_phase")]
+            prefer_facedown_flips(v,result)
+            self.assertEqual(max(result,key=lambda x:x.score).choice.index,1)
+
+    def test_ancient_lamp_not_affected_by_fixed_flip_rule(self):
+        lamp=Card(54912977,900,1400,3)
+        v=view(card_types=((lamp.code,0x21),))
+        result=[score(0,"summon_attack",lamp,10),score(1,"summon_set_defense",lamp,0)]
+        prefer_facedown_flips(v,result)
+        self.assertEqual(max(result,key=lambda x:x.score).choice.index,0)
 
     def test_emergency_empty_field_defense(self):
         v=view(life=3700,opposing=(Monster(0,MEGA,True,True),Monster(1,LAJINN,True,True)),hand=(GERM,))

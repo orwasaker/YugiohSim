@@ -880,7 +880,7 @@ def apply_shared_preferences(v,ranked,profile=None,plan_intents=None):
             val=quick_removal_priority(c,v)
             if card_activation_state(c,v):val=-10000
             result[i]=_with_score(item,val,"quick_removal_end_phase_or_threatened")
-    from ai.kaiba_yk import shared_yk_preferences, empty_field_defense
+    from ai.kaiba_yk import shared_yk_preferences, empty_field_defense, prefer_facedown_flips
     shared_yk_preferences(v,result)
     from ai.kaiba_destiny import shared_destiny_preferences
     shared_destiny_preferences(v,result,profile=profile,plan_intents=plan_intents)
@@ -920,4 +920,5 @@ def apply_shared_preferences(v,ranked,profile=None,plan_intents=None):
             groups=tuple(combinations(v.own,2 if c.card.level>=7 else 1))
             if groups and all(unsafe_materials(v,tuple(m.slot for m in g)) for g in groups):unsafe=True
         if unsafe:result[i]=_with_score(item,min(item.score,-10000000),"avoid_known_lethal_consequence")
+    prefer_facedown_flips(v,result)
     return result

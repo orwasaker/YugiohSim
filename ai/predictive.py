@@ -840,7 +840,8 @@ def transitions(s,types):
                 t=replace(t,hand=remove(t.hand,c),normal=False,
                           grave=t.grave+tuple(m.card for enemy,m in trib if not enemy and m.card),
                           other_grave=t.other_grave+tuple(m.card for enemy,m in trib if enemy and m.card))
-                for atk in (True,False):
+                # Match the fixed native placement policy for FLIP monsters.
+                for atk in ((False,) if requires_flip_resolution(c,types) else (True,False)):
                     if any(not enemy and not relinquished_tribute_allowed(m,c,s.opp,s.life,
                                 m.slot in s.temporary,not atk) for enemy,m in trib):continue
                     q=summon(t,c,atk)

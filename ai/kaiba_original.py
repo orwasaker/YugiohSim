@@ -119,15 +119,14 @@ def lamp_offensive_lethal(v,lamp):
 def mesmeric_rank(v):
     # Keep the existing weak-attack/strong-own-monster rule, and cover a
     # visible DEF monster whose next-turn manual switch is dangerous.
-    # Prefer after battle if the targets can be removed this turn.
+    # Wait until MP2 when there is a usable Battle Phase; re-evaluate
+    # surviving monsters then. If attacks are unavailable, MP1 is fine.
     if v.opponent_turn or from_view(v).spell_negated or from_view(v).spell_prohibited:
         return -10000
+    if (not v.main_phase_2 and v.battle_available and not battle_restricted(initial(v))
+            and any(m.card and m.face_up and m.in_attack and not m.cannot_attack for m in v.own)):
+        return -10000
     row=v.opposing
-    if v.battle_available and not battle_restricted(initial(v)):
-        projected=projected_battle(initial(v),rule_trades=True)
-        if projected.enemy_life<=0:return -10000
-        row=projected.opp
-        if not row:return -10000
     strong=max((m.card.attack for m in v.own if m.card and m.face_up and m.in_attack and not m.cannot_attack),default=0)
     weak=any(m.card and m.face_up and m.in_attack and not m.cannot_change_position
              and m.card.attack<=2200 and m.card.attack<strong for m in row)
