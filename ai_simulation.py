@@ -275,7 +275,7 @@ def main():
     parser.add_argument("--timeout",type=int,default=180)
     parser.add_argument("--max-turns",type=int,default=150)
     parser.add_argument("--modern-field-spells",action="store_true",help="allow one face-up Field Spell per player in new batches")
-    parser.add_argument("--output",type=Path,default=ROOT/"logs"/"ai-simulation")
+    parser.add_argument("--output",type=Path,default=ROOT)
     parser.add_argument("--jobs",type=Path,help="reuse an earlier batch ZIP or jobs.json")
     parser.add_argument("--recover",type=Path,help="archive a stopped batch directory without replaying duels")
     args = parser.parse_args()
