@@ -100,6 +100,64 @@ def search_rank(c,v):
     effect_tiebreak=.1 if dict(v.card_types).get(c.code,0)&0x20 else 0
     return hand_card_value(c,v)+c.attack/100+(25 if c.level<=4 and c.attack>threat else 0)+effect_tiebreak
 
+
+def negate_counter_worth(v):
+    """Seven Tools costs a real card and 1000 LP. Only counter Negate
+    Attack when continuing this actual battle phase offers a concrete
+    payoff. Include the current attack, not monsters that already attacked.
+    Recalculate LP-dependent Megamorph before assessing the payoff."""
+    from ai.predictive import (change_life, attack_step, battle_rollout,
+        morph_targets, attack_cost, metalmorph_slots, pendant_links, interrupts_battle)
+    if v.opponent_turn or not v.battle_active or v.life<=1000:
+        return False
+    state=change_life(initial(v),life=v.life-1000)
+    attacker=next((m for m in state.own if m.slot==v.own_attacker_slot),None)
+    if not attacker or not attacker.card or not attacker.face_up or not attacker.in_attack:
+        return False
+    target=next((m for m in state.opp if m.slot==v.own_attack_target_slot),None)
+    if v.own_attack_target_slot is not None and target is None:
+        return False
+    if target is None and (state.opp or attacker.cannot_direct_attack):
+        return False
+    # Native readiness explicitly excludes attacks already declared.
+    # Older observations without this information cannot justify spending
+    # the counter on assumed extra attacks.
+    ready=tuple(slot for slot in (v.battle_ready_slots or ()) if slot!=attacker.slot)
+    step=attack_step(state.own,state.opp,state.life,state.enemy_life,attacker,target,
+                     morph_targets(state),state.own_battle_protected,
+                     metalmorph_slots(state),pendant_links(state))
+    if step.life<=0:
+        return False
+    if interrupts_battle(target):
+        return False  # Do not pay on a speculative mandatory FLIP result.
+    rest=battle_rollout(step.own,step.opp,step.life,step.enemy_life,ready,
+                        morph_targets(state),state.deck,attack_cost(state),
+                        (state.temporary,state.types),state.own_battle_protected,
+                        metalmorph_slots(state),pendant_links(state))
+    if rest.life<=0:
+        return False
+    if rest.enemy_life<=0 and not any(m.card is None for m in state.opp):
+        return True
+    # An inexpensive probe alone, a small hit, or removing a searcher
+    # which replaces itself is not a sufficient return on Seven Tools.
+    removed=[m for m in state.opp if m.card and m.face_up and
+             not any(n.slot==m.slot for n in rest.opp)]
+    valuable=[m for m in removed if m.card.code not in SEARCHERS|RECRUITERS
+              and m.card.attack>=1500]
+    damage=v.opposing_life-rest.enemy_life
+    # If paying exposes a lethal known counterattack, only allow an
+    # immediate win (handled above). A large attack can still be worth
+    # preserving if it removes a significant threat.
+    future=replace(v,life=rest.life,own=rest.own,opposing=rest.opp)
+    if projected_incoming(future)>=rest.life:
+        return False
+    if len(rest.own)<len(state.own) and not valuable:
+        return False
+    return (damage>=2000 and rest.life>=1000
+            or bool(valuable) and (len(valuable)>=2 or damage>=1000
+                or any(m.card.attack>=2000 for m in valuable)))
+
+
 def counter_worth(code,v):
     if v.chain_is_own or not v.chain_code or not (dict(v.card_types).get(v.chain_code,0)&(2 if code==JAMMER else 4)):
         return False
@@ -115,6 +173,8 @@ def counter_worth(code,v):
         return bool(v.hand)
     if code!=SEVEN:return True
     if v.life<=1000:return False
+    if v.chain_code==NEGATE and not v.opponent_turn:
+        return negate_counter_worth(v)
     # Protect a significant board swing, not a marginal paid hand effect
     # by spending a second 1000 LP. Chain identities are public.
     own_source=next((k for enemy,_,_,k in reversed(v.chain_sources) if not enemy),0)
