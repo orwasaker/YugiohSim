@@ -8,7 +8,7 @@ from ai.early_rules import (boosted, beats, battle_out, enemy_threat, target_sta
 from ai.floodgates import from_view, card_activation_state
 from ai.decks.beatdown import ScoredChoice
 from ai.predictive import (EQUIPS, initial, projected_battle, equip_transition,
-    battle_restricted, change_life, battle_choice_values)
+    battle_restricted, change_life, battle_choice_values, DYNAMIC_EQUIPS, UNITED_WE_STAND, MAGE_POWER, equip_context_allowed)
 from ai.kaiba_blueeyes import JAR, MEGA, REBIRTH, jar_on, search_rank, revival_rank
 from ai.kaiba_dragon import equip_rank
 
@@ -45,19 +45,26 @@ def usable_equips(v):
         hand=tuple(code for code in hand if code!=MEGA)
     return ready+tuple(sorted(hand,key=key,reverse=True)[:free])
 
-def equip_boost(v,card,code,*,disabled=False,existing=()):
+def equip_boost(v,card,code,*,disabled=False,existing=(),faceups=None,back_count=None):
     if code not in EQUIPS:
         return 0
     if code==MEGA:
         original=dict(v.original_attacks).get(card.code,card.attack)
         boost=0 if code in existing else original if v.life<v.opposing_life else -(original-original//2) if v.life>v.opposing_life else 0
+    elif code==UNITED_WE_STAND:
+        boost=800*(sum(m.face_up for m in v.own) if faceups is None else faceups)
+    elif code==MAGE_POWER:
+        if back_count is None:
+            present=v.effect_code==code or any(c.code==code for c in v.ready_set_spells)
+            back_count=len(v.own_backrow)+(not present)
+        boost=500*back_count
     else:
         boost=EQUIPS[code]
     if card.code==MAHA and not disabled and not from_view(v).monster_negated:
         boost+=500
     return boost
 
-def best_combo(v,card,threshold=None,*,codes=None,disabled=False,existing=()):
+def best_combo(v,card,threshold=None,*,codes=None,disabled=False,existing=(),on_field=True):
     """Bounded subset search (at most five S/T slots), cheapest winning line."""
     codes=usable_equips(v) if codes is None else tuple(codes)
     base=card.attack
@@ -65,10 +72,17 @@ def best_combo(v,card,threshold=None,*,codes=None,disabled=False,existing=()):
     winning=[]
     for n in range(1,len(codes)+1):
         for group in set(combinations(codes,n)):
-            attack=base
+            ready=Counter(c.code for c in v.ready_set_spells)
+            if v.effect_code in group:
+                ready[v.effect_code]=max(1,ready[v.effect_code])
+            new_slots=sum(max(0,n-ready[code]) for code,n in Counter(group).items())
+            back_count=len(v.own_backrow)+new_slots
+            faceups=sum(m.face_up for m in v.own)+(not on_field)
+            attack=base+500*new_slots*tuple(existing).count(MAGE_POWER)
             applied=tuple(existing)
             for code in group:
-                attack+=equip_boost(v,card,code,disabled=disabled,existing=applied)
+                attack+=equip_boost(v,card,code,disabled=disabled,existing=applied,
+                                    faceups=faceups,back_count=back_count)
                 applied+=(code,)
             if attack>best[0]:
                 best=(attack,group)
@@ -88,7 +102,7 @@ def can_answer(v,card):
     targets=hard_targets(v)
     if not targets:
         return True
-    attack,_=best_combo(v,boosted(card,v))
+    attack,_=best_combo(v,boosted(card,v),on_field=False)
     return any(beats(attack,m) for m in targets)
 
 def witch_rank(v,card,available=()):
@@ -122,6 +136,8 @@ def witch_rank(v,card,available=()):
 def combo_preferences(v,m,code):
     if not m or not m.card or not m.face_up or not m.in_attack or m.cannot_attack or m.effect_target_restricted:
         return -10000
+    if not equip_context_allowed(initial(v),code,m):
+        return -10000
     if m.slot in v.stolen_slots and m.slot not in v.equipped_control_slots:
         return -10000
     existing=tuple(k for _,enemy,slot,k in v.equip_links if not enemy and slot==m.slot)
@@ -152,9 +168,10 @@ def combo_preferences(v,m,code):
     # Develop a sensible public-board defense even on the first turn.
     # No assumption that another Maha Vailo will be drawn later.
     # Keep one equip sufficient to cross the ordinary early-era 1900 wall.
-    if m.card.attack<=1900:
-        atk,group=best_combo(v,m.card,1900,codes=codes,disabled=m.disabled,existing=existing)
-        if code in group and atk>1900 and not any(t.face_up and t.card and
+    threat=enemy_threat(v)
+    if threat>0 and m.card.attack<=threat:
+        atk,group=best_combo(v,m.card,threat,codes=codes,disabled=m.disabled,existing=existing)
+        if code in group and atk>threat and not any(t.face_up and t.card and
                 t.in_attack and not t.cannot_attack and t.card.attack>=atk for t in v.opposing):
             reserve_maha=(m.card.code!=MAHA and any(c.code==MAHA for c in v.hand)
                           and v.normal_available and len(v.own)<5 and not from_view(v).monster_negated)
@@ -180,7 +197,7 @@ def equip_development(v,result,profile=None):
         card=boosted(item.choice.card,v)
         if item.score<=-1000:
             continue
-        atk,group=best_combo(v,card,codes=codes)
+        atk,group=best_combo(v,card,codes=codes,on_field=False)
         if not group:
             continue
         m=Monster(slot,card,True,True)
