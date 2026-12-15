@@ -16,7 +16,8 @@ WABOKU=12607053
 ROAR=36361633
 # Single-target monster effects also commit their native selected slots.
 # Bounce counts as removal from the board, not literal destruction.
-MONSTER_REMOVALS=frozenset({54652250,7089711,93920745,81480460,81480461})
+MONSTER_REMOVALS=frozenset({54652250,7089711,93920745})
+# Coin-toss removal is not a guaranteed commitment.
 TRACKED_TARGETS=SINGLE_MONSTER_LOCKS|RINGS|{TRAP_HOLE}|MONSTER_REMOVALS
 ATTACK_STOPS={NEGATE_ATTACK,WABOKU,ROAR}
 
