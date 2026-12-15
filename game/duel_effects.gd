@@ -2693,7 +2693,7 @@ func show_chain_negation(center: Vector2, size: Vector2) -> void:
 	flash.queue_free()
 
 
-func reveal_hand_card(art: TextureRect, face: Texture2D, seat: int, flash_count := HAND_REVEAL_FLASHES) -> void:
+func reveal_hand_card(art: TextureRect, face: Texture2D, seat: int, flash_count := HAND_REVEAL_FLASHES, owner_corners := Callable()) -> void:
 	var origin := center_of(art)
 	var lift := Vector2(0.0, art.size.y * (-0.37 if seat == 0 else 0.37))
 	var back := art.texture
@@ -2701,15 +2701,13 @@ func reveal_hand_card(art: TextureRect, face: Texture2D, seat: int, flash_count 
 	card.size = art.size
 	card.pivot_offset = art.size * 0.5
 	card.rotation = art.rotation
-	var frame := Panel.new()
-	var border := StyleBoxFlat.new()
-	border.draw_center = false
-	border.border_color = Color("#68d5ff") if seat == 0 else Color("#ff696e")
-	border.set_border_width_all(2)
-	frame.add_theme_stylebox_override("panel", border)
-	frame.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	card.add_child(frame)
+	var frame := Control.new()
+	if owner_corners.is_valid():
+		frame.free()
+		frame = owner_corners.call(card, seat)
+	else:
+		card.add_child(frame)
+	frame.hide()
 	var illumination := ShaderMaterial.new()
 	illumination.shader = SPELL_ACTIVATION_CARD
 	card.material = illumination
