@@ -10,7 +10,7 @@ import sqlite3
 
 from engine import wc2004
 from engine.core import Core
-from engine.playable import PlayableDuel, deck_menu, deck_view, construction_card, construction_owned_codes
+from engine.playable import PlayableDuel, deck_menu, deck_view, construction_card, construction_owned_codes, HOUSE_RULES
 from engine.ydke_decks import load_library, import_deck, overwrite_deck
 from engine.resources import ANIME_MANGA_FLAG, DEFAULT_INSTALL, UPDATE_PATH, Resources
 
@@ -79,7 +79,7 @@ def serve(stream, core, resources, token, test_seed):
                     if not isinstance(classic_field_spells, bool):
                         raise ValueError("Field Spell rule must be a boolean.")
                     rules = request.get("house_rules", previous_house_rules if command == "rematch" else {})
-                    if (not isinstance(rules, dict) or set(rules) - {"draw_two", "normal_two", "grave_tribute"}
+                    if (not isinstance(rules, dict) or set(rules) - set(HOUSE_RULES)
                             or any(type(value) is not bool for value in rules.values())):
                         raise ValueError("Invalid house rules.")
                     fresh = PlayableDuel(core, resources, decks, seed, classic_field_spells=classic_field_spells,
