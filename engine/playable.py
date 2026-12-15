@@ -352,6 +352,7 @@ class PlayableDuel:
         self.ai_backrow_pending = None
         self.ai_lock_commitments = {}
         self.ai_lock_pending = None
+        self.ai_finished_defense_links = set()
         # Known pieces taken out of an AI's own hand by control/exchange.
         self.ai_exodia_transferred = (set(),set())
         self.chain_presented = False
@@ -873,6 +874,9 @@ class PlayableDuel:
             if pending_lock is not None and pending_lock[:2]==(player,code):
                 self.ai_lock_commitments[chain_id]=pending_lock[2]
                 self.ai_lock_pending=None
+            if code==4206964 and chain_id not in self.ai_lock_commitments and self.last_normal_summon is not None:
+                if self.last_normal_summon[0]!=player:
+                    self.ai_lock_commitments[chain_id]={self.last_normal_summon}
             if location==LOCATION_SZONE and (code in IMPERIAL_ORDER_PRINTS or code in (51452091,58921041,82732705)):
                 self.ai_pending_gate_links[chain_id]=(player,slot,code)
             if location == LOCATION_SZONE:
@@ -966,10 +970,12 @@ class PlayableDuel:
             self.negated_chains.add(body[0])
             self.ai_backrow_commitments.pop(body[0],None)
             self.ai_lock_commitments.pop(body[0],None)
+            self.ai_finished_defense_links.add(body[0])
         elif kind == CHAIN_SOLVED:
             self.ai_pending_gate_links.pop(body[0],None)
             self.ai_backrow_commitments.pop(body[0],None)
             self.ai_lock_commitments.pop(body[0],None)
+            self.ai_finished_defense_links.add(body[0])
             if body[0] not in self.negated_chains:
                 link=self.chain_visual_links.get(body[0],{})
                 seat,code=link.get("player"),link.get("code")
@@ -1026,6 +1032,7 @@ class PlayableDuel:
             self.ai_backrow_commitments.clear()
             self.ai_backrow_pending=None
             self.ai_lock_commitments.clear()
+            self.ai_finished_defense_links.clear()
             self.ai_lock_pending=None
             self.crush_initial_links.clear()
             self.resolving_chain = False
@@ -2020,9 +2027,21 @@ class PlayableDuel:
                                end_phase=self.phase[0]=="end",
                                pending_attack_lock_slots=tuple(sorted({slot for cid,targets in self.ai_lock_commitments.items()
                                    if self.chain_visual_links.get(cid,{}).get("player")==player
+                                   and self.chain_visual_links.get(cid,{}).get("code") in (18807108,18807109,29267084)
+                                   and cid not in self.ai_finished_defense_links
                                    and not any(later>cid and info.get("player")!=player
+                                               and later not in self.ai_finished_defense_links
                                                for later,info in self.chain_visual_links.items())
                                    for seat,slot in targets if seat!=player})),
+                               pending_defensive_links=tuple(
+                                   (info["code"],tuple(sorted((seat!=player,slot)
+                                      for seat,slot in self.ai_lock_commitments.get(cid,()))))
+                                   for cid,info in self.chain_visual_links.items()
+                                   if info.get("player")==player and info.get("code")
+                                   and cid not in self.ai_finished_defense_links
+                                   and not any(later>cid and other.get("player")!=player
+                                               and later not in self.ai_finished_defense_links
+                                               for later,other in self.chain_visual_links.items())),
                                reserved_backrow_targets=tuple(sorted({(seat!=player,slot) for targets in self.ai_backrow_commitments.values()
                                    for seat,slot in targets})),
                                threatened_own_backrow_slots=tuple(sorted({slot for cid,targets in self.ai_backrow_commitments.items()
@@ -2621,15 +2640,22 @@ class PlayableDuel:
             self.coin_calls[player] = int(choice.action == "coin_heads")
         if choice.action in ("effect_target","select_toggle","select_card","select_group","effect_group") and not self.fusion_material_prompt:
             from ai.backrow_removal import SINGLE_DESTRUCTION
-            from ai.monster_value_policy import SINGLE_MONSTER_LOCKS
+            from ai.chain_defense import TRACKED_TARGETS
             source=self.activating_code or self.resolving_code
-            if source in SINGLE_MONSTER_LOCKS:
-                locs=raw.targets or ((raw.target,) if raw.target else ())
-                targets={(seat,slot) for seat,zone,slot in locs if zone==LOCATION_MZONE and seat!=player}
+            if source in TRACKED_TARGETS:
+                if choice.action=="select_group":
+                    selected=choice.slots if self.is_ai(player) else (slots or ())
+                    locs=tuple(raw.targets[i] for i in selected)
+                else:
+                    locs=raw.targets or ((raw.target,) if raw.target else ())
+                targets={(seat,slot) for seat,zone,slot in locs if zone==LOCATION_MZONE}
                 if targets:
                     link=next((cid for cid,info in reversed(tuple(self.chain_visual_links.items()))
-                               if info.get("player")==player and info.get("code")==source),None)
-                    if link is not None:self.ai_lock_commitments.setdefault(link,set()).update(targets)
+                               if info.get("player")==player and info.get("code")==source
+                               and cid not in self.ai_finished_defense_links),None)
+                    if link is not None and (link not in self.ai_lock_commitments
+                                             or self.ai_lock_commitments[link]==targets):
+                        self.ai_lock_commitments.setdefault(link,set()).update(targets)
                     else:self.ai_lock_pending=(player,source,targets)
             if source in SINGLE_DESTRUCTION:
                 if choice.action=="select_group":

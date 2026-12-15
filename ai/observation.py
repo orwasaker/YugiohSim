@@ -133,6 +133,10 @@ class Observation:
     threatened_own_backrow_slots: tuple[int, ...] = ()
     # Confirmed opposing monster slots targeted by our pending lock traps.
     pending_attack_lock_slots: tuple[int, ...] = ()
+    # Unresolved own defensive links not challenged by a later enemy link.
+    # Each entry is (card code, ((target is opposing, monster slot), ...)).
+    # None denotes old/synthetic observations without this telemetry.
+    pending_defensive_links: tuple[tuple[int, tuple[tuple[bool,int], ...]], ...] | None = None
 
 
 @dataclass(frozen=True)

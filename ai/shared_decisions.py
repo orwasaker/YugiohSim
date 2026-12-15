@@ -990,5 +990,9 @@ def apply_shared_preferences(v,ranked,profile=None,plan_intents=None):
             value=card_destruction_value(v,c)
             if value<=0:
                 result[i]=_with_score(item,value,"preserve_playable_hand_before_refresh")
+    # Resolve redundant optional chains only after all tactical bonuses.
+    from ai.chain_defense import coordinate
+    for i,(score,reason) in coordinate(v,result).items():
+        result[i]=_with_score(result[i],score,reason)
     _prefer_strongest_reborn(v,result)
     return result
