@@ -46,7 +46,7 @@ MESSAGES={31893528,67287533,94772232,30170981}
 BOARD=94212438
 FLIPS={54652250,81843628,33508719,34124316,31560081,28933734,54912977}
 FIELD_RESET_FLIPS={34124316,79106360,78706415}
-DISRUPTIVE_BATTLE_FLIPS=FIELD_RESET_FLIPS|{54652250,7089711,93920745,54912977,33508719}
+DISRUPTIVE_BATTLE_FLIPS=FIELD_RESET_FLIPS|{54652250,7089711,93920745,54912977,33508719,4266839}
 
 def requires_flip_resolution(card,types):
     return card is not None and (card.code in (FLIPS-{54912977})|FIELD_RESET_FLIPS|{7089711,93920745}
@@ -54,7 +54,7 @@ def requires_flip_resolution(card,types):
 
 def interrupts_battle(target):
     return target is not None and not target.face_up and target.card is not None and target.card.code in DISRUPTIVE_BATTLE_FLIPS
-TRAPS={60082869,12607053,36361633,14315573,77414722,3819470,83555666,68540058,68540059,57728570,51452091,61740673,18807108,18807109,29267084,88279736,3027001,BOARD,4206964,83887306}|MASS_TRAPS|BACKROW_GATES
+TRAPS={2130625,35346968,96355986,98299011,60082869,12607053,36361633,14315573,77414722,3819470,83555666,68540058,68540059,57728570,51452091,61740673,18807108,18807109,29267084,88279736,3027001,BOARD,4206964,83887306}|MASS_TRAPS|BACKROW_GATES
 
 @dataclass(frozen=True)
 class State:
@@ -809,6 +809,8 @@ def refresh_dynamic_equips(before,after):
     """Update surviving continuous equips as public field counts change."""
     common=Counter(before.equips)&Counter(after.equips)
     if not any(code in DYNAMIC_EQUIPS for _,_,_,code in common):
+        return after
+    if state_restrictions(before).spell_negated or state_restrictions(after).spell_negated:
         return after
     changes={}
     for (source,enemy,slot,code),n in common.items():
