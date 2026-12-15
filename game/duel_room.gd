@@ -2855,7 +2855,7 @@ func animate_crush_check(event: Dictionary, seat: int) -> void:
 	if art == null or art.texture == null or face == null:
 		return
 	if int(event.location) == 2:
-		await effects.reveal_hand_card(art, face, seat, 6)
+		await effects.reveal_hand_card(art, face, seat, 6, create_owner_corners)
 		return
 	var original := art.texture
 	var angle := art.rotation
@@ -2924,7 +2924,7 @@ func animate_hand_reveal(event: Dictionary, seat: int) -> void:
 	var art := tile.find_child("CardArt", true, false) as TextureRect
 	var face := card_texture(event.card)
 	if art != null and art.texture != null and face != null:
-		await effects.reveal_hand_card(art, face, seat)
+		await effects.reveal_hand_card(art, face, seat, DuelEffects.HAND_REVEAL_FLASHES, create_owner_corners)
 		if seat == 1 and not bool(snapshot.debug_mode):
 			tile.set_meta("PassiveInspectCard", null)
 
