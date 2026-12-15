@@ -5,7 +5,12 @@ from ai.observation import Card, Monster, Observation, Choice
 from ai.decks.beatdown import ScoredChoice
 from ai.shared_decisions import (_conserve_low_value_revival, _price_known_bounce_equips,
     _prefer_actual_premature_target, _complete_public_summon_lethal, _defer_equal_lp_megamorph,
-    _complete_public_position_lethal, _prefer_mask_recovery)
+    _complete_public_position_lethal, _prefer_mask_recovery,
+    _prefer_uncommitted_removal, _prefer_viable_attacker_to_speculative_set,
+    _verified_control_lethal, _validate_immediate_battle_prediction)
+from ai.chain_defense import TRACKED_TARGETS, coordinate
+from ai.early_defense import pending_removed, pronged_exchange
+from ai.predictive import initial, projected_battle
 from ai.early_defense import card_destruction_value
 from ai.kaiba_mixed import imperial_order_payment, OLD_IMPERIAL_ORDER, prefer_profitable_barrel_tribute
 from ai.decks.yugi_set1 import wall_revival_trade, wall_revival_rank, revive_rank
@@ -337,3 +342,95 @@ class BatchRegressionTests(unittest.TestCase):
         result=[scored(0,"grave_target",negate,score=1100)]
         _prefer_mask_recovery(v,result)
         self.assertEqual(result[0].score,1100)
+
+
+    def test_flip_removal_commitments_are_tracked_for_all_profiles(self):
+        bug=54652250
+        hane=7089711
+        self.assertIn(bug,TRACKED_TARGETS)
+        self.assertIn(hane,TRACKED_TARGETS)
+        v=view(opposing=(Monster(0,VORSE,True,True),Monster(1,VORSE,True,True)),
+               pending_defensive_links=((bug,((True,0),)),))
+        self.assertTrue(pending_removed(v,v.opposing[0]))
+        self.assertFalse(pending_removed(v,v.opposing[1]))
+
+    def test_no_pronged_or_ring_on_already_covered_single_monster(self):
+        bug=Card(54652250,450,600,2)
+        skull=Card(70781052,2500,1200,6)
+        mask=Card(28933734,900,400,2)
+        pronged=Card(83887306,0,0,0)
+        ring=Card(511000824,0,0,0)
+        v=view(own=(Monster(0,bug,True,True),Monster(1,mask,False,False)),
+               opposing=(Monster(0,skull,True,True),),life=3500,opposing_life=7200,
+               pending_defensive_links=((bug.code,((True,0),)),(ring.code,((True,0),))),
+               card_types=TYPES+((bug.code,0x200021),(mask.code,0x200021),
+                   (skull.code,17),(pronged.code,4),(ring.code,4)))
+        self.assertFalse(pronged_exchange(v))
+        result=[scored(0,"chain",pronged,score=100000),scored(1,"pass_chain")]
+        self.assertLess(coordinate(v,result)[0][0],0)
+
+    def test_ring_target_distinguishes_identical_copies(self):
+        ring=511000824
+        v=view(effect_code=ring,life=8000,opposing_life=7200,
+               opposing=(Monster(0,VORSE,True,True),Monster(1,VORSE,True,True)),
+               pending_defensive_links=((54652250,((True,0),)),(ring,())))
+        result=[ScoredChoice(Choice(i,"effect_target",VORSE,slot=i,
+                    target_zone=4,opposing_target=True),{"base":1010.19}) for i in (0,1)]
+        _prefer_uncommitted_removal(v,result)
+        self.assertGreater(result[1].score,result[0].score)
+
+    def test_winning_ring_keeps_priority_even_on_committed_target(self):
+        ring=511000824
+        v=view(effect_code=ring,life=8000,opposing_life=1800,
+               opposing=(Monster(0,VORSE,True,True),Monster(1,WALL,True,True)),
+               pending_defensive_links=((7089711,((True,0),)),(ring,())))
+        result=[ScoredChoice(Choice(i,"effect_target",card,slot=i,
+                    target_zone=4,opposing_target=True),{"base":score})
+                for i,card,score in ((0,VORSE,20010.19),(1,WALL,1010.1))]
+        _prefer_uncommitted_removal(v,result)
+        self.assertGreater(result[0].score,result[1].score)
+
+    def test_raigeki_doomed_materials_still_available(self):
+        skull=Card(70781052,2500,1200,6)
+        v=view(own=(Monster(0,WALL,True,True),Monster(1,WITCH,True,True)),
+               opposing=(Monster(0,skull,True,True),),opponent_turn=True,
+               chain_code=12580477,chain_is_own=False,
+               chain_sources=((True,8,0,12580477),),pending_defensive_links=())
+        self.assertTrue(pronged_exchange(v))
+
+    def test_vorse_attack_development_beats_speculative_set(self):
+        bug=Card(54652250,450,600,2)
+        v=view(own=(Monster(0,bug,False,False),),
+               opposing=(Monster(0,bug,True,True),Monster(1,None,False,False)),
+               hand=(VORSE,Card(REBORN,0,0,0)),normal_available=True,battle_available=True,
+               life=8000,opposing_life=7500,turn=6)
+        result=[scored(0,"normal_summon",VORSE,score=122.05),
+                ScoredChoice(Choice(1,"set_monster",VORSE),
+                            {"base":63.68,"prepare_superior_battle":303.73})]
+        _prefer_viable_attacker_to_speculative_set(v,result)
+        self.assertGreater(result[0].score,result[1].score)
+
+    def test_unexecutable_morph_line_and_verified_snatch_win(self):
+        jinn=Card(97590747,1800,1000,4)
+        rat=Card(549481,500,2000,4)
+        ox=Card(5053103,3400,1000,4)
+        snatch=Card(45986603,0,0,0)
+        v=view(own=(Monster(0,replace(jinn,attack=900),True,True),
+                    Monster(1,jinn,True,True),Monster(2,WITCH,True,True),
+                    Monster(4,GIANT,True,True)),
+               opposing=(Monster(0,rat,True,False),Monster(1,ox,True,True)),
+               hand=(snatch,),life=5300,opposing_life=2200,turn=18,
+               battle_available=True,equip_links=((False,False,0,22046459),
+                                                   (True,True,1,22046459)),
+               original_attacks=((jinn.code,1800),(ox.code,1700)),
+               own_backrow=(22046459,),opposing_backrow=(22046459,),
+               card_types=TYPES+((jinn.code,17),(rat.code,17),(ox.code,17),
+                                 (22046459,262146),(snatch.code,262146)))
+        self.assertGreater(projected_battle(initial(v)).enemy_life,0)
+        result=[ScoredChoice(Choice(0,"battle_phase"),{"predicted_lethal":1010000}),
+                scored(1,"activate",snatch,score=984),scored(2,"end_phase")]
+        plans={}
+        _validate_immediate_battle_prediction(v,result)
+        _verified_control_lethal(v,result,plans)
+        self.assertEqual(max(result,key=lambda x:x.score).choice.index,1)
+        self.assertEqual(plans[1]["slot"],1)
