@@ -42,6 +42,87 @@ def _reorder(result, indices, key, reason):
             result[right]=_with_score(result[right],result[left].score-0.0001,reason)
 
 
+
+def _conserve_low_value_revival(v,result):
+    """Do not spend a premium revival merely to add a weak body to a safe board.
+
+    The native target policy remains highest ATK for Monster Reborn. Check
+    the same strongest candidates rather than a hypothetical weaker target.
+    A concrete battle, defensive, tribute or fusion payoff still qualifies.
+    """
+    from ai.predictive import MONSTER_REBORN
+    from ai.decks.yugi_set1 import revive_rank
+    from ai.early_rules import grave_monsters
+    premature=70828912
+    if (v.opponent_turn or v.battle_active or v.opposing
+            or not any(m.card and m.face_up and m.in_attack and not m.cannot_attack
+                       and m.card.attack>=1500 for m in v.own)):
+        return
+    if not any(x.choice.action in ("end_phase","battle_phase","main_phase_2") for x in result):
+        return
+    # The conservative veto applies to the low-value body case, not to
+    # powerful attackers or a special-summon-only monster whose eligibility
+    # cannot be reconstructed from public Graveyard data.
+    types=dict(v.card_types)
+    for i,item in enumerate(result):
+        c=item.choice
+        code=c.card.code if c.card else c.source_code
+        if c.action!="activate" or code not in MONSTER_REBORN|{premature} or item.score<=0:
+            continue
+        pool=tuple(t for t in grave_monsters(v) if code!=premature or t in v.own_grave)
+        if not pool:
+            continue
+        public=v.own_grave if code==premature else v.own_grave+v.opposing_grave
+        if any(types.get(t.code,0)&1 and t not in pool for t in public):
+            continue
+        strongest=max(t.attack for t in pool)
+        if strongest>=1500:
+            continue
+        candidates=tuple(t for t in pool if t.attack==strongest) if code in MONSTER_REBORN else pool
+        # A low-ATK monster with a real effect, such as a repeatable removal
+        # monster, is not interchangeable with an ordinary wall.
+        if any(types.get(t.code,0)&0x20 for t in candidates):
+            continue
+        paid=replace(v,life=v.life-800) if code==premature else v
+        if max((revive_rank(t,paid) for t in candidates),default=-1)<=0:
+            result[i]=_with_score(item,-10000,"conserve_premium_revival_without_payoff")
+
+
+def _price_known_bounce_equips(v,result):
+    """Price the loss of attached cards when attacking a public live Wall."""
+    from ai.early_rules import WALL_OF_ILLUSION
+    from ai.predictive import possible_targets
+    if v.opponent_turn or not v.battle_active or from_view(v).monster_negated:
+        return
+    if not v.opposing:
+        return
+    def live_wall(m):
+        return bool(m is not None and m.face_up and m.card
+                    and m.card.code==WALL_OF_ILLUSION and not m.disabled)
+    for i,item in enumerate(result):
+        c=item.choice
+        if c.action not in ("attack","attack_target"):
+            continue
+        attacker=(v.attacking if c.action=="attack_target" else
+                  next((m for m in v.own if m.slot==c.slot),None))
+        if not attacker or not attacker.card:
+            continue
+        equips=[code for source,enemy,slot,code in v.equip_links
+                if not source and not enemy and slot==attacker.slot]
+        if not equips:
+            continue
+        targets=(tuple(m for m in v.opposing if m.slot==c.slot) if c.action=="attack_target"
+                 else possible_targets(attacker,v.opposing))
+        if c.action=="attack" and c.direct:
+            continue
+        if not targets or not all(live_wall(m) for m in targets):
+            continue
+        # Immediate lethal and high-value multi-attack sequences retain
+        # priority; a modest positive battle score must pay for lost cards.
+        cost=sum(80 if code==70828912 else 50 for code in equips)
+        result[i]=_with_score(item,item.score-cost,"price_equips_lost_to_known_bounce")
+
+
 def _prefer_strongest_reborn(v,result):
     """Fixed Monster Reborn policy over the native legal Graveyard targets.
 
@@ -994,5 +1075,7 @@ def apply_shared_preferences(v,ranked,profile=None,plan_intents=None):
     from ai.chain_defense import coordinate
     for i,(score,reason) in coordinate(v,result).items():
         result[i]=_with_score(result[i],score,reason)
+    _conserve_low_value_revival(v,result)
+    _price_known_bounce_equips(v,result)
     _prefer_strongest_reborn(v,result)
     return result
