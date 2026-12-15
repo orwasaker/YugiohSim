@@ -147,22 +147,44 @@ def _complete_public_summon_lethal(v,result):
                                   "complete_public_lethal_normal_summon")
 
 
-def _defer_equal_lp_megamorph(v,result):
-    """Pay actual costs first, then re-evaluate Megamorph at unequal LP.
+def _defer_equal_lp_megamorph(v,result,plan_intents=None):
+    """Do not spend Megamorph before a speculative future LP payment.
 
-    Keep the already established deliberate combat/LP-change exceptions
-    when supported by a current legal attack, rather than a future spell.
+    Permit the intentional combat LP-change exception if the public
+    battle rollout already improves with the equip, without other spells.
     """
     if v.life!=v.opposing_life or v.opponent_turn or v.battle_active:
         return
+    from ai.predictive import initial, projected_battle, equip_transition, battle_restricted
     for i,item in enumerate(result):
         c=item.choice
         if c.action!="activate" or (c.card.code if c.card else c.source_code)!=22046459 or item.score<=0:
             continue
-        # A confirmed battle sequence may need Megamorph before an LP
-        # change during combat. A future revival/payment is not that case.
-        if any(x.choice.action=="activate" and (x.choice.card.code if x.choice.card else x.choice.source_code)
-               in (70828912,17375316,44763025,87910978) for x in result):
+        if not any(x.choice.action=="activate" and (x.choice.card.code if x.choice.card else x.choice.source_code)
+                   in (70828912,17375316,44763025,87910978) for x in result):
+            continue
+        # Check the actual planned target when it is available; unknown
+        # opposing monsters cannot establish a definite LP-change combo.
+        supported=False
+        if v.battle_available and not v.main_phase_2 and all(m.card and m.face_up for m in v.opposing):
+            state=initial(v)
+            if not battle_restricted(state):
+                before=projected_battle(state,rule_trades=True)
+                intent=(plan_intents or {}).get(c.index,{})
+                for enemy,row in ((False,v.own),(True,v.opposing)):
+                    for m in row:
+                        if not m.card or not m.face_up or m.effect_target_restricted:
+                            continue
+                        if intent.get("role")=="equip" and (intent.get("slot")!=m.slot or bool(intent.get("opposing"))!=enemy):
+                            continue
+                        after=projected_battle(equip_transition(state,22046459,m,enemy),rule_trades=True)
+                        if after.life>0 and (after.enemy_life<=0<before.enemy_life or
+                            after.life>=before.life and (before.enemy_life-after.enemy_life>=1000
+                                or len(after.opp)<len(before.opp)) and len(after.own)>=len(before.own)):
+                            supported=True
+                            break
+                    if supported:break
+        if not supported:
             result[i]=_with_score(item,-10000,"defer_megamorph_until_lp_cost_resolves")
 
 
@@ -1158,7 +1180,7 @@ def apply_shared_preferences(v,ranked,profile=None,plan_intents=None):
     _conserve_low_value_revival(v,result,plan_intents)
     _prefer_actual_premature_target(v,result)
     _complete_public_summon_lethal(v,result)
-    _defer_equal_lp_megamorph(v,result)
+    _defer_equal_lp_megamorph(v,result,plan_intents)
     _price_known_bounce_equips(v,result)
     _prefer_strongest_reborn(v,result)
     return result
