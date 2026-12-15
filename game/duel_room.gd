@@ -192,10 +192,11 @@ var hovered_location: Array = []
 var hovered_choice := 0
 var automatic_placement := true
 var classic_field_spells := true
-var house_rules := {"draw_two": false, "normal_two": false, "grave_tribute": false, "generic": false}
+var house_rules := {"draw_two": false, "normal_two": false, "grave_tribute": false, "generic": false, "stat_fusion": false}
 var grave_tribute_list: DuelDeckList
 var house_rule_buttons: Dictionary = {}
 var outside_card_button: Button
+var card_picker_button: Button
 var outside_card_speed := 1.0
 var house_rules_changed := false
 var attack_ready := {}
@@ -333,7 +334,7 @@ func _ready() -> void:
 	ai_log_button = button_item(control_buttons, "AI Log", show_ai_log)
 	ai_log_button.process_mode = Node.PROCESS_MODE_ALWAYS
 	ai_log_button.hide()
-	var rule_labels := {"draw_two": "Draw 2", "normal_two": "N2", "grave_tribute": "Tribute using GY", "generic": "Generic Yu-Gi-Oh"}
+	var rule_labels := {"draw_two": "Draw 2", "normal_two": "N2", "grave_tribute": "Tribute using GY", "generic": "Generic Yu-Gi-Oh", "stat_fusion": "Stat Fusion"}
 	for rule in house_rules:
 		var toggle := button_item(control_buttons, rule_labels[rule], request_house_rule_toggle.bind(rule))
 		toggle.toggle_mode = true
@@ -344,6 +345,10 @@ func _ready() -> void:
 	outside_card_button.tooltip_text = "Add a random Spell or Trap from outside the duel."
 	outside_card_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	outside_card_button.hide()
+	card_picker_button = button_item(control_buttons, "Add Card", request_card_picker)
+	card_picker_button.tooltip_text = "Search all installed cards and add one from outside the duel."
+	card_picker_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	card_picker_button.hide()
 	get_tree().process_frame.connect(inspect_while_paused)
 	for button in [back_button, options_button, debug_button, chain_button, pause_button, ai_log_button]:
 		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -621,6 +626,63 @@ func apply_debug_state(message: Dictionary) -> void:
 		schedule_duel_step()
 
 
+func request_card_picker() -> void:
+	if not find_action("add_random_spell_trap").is_empty():
+		send({"command": "outside_catalog"})
+
+
+func open_card_picker(cards: Array) -> void:
+	var dialog := Window.new()
+	dialog.title = "Add Card from Outside the Duel"
+	dialog.transient = true
+	dialog.exclusive = true
+	dialog.min_size = Vector2i(530, 420)
+	add_child(dialog)
+	dialog.close_requested.connect(dialog.queue_free)
+	var margin := MarginContainer.new()
+	dialog.add_child(margin)
+	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	padding(margin, 12, 12)
+	var content := column(margin, 8)
+	var search := LineEdit.new()
+	search.placeholder_text = "Type a card name..."
+	content.add_child(search)
+	var results := ItemList.new()
+	results.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	content.add_child(results)
+	var status := label_item(content, "", 13, IVORY)
+	var confirm := Button.new()
+	confirm.text = "Add selected card"
+	confirm.disabled = true
+	content.add_child(confirm)
+	var refresh := func(query: String):
+		results.clear()
+		confirm.disabled = true
+		var needle := query.strip_edges().to_lower()
+		var matches := 0
+		for card in cards:
+			if needle.is_empty() or str(card.name).to_lower().contains(needle):
+				matches += 1
+				if results.item_count < 250:
+					var index := results.add_item(str(card.name) + ("  [Extra Deck]" if card.extra else ""))
+					results.set_item_metadata(index, int(card.id))
+		status.text = "%d matches%s" % [matches, " — showing first 250; refine search" if matches > 250 else ""]
+	var choose := func(index: int):
+		var code := int(results.get_item_metadata(index))
+		dialog.queue_free()
+		send({"command": "add_outside_card", "code": code})
+	search.text_changed.connect(refresh)
+	results.item_selected.connect(func(_index: int): confirm.disabled = false)
+	results.item_activated.connect(choose)
+	confirm.pressed.connect(func():
+		var selection := results.get_selected_items()
+		if not selection.is_empty():
+			choose.call(selection[0]))
+	refresh.call("")
+	dialog.popup_centered(Vector2i(600, 540))
+	search.grab_focus()
+
+
 func request_outside_card() -> void:
 	var choice := find_action("add_random_spell_trap")
 	if not choice.is_empty():
@@ -707,6 +769,10 @@ func send(request: Dictionary, keep_deck_list := false) -> void:
 
 
 func receive(message: Dictionary) -> void:
+	if message.get("type") == "outside_catalog":
+		pending = false
+		open_card_picker(message.cards)
+		return
 	if message.get("type") == "construction_page":
 		if is_instance_valid(construction) and construction.is_inside_tree() and not construction.is_queued_for_deletion():
 			construction.receive_page(message)
@@ -4253,6 +4319,8 @@ func render_duel() -> void:
 	refresh_house_rule_buttons()
 	outside_card_button.show()
 	outside_card_button.disabled = find_action("add_random_spell_trap").is_empty()
+	card_picker_button.show()
+	card_picker_button.disabled = outside_card_button.disabled
 	duel_details.reparent(board_surface, false)
 	anchor_to_field(duel_details, Rect2(90, 12, 390, 46))
 	add_phase_sidebar(inspector.surface)
@@ -4287,7 +4355,7 @@ func add_opposing_hand_card(index: int, reflow_existing := true, card = null) ->
 func dock_duel_controls(field_column: Control) -> void:
 	control_buttons.reparent(field_column, false)
 	control_buttons.columns = 1
-	for button in [back_button, options_button, debug_button, chain_button, pause_button, ai_log_button, outside_card_button] + house_rule_buttons.values():
+	for button in [back_button, options_button, debug_button, chain_button, pause_button, ai_log_button, outside_card_button, card_picker_button] + house_rule_buttons.values():
 		style_button(button, false, true)
 	for slot in reserved_button_slots:
 		slot.custom_minimum_size.x = 0.0
@@ -4295,7 +4363,7 @@ func dock_duel_controls(field_column: Control) -> void:
 		var edge := field_column.size.x * FIELD_WIDTH_RATIO
 		var width := maxf(1.0, field_column.size.x - edge - DUEL_DOCK_MARGIN * 2.0)
 		control_buttons.position = Vector2(edge + DUEL_DOCK_MARGIN, 12.0)
-		for button: Button in [back_button, options_button, debug_button, chain_button, pause_button, ai_log_button, outside_card_button] + house_rule_buttons.values():
+		for button: Button in [back_button, options_button, debug_button, chain_button, pause_button, ai_log_button, outside_card_button, card_picker_button] + house_rule_buttons.values():
 			var label: String = button.text.replace("\n", " ")
 			if button == chain_button:
 				label = "Chain: Normal"
@@ -6199,6 +6267,7 @@ func reset_body(preserve_tribute_markers := false, preserve_pile_list := false) 
 	pause_button.hide()
 	ai_log_button.hide()
 	outside_card_button.hide()
+	card_picker_button.hide()
 	for button in house_rule_buttons.values():
 		button.hide()
 	if control_buttons.get_parent() != menu_row:
