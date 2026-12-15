@@ -5536,6 +5536,10 @@ func update_actions() -> void:
 			var control := button_item(decision_row, str(ACTIONS[action]), act.bind(choice), true)
 			ui_buttons["choice:%d" % int(choice.id)] = control
 		elif same_location(choice.location, selected_location):
+			# Cursor-based actions must never produce a second floating button,
+			# including when a house-rule refresh makes a selected card legal.
+			if card_offers(choice.location).any(func(offer): return offer.id == choice.id):
+				continue
 			card_choices.append(choice)
 	refresh_duel_prompt_controls()
 	if card_choices.is_empty():
