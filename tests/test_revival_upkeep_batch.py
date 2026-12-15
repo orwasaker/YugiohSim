@@ -10,8 +10,8 @@ from ai.shared_decisions import (_conserve_low_value_revival, _price_known_bounc
     _verified_control_lethal, _validate_immediate_battle_prediction,
     _preserve_defensive_normal_monsters, _prefer_soul_exchange_to_wasteful_placement,
     _conserve_single_target_raigeki, _conserve_boosts_against_live_wall,
-    _prefer_ready_removal_before_boost)
-from ai.kaiba_blueeyes import negate_counter_worth
+    _prefer_ready_removal_before_boost, _enforce_equip_context, _preserve_tribute_resources)
+from ai.kaiba_blueeyes import negate_counter_worth, mega_rank
 from ai.decks.early_era import preparation_priority
 from ai.chain_defense import TRACKED_TARGETS, coordinate
 from ai.early_defense import pending_removed, pronged_exchange
@@ -623,3 +623,103 @@ class BatchRegressionTests(unittest.TestCase):
                 scored(1,"reposition",bug,slot=1,score=55)]
         _prefer_ready_removal_before_boost(v,result)
         self.assertGreater(result[1].score,result[0].score)
+
+
+    def test_save_raigeki_after_establishing_defense(self):
+        jinn=Card(97590747,1800,1000,4)
+        rat=Card(549481,500,2000,4)
+        raigeki=Card(12580477,0,0,0)
+        for defender,enemy in ((WALL,jinn),(rat,VORSE)):
+            v=view(own=(Monster(0,defender,False,False),),
+                   opposing=(Monster(0,enemy,True,True),),
+                   hand=(raigeki,),life=8000,opposing_life=8000,
+                   normal_available=False,battle_available=True,
+                   card_types=TYPES+((rat.code,17),(jinn.code,17),(raigeki.code,2)))
+            result=[scored(0,"activate",raigeki,score=113.47),
+                    scored(1,"end_phase")]
+            _conserve_single_target_raigeki(v,result)
+            self.assertLess(result[0].score,0)
+
+    def test_ready_bug_destroys_lone_unknown_set_before_raigeki(self):
+        bug=Card(54652250,450,600,2)
+        skull=Card(70781052,2500,1200,6)
+        raigeki=Card(12580477,0,0,0)
+        v=view(own=(Monster(0,bug,False,False),Monster(2,skull,True,True)),
+               opposing=(Monster(0,None,False,False),),
+               hand=(raigeki,),life=7000,opposing_life=6000,battle_available=True,
+               card_types=TYPES+((bug.code,0x200021),(skull.code,17),(raigeki.code,2)))
+        result=[scored(0,"activate",raigeki,score=369.56),
+                scored(1,"reposition",bug,slot=0,score=55)]
+        _prefer_ready_removal_before_boost(v,result)
+        self.assertGreater(result[1].score,result[0].score)
+
+    def test_megamorph_cannot_weaken_defense_position_wall(self):
+        mega=Card(22046459,0,0,0)
+        v=view(own=(Monster(1,HORSE,True,True),Monster(2,GIANT,False,False)),
+               opposing=(Monster(0,WALL,True,False),),
+               hand=(mega,),life=3850,opposing_life=600,main_phase_2=True,
+               battle_available=False,card_types=TYPES+((mega.code,262146),))
+        self.assertLess(mega_rank(v.opposing[0],v,True),0)
+        self.assertNotIn(("activate",mega.code),
+                         [key for key,child in transitions(initial(v),dict(v.card_types))
+                          if any(enemy and slot==0 and code==mega.code for _,enemy,slot,code in child.equips)])
+        result=[scored(0,"activate",mega,score=730),scored(1,"end_phase")]
+        _enforce_equip_context(v,result)
+        self.assertLess(result[0].score,0)
+
+    def test_no_premature_mp2_equip_against_harmless_wall(self):
+        mega=Card(22046459,0,0,0)
+        axe=Card(40619825,0,0,0)
+        dragon=Card(87564352,1500,800,4)
+        v=view(own=(Monster(0,dragon,True,True),),
+               opposing=(Monster(0,WALL,True,False),),
+               hand=(mega,axe),life=6500,opposing_life=8000,
+               main_phase_2=True,battle_available=False,
+               card_types=TYPES+((dragon.code,17),(mega.code,262146),(axe.code,262146)))
+        result=[scored(0,"activate",mega,score=750),scored(1,"activate",axe,score=650),
+                scored(2,"end_phase")]
+        _enforce_equip_context(v,result)
+        self.assertLess(result[0].score,0)
+        self.assertLess(result[1].score,0)
+
+    def test_useful_megamorph_not_automatically_demoted_below_defensive_tribute(self):
+        mega=Card(22046459,0,0,0)
+        dragon=Card(87564352,1500,800,4)
+        labyrinth=Card(67284908,0,3000,5)
+        v=view(own=(Monster(0,HORSE,True,True),),
+               opposing=(Monster(0,dragon,True,True),),
+               hand=(mega,labyrinth),life=6500,opposing_life=7650,
+               normal_available=True,battle_available=True,
+               card_types=TYPES+((dragon.code,17),(mega.code,262146),(labyrinth.code,17)))
+        result=[scored(0,"activate",mega,score=786),
+                scored(1,"set_monster",labyrinth,score=26.67),
+                scored(2,"battle_phase",score=-.5),scored(3,"end_phase")]
+        _preserve_tribute_resources(v,result)
+        self.assertGreater(result[0].score,result[1].score)
+        # A truly higher-valued defensive tribute remains a candidate.
+        result=[scored(0,"activate",mega,score=786),
+                scored(1,"set_monster",labyrinth,score=900),
+                scored(2,"end_phase")]
+        _preserve_tribute_resources(v,result)
+        self.assertGreater(result[1].score,result[0].score)
+
+    def test_ancient_lamp_not_revived_as_unnecessary_defensive_body(self):
+        lamp=Card(54912977,900,1400,3)
+        jar=Card(34124316,900,900,3)
+        v=view(own=(Monster(0,HORSE,True,True),),
+               opposing=(Monster(0,None,False,False),Monster(1,None,False,False)),
+               hand=(Card(REBORN,0,0,0),),own_grave=(jar,),opposing_grave=(lamp,),
+               life=8000,opposing_life=8000,normal_available=False,battle_available=True,
+               card_types=TYPES+((lamp.code,33),(jar.code,0x200021)))
+        self.assertLessEqual(revive_rank(lamp,v),0)
+        result=[scored(0,"activate",Card(REBORN,0,0,0),score=32.82),
+                scored(1,"battle_phase",score=19.89),scored(2,"end_phase")]
+        _conserve_low_value_revival(v,result,{0:{"role":"revive","code":lamp.code,"attack":False}})
+        self.assertLess(result[0].score,0)
+
+    def test_ancient_lamp_revival_with_la_jinn_is_still_valid(self):
+        lamp=Card(54912977,900,1400,3)
+        jinn=Card(97590747,1800,1000,4)
+        v=view(hand=(jinn,),normal_available=False,battle_available=True,
+               card_types=TYPES+((lamp.code,33),(jinn.code,17)))
+        self.assertGreater(revive_rank(lamp,v),0)
