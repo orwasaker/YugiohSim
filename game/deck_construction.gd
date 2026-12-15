@@ -7,6 +7,7 @@ signal page_requested(request: Dictionary)
 
 const Inspector = preload("res://duel_inspector.gd")
 const Art = preload("res://duel_art.gd")
+const CardImageFetcher = preload("res://card_image_fetcher.gd")
 const BASE := Vector2(800, 600)
 const TYPE_XYZ := 0x800000
 const TYPE_LINK := 0x4000000
@@ -490,18 +491,19 @@ func face_texture(card: Dictionary) -> Texture2D:
 func thumbnail(card: Dictionary) -> Texture2D:
 	var code := int(card.id)
 	if not thumb_cache.has(code):
+		var texture: Texture2D
 		var path := str(card.image)
-		var tex := back
-		if code == 70781052:
-			tex = face_texture(card)
-		elif not path.is_empty():
-			var pixels := Image.load_from_file(path)
-			if pixels and not pixels.is_empty():
-				pixels.resize(66,98,Image.INTERPOLATE_BILINEAR)
-				tex = ImageTexture.create_from_image(pixels)
+		var pixels := Image.load_from_file(path) if not path.is_empty() and code != 70781052 else null
+		if pixels != null and not pixels.is_empty() and (
+				CardImageFetcher.is_hd(pixels.get_size()) or card.get("artwork_selected", false)):
+			pixels.resize(66, 98, Image.INTERPOLATE_BILINEAR)
+			texture = ImageTexture.create_from_image(pixels)
+		else:
+			# Share the live texture so a sharper download also updates the visible thumbnail.
+			texture = face_for.call(card)
 		if thumb_cache.size() >= 80:
 			thumb_cache.erase(thumb_cache.keys()[0])
-		thumb_cache[code] = tex
+		thumb_cache[code] = texture if texture != null else back
 	return thumb_cache[code]
 
 func stat(value: int) -> String:

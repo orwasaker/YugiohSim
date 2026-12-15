@@ -12,6 +12,7 @@ from .card_artwork import ArtworkLibrary
 DEFAULT_INSTALL = Path(r"C:\Games\ProjectIgnis")
 UPDATE_PATH = Path("repositories/delta-bagooska")
 TCG_PICTURES = Path(__file__).resolve().parent.parent / ".reference" / "tcg_cards"
+IMPORTED_PICTURES = TCG_PICTURES.parent.parent / "card_images"
 IMPERIAL_ORDER = 61740673
 PRE_ERRATA_IMPERIAL_ORDER = 511002996
 IMPERIAL_ORDER_PRINTS = frozenset((IMPERIAL_ORDER, PRE_ERRATA_IMPERIAL_ORDER))
@@ -97,7 +98,8 @@ class Resources:
             if code in self.cards:
                 self.cards[code] = replace(self.cards[code], name="Ring of Destruction")
 
-        self.artwork = ArtworkLibrary(self.cards, TCG_PICTURES, self.install / "pics", TCG_ARTWORK_CODES)
+        self.artwork = ArtworkLibrary(self.cards, TCG_PICTURES, self.install / "pics", TCG_ARTWORK_CODES,
+                                      imported=IMPORTED_PICTURES)
 
         # Repository updates take priority over bundled scripts. Archive and
         # user expansion scripts can be added once custom-card precedence is defined.
@@ -137,6 +139,9 @@ class Resources:
         return self.default_card_image(code)
 
     def default_card_image(self, code):
+        imported = self.artwork.imported_path(code)
+        if imported is not None:
+            return str(imported)
         if code == 74677422:
             original = TCG_PICTURES / "red_eyes_original.png"
             if original.is_file():

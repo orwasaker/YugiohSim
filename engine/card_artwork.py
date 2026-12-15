@@ -10,9 +10,12 @@ PREFERENCES = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "YugiohSi
 
 
 class ArtworkLibrary:
-    def __init__(self, cards, reference, installed, artwork_codes=None, preferences=None):
+    def __init__(self, cards, reference, installed, artwork_codes=None, preferences=None, *, imported=None):
         self.cards = cards
         self.roots = (Path(reference), Path(installed))
+        if imported is not None:
+            # Keep source IDs 0 and 1 stable for existing artwork preferences.
+            self.roots += (Path(imported),)
         self.preferences_path = Path(preferences) if preferences is not None else PREFERENCES
         self.artwork_codes = dict(artwork_codes or {})
         self.groups = defaultdict(list)
@@ -66,8 +69,8 @@ class ArtworkLibrary:
             for name in sorted(available):
                 path = self._file(source, name)
                 if path is not None:
-                    result.append({"id": f"{source}:{name}", "image": str(path),
-                                   "label": f"{'Local reference' if source == 0 else 'EDOPro'} — {name}"})
+                    label = ("Local reference", "EDOPro", "HD import")[source]
+                    result.append({"id": f"{source}:{name}", "image": str(path), "label": f"{label} — {name}"})
         return result
 
     def _variants(self, key, indexes=None):
@@ -90,12 +93,22 @@ class ArtworkLibrary:
     def selected_path(self, code):
         key = self.keys.get(code)
         selected = self.preferences.get(key, "")
-        if not selected or ":" not in selected:
+        if ":" in selected:
+            source, name = selected.split(":", 1)
+            if source in ("0", "1", "2")[:len(self.roots)] and name in self._names(key):
+                path = self._file(int(source), name)
+                if path is not None:
+                    return path
+        return self.imported_path(code)
+
+    def imported_path(self, code):
+        if len(self.roots) < 3 or code not in self.cards:
             return None
-        source, name = selected.split(":", 1)
-        if source not in ("0", "1") or name not in self._names(key):
-            return None
-        return self._file(int(source), name)
+        for extension in EXTENSIONS:
+            path = self._file(2, f"{code}{extension}")
+            if path is not None:
+                return path
+        return None
 
     def entry(self, key, default_image, indexes=None):
         codes = self.groups.get(key)
@@ -104,10 +117,11 @@ class ArtworkLibrary:
         # Avoid hashing singleton images when building the catalog.
         candidates = self._candidates(key, indexes)
         special_default = 70781052 in codes  # Built-in original artwork composite.
-        if len(candidates) < 2 and not (special_default and candidates):
+        show_single = special_default or any(option["id"].startswith("2:") for option in candidates)
+        if not candidates or (len(candidates) < 2 and not show_single):
             return None
         variants = self._variants(key, indexes)
-        if len(variants) < 2 and not (special_default and variants):
+        if not variants or (len(variants) < 2 and not show_single):
             return None
         code = codes[0]
         selected = self.preferences.get(key, "")

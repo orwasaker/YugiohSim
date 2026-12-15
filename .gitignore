@@ -1,4 +1,5 @@
 .reference/
+card_images/
 .runtime/
 __pycache__/
 logs/

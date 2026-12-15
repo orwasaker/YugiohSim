@@ -91,6 +91,7 @@ var screen_margins: MarginContainer
 var menu_header: VBoxContainer
 var deck_view_id := ""
 const DeckConstruction = preload("res://deck_construction.gd")
+const CardImageFetcher = preload("res://card_image_fetcher.gd")
 var construction: DeckConstruction
 var menu_row: HBoxContainer
 var screen_frame: VBoxContainer
@@ -165,6 +166,7 @@ var sent_at := 0
 var frame_number := 0
 var notice := ""
 var images := {}
+var card_image_fetcher := CardImageFetcher.new()
 var card_back: Texture2D
 var duel_cursor := DuelCursor.new()
 var active_badge := ""
@@ -248,6 +250,9 @@ var smoke_mode := false
 
 func _ready() -> void:
 	smoke_mode = "--smoke" in OS.get_cmdline_user_args()
+	add_child(card_image_fetcher)
+	if smoke_mode:
+		card_image_fetcher.online = false
 	if smoke_mode:
 		AudioServer.set_bus_mute(0, true)
 	if not smoke_mode:
@@ -3882,7 +3887,6 @@ func show_artwork_menu() -> void:
 	padding(margin, 14, 14)
 	var content := column(margin, 10)
 	title(content, "Choose card artwork", 24)
-	label_item(content, "Locally available illustrations. Your choice applies to every deck.", 14, MUTED)
 	var split := row(content, 14)
 	split.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	var left := column(split, 8)
@@ -3916,11 +3920,21 @@ func show_artwork_menu() -> void:
 	artwork_save.disabled = true
 	artwork_status = label_item(content, "Finding available artwork...", 14, IVORY)
 	artwork_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	button_item(content, "Close", func(): dialog.close_requested.emit())
+	var footer := row(content, 8)
+	button_item(footer, "Open HD Image Folder", open_hd_image_folder)
+	button_item(footer, "Close", func(): dialog.close_requested.emit())
 	artwork_entries.clear()
 	artwork_current = -1
 	dialog.popup_centered(Vector2i(790, 650))
 	send({"command": "artwork_catalog"})
+
+
+func open_hd_image_folder() -> void:
+	var folder := ProjectSettings.globalize_path("res://").trim_suffix("/").get_base_dir().path_join("card_images")
+	if DirAccess.make_dir_recursive_absolute(folder) != OK or OS.shell_open(folder) != OK:
+		artwork_status.text = "Could not open the HD image folder."
+		return
+	artwork_status.text = "Add full card images named by passcode, then reopen Card Artwork."
 
 
 func receive_artwork(message: Dictionary) -> void:
@@ -3960,7 +3974,7 @@ func filter_artwork_list() -> void:
 			keep = artwork_visible_entries.size()
 		artwork_visible_entries.append(index)
 		artwork_list.add_item(str(entry.name))
-	artwork_status.text = "%d cards with multiple locally available images" % artwork_visible_entries.size()
+	artwork_status.text = "%d matching cards" % artwork_visible_entries.size()
 	if artwork_visible_entries.is_empty():
 		artwork_current = -1
 		artwork_choices.clear()
@@ -3978,7 +3992,7 @@ func select_artwork_card(index: int) -> void:
 	artwork_current = artwork_visible_entries[index]
 	var entry: Dictionary = artwork_entries[artwork_current]
 	artwork_choices.clear()
-	artwork_choices.add_item("Default (existing artwork)")
+	artwork_choices.add_item("Automatic (prefer HD import)")
 	artwork_choices.set_item_metadata(0, {"id": "", "image": entry.default_image})
 	var selected := 0
 	for variant in entry.variants:
@@ -3997,7 +4011,7 @@ func preview_artwork() -> void:
 	var entry: Dictionary = artwork_entries[artwork_current]
 	var option: Dictionary = artwork_choices.get_item_metadata(artwork_choices.selected)
 	artwork_preview.texture = card_texture({"id": entry.code, "image": option.image,
-		"artwork_selected": not str(option.id).is_empty()})
+		"artwork_selected": not str(option.id).is_empty()}, false)
 	artwork_save.disabled = pending
 	artwork_status.text = "%s — %d available images%s" % [entry.name, entry.variants.size(),
 		" (currently saved)" if option.id == entry.selected else ""]
@@ -6301,9 +6315,15 @@ func texture_at(path: String) -> Texture2D:
 	return images.get(path, null)
 
 
-func card_texture(card: Dictionary) -> Texture2D:
-	var frame := texture_at(str(card.get("image", "")))
-	if int(card.id) != 70781052 or bool(card.get("artwork_selected", false)):
+func card_texture(card: Dictionary, fetch_upgrade := true) -> Texture2D:
+	var path := str(card.get("image", ""))
+	var frame := texture_at(path)
+	var code := int(card.id)
+	if bool(card.get("artwork_selected", false)):
+		return frame
+	if code != 70781052:
+		if fetch_upgrade and (path.is_empty() or path.get_file().get_basename() == str(code)):
+			return card_image_fetcher.artwork(code, frame, card_back)
 		return frame
 	const key := "summoned-skull-original"
 	if not images.has(key):

@@ -11,9 +11,10 @@ class ArtworkTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         root = Path(self.temp.name)
-        self.reference, self.installed = root / "reference", root / "installed"
+        self.reference, self.installed, self.imported = (root / name for name in ("reference", "installed", "imported"))
         self.reference.mkdir()
         self.installed.mkdir()
+        self.imported.mkdir()
         self.prefs = root / "prefs.json"
         self.cards = {100: SimpleNamespace(name="Example", type=17, alias=0),
                       101: SimpleNamespace(name="Example", type=17, alias=100),
@@ -24,7 +25,7 @@ class ArtworkTests(unittest.TestCase):
         (self.installed / "102.jpg").write_bytes(b"unrelated")
 
     def library(self):
-        return ArtworkLibrary(self.cards, self.reference, self.installed, preferences=self.prefs)
+        return ArtworkLibrary(self.cards, self.reference, self.installed, preferences=self.prefs, imported=self.imported)
 
     def test_group_variants_and_ignore_duplicates(self):
         gallery = self.library().catalog(lambda code: f"default-{code}")
@@ -54,3 +55,19 @@ class ArtworkTests(unittest.TestCase):
         library.select(key, "1:101.jpg")
         (self.installed / "101.jpg").unlink()
         self.assertIsNone(library.selected_path(100))
+
+    def test_import_loads_by_passcode_and_respects_saved_choices(self):
+        image = self.imported / "100.png"
+        image.write_bytes(b"import")
+        library = self.library()
+        entry = library.catalog(str)[0]
+        self.assertIn("2:100.png", [variant["id"] for variant in entry["variants"]])
+        self.assertEqual(library.selected_path(100), image)
+        self.assertIsNone(library.selected_path(101))
+        library.select(entry["key"], "1:101.jpg")
+        restored = self.library()
+        self.assertEqual(restored.selected_path(100), self.installed / "101.jpg")
+        restored.select(entry["key"], "")
+        self.assertEqual(self.library().selected_path(100), image)
+        image.unlink()
+        self.assertIsNone(self.library().selected_path(100))

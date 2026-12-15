@@ -139,7 +139,11 @@ The optional `beatdown` policy is the existing simple scorer, not an archived re
 
 ### Card Artwork
 
-From the main deck-selection menu, open **Card Artwork**, search for a card, preview its locally available images with Previous/Next or the dropdown, then select **Use this artwork**. The choice is saved for that card across all built-in and imported decks, regardless of alternate passcode. Select **Default (existing artwork)** to remove an override. The gallery discovers images from `.reference/tcg_cards` and the installed EDOPro `pics` directory, using the card database to group alternate printings and skipping byte-identical duplicates. Only locally available images are shown; no external downloads or claims about chronological artwork order are made. Gameplay card IDs, effects, and scripts are unchanged.
+When a card is viewed, the simulator checks for a locally cached full-size image. If the current image is missing or smaller than 600 × 850, it can fetch a larger image by passcode from [YGOPRODeck](https://ygoprodeck.com/api-guide/). Downloads run in the background and are stored in the simulator's user data. The local image stays visible while waiting, and custom artwork selections take precedence. Duel play works offline.
+
+To import full card scans, choose **Card Artwork → Open HD Image Folder** and copy your scans into `card_images` using the card passcode as the filename, for example `71398055.png`. Use lowercase `.jpg`, `.png`, `.webp`, or `.bmp`. The simulator uses these scans automatically for the matching passcode in the deck editor and duels. An explicit artwork choice takes precedence. Restart the simulator after replacing an already loaded image with a file of the same name.
+
+From the main deck-selection menu, open **Card Artwork**, search for a card, preview its locally available images with Previous/Next or the dropdown, then select **Use this artwork**. The choice is saved for that card across all built-in and imported decks, regardless of alternate passcode. Select **Automatic (prefer HD import)** to remove an explicit override. The gallery discovers scans in `card_images`, `.reference/tcg_cards`, and the installed EDOPro `pics` directory. It groups alternate printings by card and skips byte-identical images.
 
 ### Deck folders
 
