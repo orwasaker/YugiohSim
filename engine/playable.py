@@ -29,7 +29,7 @@ from .smoke_duel import (
     PLACE, SELECT_CARD, SELECT_POSITION, SELECT_UNSELECT, SELECT_SUM, SORT_CHAIN, YES_NO,
     action_response, decode_prompt, messages, sum_combinations,
 )
-from .resources import ANIME_MANGA_FLAG, IMPERIAL_ORDER_PRINTS, TYPE_FIELD
+from .resources import ANIME_MANGA_FLAG, IMPERIAL_ORDER_PRINTS, TYPE_FIELD, CUSTOM_CARD_CODE
 from .hand_presentation import HumanHandOrder
 from .stat_presentation import order_equip_stat_events
 from .yugi_deck import YUGI_DECK_ID, YUGI_DECKS
@@ -170,6 +170,7 @@ def construction_owned_codes(resources):
              for section in ("main", "extra", "side") for code in entry[section]}
     mains, extras, _ = make_decks(tuple(TRAINING_DECK_INFO), resources, Random(0))
     codes.update(code for deck in (*mains, *extras) for code in deck)
+    codes.add(CUSTOM_CARD_CODE)
     return codes
 
 
@@ -1867,7 +1868,7 @@ class PlayableDuel:
                 if self.is_ai(player):
                     from ai.ritual_policy import RITUAL, view_material_cost
                     def cost(group):
-                        if self.resolving_code in (RITUAL, 90002004):
+                        if self.resolving_code in (RITUAL, CUSTOM_CARD_CODE):
                             return sum(view_material_cost(view,self.state.cards.get(raw.candidate_codes[i]),
                                                          raw.targets[i][1],raw.targets[i][2]) for i in group)
                         return sum(hand_value(self.state.cards[raw.candidate_codes[i]], view)
@@ -2290,7 +2291,8 @@ class PlayableDuel:
     def yugi_choice(self, choice, raw, player, view):
         card = choice.card
         if raw.origin and raw.origin[0] == player and raw.label in ("activate", "chain", "set_spell_trap"):
-            if raw.origin[1] in (LOCATION_HAND, LOCATION_SZONE, LOCATION_MZONE):
+            if raw.origin[1] in (LOCATION_HAND, LOCATION_SZONE, LOCATION_MZONE) or (
+                    raw.code == CUSTOM_CARD_CODE and raw.origin[1] in (LOCATION_DECK, LOCATION_GRAVE)):
                 card = self.state.cards.get(raw.code, card)
         if raw.label.startswith("summon_"):
             card = self.state.cards.get(raw.code, card)
@@ -2466,9 +2468,9 @@ class PlayableDuel:
             # Do not expose the remaining hidden Deck contents.
             presented["card"] = self.decks_visible_card(action.code)
             presented["effect_text"] = ("Add this card to your hand by banishing 1 card from your hand."
-                if action.code == 90002004 and location[1] == LOCATION_DECK else
+                if action.code == CUSTOM_CARD_CODE and location[1] == LOCATION_DECK else
                 "Add this card to your hand by banishing 2 other cards from your GY."
-                if action.code == 90002004 else "")
+                if action.code == CUSTOM_CARD_CODE else "")
         if choice.action in ("fusion_target", "ritual_target") and choice.card is not None:
             presented["card"] = self.describe(choice.card)
         if choice.action in ("tribute_group", "discard_group", "effect_group", "hand_to_deck_group"):
