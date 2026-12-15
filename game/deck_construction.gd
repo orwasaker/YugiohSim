@@ -3,6 +3,7 @@ extends Control
 signal closed
 signal import_requested
 signal save_requested(deck_name: String, link: String)
+signal overwrite_requested(deck_id: String, link: String, stay_editor: bool)
 signal page_requested(request: Dictionary)
 
 const Inspector = preload("res://duel_inspector.gd")
@@ -141,6 +142,18 @@ func add_catalogue_controls(style: Callable) -> void:
 		button.pressed.connect(callback)
 		filter_dock.add_child(button)
 		filter_buttons.append(button)
+	var save := Button.new()
+	style.call(save)
+	save.text = "Save Changes"
+	save.disabled = not bool(deck.get("can_overwrite", false))
+	save.tooltip_text = "Update the original deck file." if not save.disabled else "Generated training deck: use Save As Copy."
+	save.pressed.connect(func(): overwrite_requested.emit(str(deck.id), ydke(), true))
+	filter_dock.add_child(save)
+	var copy := Button.new()
+	style.call(copy)
+	copy.text = "Save As Copy"
+	copy.pressed.connect(save_copy)
+	filter_dock.add_child(copy)
 	update_catalogue_controls()
 	fit()
 
@@ -547,7 +560,7 @@ func draw_row_icon(texture: Texture2D, origin: Vector2, width := 16) -> void:
 
 func draw_spell_trap_icons(flags: int, y: int) -> void:
 	draw_row_icon(icon_cell("icon_zokusei", 7 if flags & 2 else 8), Vector2(109,y))
-	var masks := [0x80, 0x80000, 0x40000, 0x20000, 0x10000, 0x100000]
+	var masks := [0x100000, 0x80000, 0x40000, 0x20000, 0x10000, 0x80]
 	for i in range(masks.size()):
 		if flags & masks[i]:
 			draw_row_icon(icon_cell("icon_mahouwana", i), Vector2(126,y))
@@ -924,25 +937,45 @@ func confirm_replacement(proceed: Callable) -> void:
 	prompt.canceled.connect(prompt.queue_free)
 	prompt.popup_centered()
 
+func save_copy() -> void:
+	var prompt := ConfirmationDialog.new()
+	prompt.title = "Save As Copy"
+	prompt.dialog_text = "Create a separate deck with these cards."
+	prompt.ok_button_text = "Save copy"
+	var entry := LineEdit.new()
+	entry.text = (str(deck.name)+" (edited)").left(64)
+	entry.max_length = 64
+	prompt.add_child(entry)
+	add_child(prompt)
+	prompt.confirmed.connect(func(): save_requested.emit(entry.text, ydke()); prompt.queue_free())
+	prompt.canceled.connect(prompt.queue_free)
+	prompt.popup_centered(Vector2i(430,150))
+
+
 func leave() -> void:
 	if not dirty:
 		closed.emit()
 		return
 	var prompt := ConfirmationDialog.new()
 	prompt.title = "Save edited deck"
-	var fields := VBoxContainer.new()
-	prompt.add_child(fields)
-	var caption := Label.new()
-	caption.text = "Save a copy to your deck library?"
-	fields.add_child(caption)
-	prompt.ok_button_text = "Save copy"
-	var entry := LineEdit.new()
-	entry.text = (str(deck.name)+" (edited)").left(64)
-	entry.max_length = 64
-	fields.add_child(entry)
-	prompt.add_button("Discard",true,"discard")
+	prompt.dialog_text = "Save your changes before leaving?"
+	var can_overwrite := bool(deck.get("can_overwrite", false))
+	prompt.ok_button_text = "Save Changes" if can_overwrite else "Save As Copy"
+	if can_overwrite:
+		prompt.add_button("Save As Copy", true, "copy")
+	prompt.add_button("Discard", true, "discard")
 	add_child(prompt)
-	prompt.custom_action.connect(func(_action): prompt.queue_free(); closed.emit())
-	prompt.confirmed.connect(func(): save_requested.emit(entry.text,ydke()); prompt.queue_free())
+	prompt.custom_action.connect(func(action):
+		prompt.queue_free()
+		if action == "copy":
+			save_copy()
+		elif action == "discard":
+			closed.emit())
+	prompt.confirmed.connect(func():
+		prompt.queue_free()
+		if can_overwrite:
+			overwrite_requested.emit(str(deck.id), ydke(), false)
+		else:
+			save_copy())
 	prompt.canceled.connect(prompt.queue_free)
-	prompt.popup_centered(Vector2i(430,150))
+	prompt.popup_centered(Vector2i(500,150))
