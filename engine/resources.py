@@ -20,6 +20,16 @@ RING_OF_DESTRUCTION = 83555666
 PRE_ERRATA_RING_OF_DESTRUCTION = 511000824
 RING_PRE_ERRATA_PRINTS = (PRE_ERRATA_RING_OF_DESTRUCTION, 511000825)
 TCG_ARTWORK_CODES = dict.fromkeys((RING_OF_DESTRUCTION, *RING_PRE_ERRATA_PRINTS), 83555667)
+CUSTOM_CARD_CODE = 90002004
+CUSTOM_CARD_ROOT = Path(__file__).with_name("custom_cards")
+CUSTOM_RITUAL_TEXT = (
+    "This card can be used to Ritual Summon any Ritual Monster. "
+    "Ritual Summon 1 Ritual Monster from your hand by sending monsters from your hand "
+    "or field to the GY and/or banishing monsters from your GY, whose total Levels equal "
+    "or exceed the Level of the Ritual Monster you Ritual Summon. "
+    "If this card is in your Deck: You can banish 1 card from your hand; add this card to your hand. "
+    "If this card is in your GY: You can banish 2 other cards from your GY; add this card to your hand."
+)
 TYPE_NORMAL = 0x10
 ANIME_MANGA_FLAG = 0x4
 TYPE_PENDULUM = 0x1000000
@@ -99,12 +109,22 @@ class Resources:
             if code in self.cards:
                 self.cards[code] = replace(self.cards[code], name="Ring of Destruction")
 
+        if CUSTOM_CARD_CODE in self.cards:
+            raise RuntimeError(f"Custom card ID {CUSTOM_CARD_CODE} collides with an installed card.")
+        self.cards[CUSTOM_CARD_CODE] = Card(CUSTOM_CARD_CODE, 0x4, 0, 0, 0x82,
+                                           0, 0, 0, 0, 0, "All Encompassing Ritual",
+                                           CUSTOM_RITUAL_TEXT)
+        self.option_strings[CUSTOM_CARD_CODE] = (
+            "Banish 1 card from your hand; add this card from your Deck to your hand",
+            "Banish 2 other cards from your GY; add this card to your hand",
+        ) + ("",) * 14
+
         self.artwork = ArtworkLibrary(self.cards, TCG_PICTURES, self.install / "pics", TCG_ARTWORK_CODES,
                                       imported=IMPORTED_PICTURES)
 
         # Repository updates take priority over bundled scripts. Archive and
         # user expansion scripts can be added once custom-card precedence is defined.
-        for root in (self.update / "script", self.install / "script"):
+        for root in (CUSTOM_CARD_ROOT, self.update / "script", self.install / "script"):
             self.script_roots.append(root.resolve())
             paths = sorted(root.rglob("*.lua"),
                            key=lambda path: (len(path.relative_to(root).parts), path))
