@@ -1773,4 +1773,6 @@ def apply_shared_preferences(v,ranked,profile=None,plan_intents=None):
     _prefer_ready_removal_before_boost(v,result)
     _conserve_boosts_against_live_wall(v,result)
     _enforce_equip_context(v,result,plan_intents)
+    from ai.lp_support import apply_lp_support
+    apply_lp_support(v,result)
     return result
