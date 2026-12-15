@@ -147,7 +147,7 @@ def deck_menu():
              "extra_count":len(entries[key]["extra"]) if key in entries else 0}
             for key,(name,description) in DECK_INFO.items()]+[
                 {"id":key,"name":entry["name"],
-                 "description":f"Imported YDKE · {len(entry['main'])} Main / {len(entry['extra'])} Extra / {len(entry['side'])} Side",
+                 "description":entry.get("description") or f"Imported YDKE · {len(entry['main'])} Main / {len(entry['extra'])} Extra / {len(entry['side'])} Side",
                  "opponent_allowed":True,"folder":entry.get("folder",[]),"main_count":len(entry["main"]),
                  "extra_count":len(entry["extra"])}
                 for key,entry in IMPORTED.items()]
