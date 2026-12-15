@@ -10,7 +10,10 @@ from ai.ritual_policy import absorption_rank, prefer_attack, material_cost as ri
 from ai.mass_removal import MASS_TRAPS
 from ai.floodgates import restrictions, spell_type, MONSTER_GATES, BACKROW_GATES, SKILL_DRAIN, SINGLE_GATE_REMOVAL, project_gate_change
 
-EQUIPS={40619825:1000,65169794:500,98495314:500,64047146:700,99597615:700,83225447:700,22046459:0}
+UNITED_WE_STAND=56747793
+MAGE_POWER=83746708
+DYNAMIC_EQUIPS={UNITED_WE_STAND,MAGE_POWER}
+EQUIPS={40619825:1000,65169794:500,98495314:500,64047146:700,99597615:700,83225447:700,22046459:0,UNITED_WE_STAND:0,MAGE_POWER:0}
 MONSTER_REBORN={83764718,83764719}
 REBORN=MONSTER_REBORN|{70828912}
 TEMPORARY_CONTROL={4031928,87910978}
@@ -37,7 +40,7 @@ SINGLE_BACKROW_REMOVAL={5318639,60082869}
 POLY=24094653
 RITUAL=41426869
 RELINQUISHED=64631466
-FUSIONS={66889139:(6368038,28279543),23995348:(89631139,89631139,89631139),54752875:(31786629,31786629),94905343:(5053103,68516705)}
+FUSIONS={66889139:(6368038,28279543),23995348:(89631139,89631139,89631139),54752875:(31786629,31786629),94905343:(5053103,68516705),21175632:(84080939,57579381)}
 SUB=50259460
 MESSAGES={31893528,67287533,94772232,30170981}
 BOARD=94212438
@@ -737,18 +740,35 @@ def equip_context_allowed(s,code,m,opposing=False):
         return False
     if opposing and code==22046459 and not m.in_attack:
         return False
-    if (not s.battle and not opposing and s.opp and
-            not state_restrictions(s).monster_negated and
-            all(t.card and t.face_up and t.card.code==13945283 and not t.disabled
-                for t in s.opp) and
-            all(t.card.attack<=m.card.attack or t.cannot_attack for t in s.opp)):
-        return False
+    if not s.battle and not opposing:
+        # Without a Battle Phase, wait unless a visible opposing attacker
+        # can actually threaten the equipped monster on the next turn.
+        # This also covers a completely empty opposing field.
+        stat_now=m.card.attack if m.in_attack else m.card.defense
+        if not any(t.card and t.face_up and not t.cannot_attack
+                   and (t.in_attack or not t.cannot_change_position)
+                   and t.card.attack>=stat_now for t in s.opp):
+            return False
     return True
 
 
-def equip_transition(s,code,m,opposing=False):
+def dynamic_equip_bonus(code,monsters,back_count):
+    """Both of these equips increase ATK and DEF by the same amount."""
+    if code==UNITED_WE_STAND:
+        return 800*sum(m.face_up for m in monsters)
+    if code==MAGE_POWER:
+        return 500*back_count
+    return 0
+
+
+def equip_transition(s,code,m,opposing=False,*,already_in_back=False):
     row=s.opp if opposing else s.own
+    # Native target prompts and modeled activations have already moved
+    # the resolving equip into an S/T zone; direct tactical probes have
+    # not. Account for the new card itself in Mage Power's count.
     boost=EQUIPS[code]
+    if code in DYNAMIC_EQUIPS:
+        boost=dynamic_equip_bonus(code,s.own,len(s.back)+(not already_in_back))
     if code==22046459:
         original=dict(s.original_attacks).get(m.card.code,m.card.attack)
         # Change only original-ATK contribution; keep other equip bonuses.
@@ -756,7 +776,7 @@ def equip_transition(s,code,m,opposing=False):
                     for _,target_enemy,slot,linked in s.equips)
         boost=0 if already else original if s.life<s.enemy_life else -(original-original//2) if s.life>s.enemy_life else 0
     if m.card.code==93013676 and not m.disabled and not state_restrictions(s).monster_negated:boost+=500
-    defense_boost={98495314:500,64047146:700}.get(code,0)
+    defense_boost=boost-(500 if m.card.code==93013676 and not m.disabled and not state_restrictions(s).monster_negated else 0) if code in DYNAMIC_EQUIPS else {98495314:500,64047146:700}.get(code,0)
     changed=tuple(replace(x,card=replace(x.card,attack=max(0,x.card.attack+boost),defense=x.card.defense+defense_boost)) if x==m else x for x in row)
     # Opponent can switch position or tribute the target; committed equips
     # have a modest exposure cost even when their immediate effect is useful.
@@ -826,11 +846,12 @@ def refresh_gate_change(before,after):
 
 
 WALL_OF_ILLUSION=13945283
+KISEITAI=4266839
 
 def defensive_first(card,types):
     """Match the native low-ATK defender placement policy."""
     return card is not None and 1<=card.level<=4 and (
-        card.code==WALL_OF_ILLUSION or
+        card.code in (WALL_OF_ILLUSION,KISEITAI) or
         bool(types.get(card.code,0x11)&0x10) and
         card.attack<1500 and card.defense>=card.attack+500)
 
@@ -848,7 +869,7 @@ def defensive_attack_allowed(before,after,card,slot):
     battle=projected_battle(after,rule_trades=True)
     if battle.life>0 and battle.enemy_life<=0:
         return True
-    if card.code==WALL_OF_ILLUSION:
+    if card.code in (WALL_OF_ILLUSION,KISEITAI):
         return False
     return (card.attack>=1000 and battle.life>=baseline.life
             and len(battle.opp)<len(baseline.opp)
@@ -876,7 +897,7 @@ def transitions(s,types):
         changed=replace(m,face_up=True,in_attack=not m.in_attack)
         child=replace(s,own=tuple(changed if x==m else x for x in s.own),
                       position_locks=tuple(sorted(set(s.position_locks)|{m.slot})))
-        if changed.in_attack and m.card.code==WALL_OF_ILLUSION and not defensive_attack_allowed(s,child,m.card,m.slot):
+        if changed.in_attack and m.card.code in (WALL_OF_ILLUSION,KISEITAI) and not defensive_attack_allowed(s,child,m.card,m.slot):
             continue
         yield ('reposition',m.card.code),child
     if s.normal:
@@ -994,7 +1015,7 @@ def transitions(s,types):
             for opposing,row in ((False,s.own),(True,s.opp)):
                 for m in row:
                     if not equip_context_allowed(s,code,m,opposing):continue
-                    child=equip_transition(committed,code,m,opposing)
+                    child=equip_transition(committed,code,m,opposing,already_in_back=True)
                     # Secure control first. Never invest a beneficial equip
                     # in an enemy monster on the assumption a later steal works.
                     changed=next(x for x in (child.opp if opposing else child.own) if x.slot==m.slot)
