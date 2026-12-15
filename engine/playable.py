@@ -1867,7 +1867,7 @@ class PlayableDuel:
                 if self.is_ai(player):
                     from ai.ritual_policy import RITUAL, view_material_cost
                     def cost(group):
-                        if self.resolving_code==RITUAL:
+                        if self.resolving_code in (RITUAL, 90002004):
                             return sum(view_material_cost(view,self.state.cards.get(raw.candidate_codes[i]),
                                                          raw.targets[i][1],raw.targets[i][2]) for i in group)
                         return sum(hand_value(self.state.cards[raw.candidate_codes[i]], view)
@@ -2461,6 +2461,14 @@ class PlayableDuel:
             presented["tribute_notice"] = True
         if choice.action == "special_summon" and location is not None and location[:2] == (0, LOCATION_DECK):
             presented["card"] = self.decks_visible_card(action.code)
+        if label == "activate" and location is not None and location[0] == 0 and location[1] in (LOCATION_DECK, LOCATION_GRAVE):
+            # A legal native ignition offer identifies only its own card.
+            # Do not expose the remaining hidden Deck contents.
+            presented["card"] = self.decks_visible_card(action.code)
+            presented["effect_text"] = ("Add this card to your hand by banishing 1 card from your hand."
+                if action.code == 90002004 and location[1] == LOCATION_DECK else
+                "Add this card to your hand by banishing 2 other cards from your GY."
+                if action.code == 90002004 else "")
         if choice.action in ("fusion_target", "ritual_target") and choice.card is not None:
             presented["card"] = self.describe(choice.card)
         if choice.action in ("tribute_group", "discard_group", "effect_group", "hand_to_deck_group"):
