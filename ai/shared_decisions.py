@@ -996,13 +996,15 @@ def apply_shared_preferences(v,ranked,profile=None,plan_intents=None):
     apply_ritual_preferences(v,result)
     apply_relinquished_combat(v,result)
     from ai.kaiba_mixed import (apply_mixed_monster_preferences,
-        apply_imperial_order_payment, prefer_equip_over_tribute, conserve_optional_lp)
+        apply_imperial_order_payment, prefer_equip_over_tribute, conserve_optional_lp,
+        prefer_profitable_barrel_tribute)
     prefer_equip_over_tribute(v,result,plan_intents)
     apply_imperial_order_payment(v,result)
     conserve_optional_lp(v,result)
     apply_mixed_monster_preferences(v,result)
     prefer_opening_defensive_sets(v,result)
     empty_field_defense(v,result)
+    prefer_profitable_barrel_tribute(v,result,plan_intents)
     # Final voluntary safety veto, after all tactical and plan bonuses.
     from ai.consequences import wipe_damage, target_is_unsafe, unsafe_materials
     from ai.backrow_removal import SINGLE_DESTRUCTION, records, target_value, circle_sweep_cost_veto
