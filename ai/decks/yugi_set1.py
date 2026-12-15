@@ -39,7 +39,7 @@ def clear_lethal(v, remaining):
     return False
 
 
-def revival_body_rank(card, v, board, *, similar=False):
+def revival_body_rank(card, v, board, *, similar=False, attack_only=False):
     """Same tactical scale for a revived body and its actual fusion result."""
     if can_attack_now(v) and not clear_lethal(v, v.opposing) and clear_lethal(board, v.opposing):
         return 900 + card.attack / 100
@@ -49,8 +49,17 @@ def revival_body_rank(card, v, board, *, similar=False):
                 + card.attack/1000 + card.defense/100000 + len(strong_targets)*.1)
     if card.attack >= max(1500, enemy_threat(v)) and not similar:
         return 170 + card.attack / 100
-    if enemy_threat(v) and card.defense >= enemy_threat(v) and not wall_holds(v) and not similar:
-        return 130 + card.defense / 100
+    # A DEF stat alone is not a reason to spend revival. Require an
+    # actual improvement against visible pressure, not a weak opposing
+    # monster that our existing attackers already handle.
+    threat=enemy_threat(v)
+    if threat and not similar and not wall_holds(v):
+        row=board.own if attack_only else tuple(
+            replace(m,in_attack=False) if m.slot==free_slot(v) else m for m in board.own)
+        defense_board=replace(board,own=row)
+        if ((card.attack if attack_only else card.defense)>=threat
+                and projected_incoming(defense_board)<projected_incoming(v)):
+            return 130+card.defense/100
     return -1
 
 
@@ -106,17 +115,18 @@ def wall_revival_rank(c,v):
     return -1
 
 
-def revive_rank(c, v):
+def revive_rank(c, v, *, attack_only=False):
     if c is None or len(v.own) >= 5:
         return -1
     if v.exodia_possible and c.code in EXODIA:
         return -1
     card = boosted(c, v)
     slot=free_slot(v)
-    followup=revival_tribute_followup(v,c)
+    # Only a Normal/Tribute Summon still available THIS turn qualifies.
+    followup=v.normal_available and revival_tribute_followup(v,c)
     board=replace(v,own=v.own+(Monster(slot,card,True,True),))
     if c.code==WALL_OF_ILLUSION:
-        direct=wall_revival_rank(c,v)
+        direct=wall_revival_rank(c,v) if not attack_only else -1
         if followup:
             direct=max(direct,110+card.attack/100)
     elif c.code==KURIBOH:
@@ -130,7 +140,7 @@ def revive_rank(c, v):
         # usable effect, e.g. Ancient Lamp summoning La Jinn, is independent.
         similar=any(n.attack>=card.attack and n.defense>=card.defense*.75 and not group
                     for n,group in possible_normals(v))
-        direct=revival_body_rank(card,v,board,similar=similar)
+        direct=revival_body_rank(card,v,board,similar=similar,attack_only=attack_only)
         if followup and direct<300:
             direct=max(direct,110+card.attack/100)
         if c.code==54912977 and len(v.own)<=3 and not from_view(v).monster_negated and any(
@@ -140,7 +150,8 @@ def revive_rank(c, v):
             # Even a weak body can be worth a revival to avoid a concrete
             # otherwise lethal attack. Monster Reborn can use either position.
             defense=replace(v,own=v.own+(Monster(slot,card,True,False),))
-            if min(projected_incoming(board),projected_incoming(defense))<v.life:
+            if (projected_incoming(board) if attack_only else min(
+                    projected_incoming(board),projected_incoming(defense)))<v.life:
                 direct=100+card.defense/100
     best=direct
     # A legal recipe by itself earns no fixed 480-point bonus. Evaluate
