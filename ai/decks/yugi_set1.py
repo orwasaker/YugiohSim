@@ -41,7 +41,7 @@ def clear_lethal(v, remaining):
 
 def revival_body_rank(card, v, board, *, similar=False):
     """Same tactical scale for a revived body and its actual fusion result."""
-    if can_attack_now(v) and clear_lethal(board, v.opposing):
+    if can_attack_now(v) and not clear_lethal(v, v.opposing) and clear_lethal(board, v.opposing):
         return 900 + card.attack / 100
     strong_targets = [m for m in v.opposing if beats(card.attack, m) and not battle_out(v, m, include_hand=False)]
     if strong_targets and can_attack_now(v) and not similar:
@@ -119,14 +119,29 @@ def revive_rank(c, v):
         direct=wall_revival_rank(c,v)
         if followup:
             direct=max(direct,110+card.attack/100)
-    elif is_flip(c,v) or c.code==KURIBOH:
+    elif c.code==KURIBOH:
+        # A face-up Kuriboh cannot use its hand effect.
         direct=110 if followup else -1
+        if can_attack_now(v) and not clear_lethal(v,v.opposing) and clear_lethal(board,v.opposing):
+            direct=900+card.attack/100
     else:
+        # Reviving a FLIP monster face-up does not trigger its FLIP effect.
+        # Evaluate its actual body just like a Normal Monster. A separate
+        # usable effect, e.g. Ancient Lamp summoning La Jinn, is independent.
         similar=any(n.attack>=card.attack and n.defense>=card.defense*.75 and not group
                     for n,group in possible_normals(v))
         direct=revival_body_rank(card,v,board,similar=similar)
         if followup and direct<300:
             direct=max(direct,110+card.attack/100)
+        if c.code==54912977 and len(v.own)<=3 and not from_view(v).monster_negated and any(
+                h.code==97590747 for h in v.hand):
+            direct=max(direct,240)
+        if direct<=0 and projected_incoming(v)>=v.life:
+            # Even a weak body can be worth a revival to avoid a concrete
+            # otherwise lethal attack. Monster Reborn can use either position.
+            defense=replace(v,own=v.own+(Monster(slot,card,True,False),))
+            if min(projected_incoming(board),projected_incoming(defense))<v.life:
+                direct=100+card.defense/100
     best=direct
     # A legal recipe by itself earns no fixed 480-point bonus. Evaluate
     # the actual resulting body, casualties and extra resource expenditure.
@@ -495,7 +510,7 @@ def score_choices(v, choices, plan_intents=None):
         elif a == "grave_target" and card and v.effect_code == REBORN:
             score, reason = revive_rank(card, v), "revival_target"
         elif a in ("summon_attack", "summon_defense") and card and v.effect_code == REBORN:
-            prefer_defense = is_flip(card, v) or card.code in (KURIBOH,WALL_OF_ILLUSION) or (enemy_threat(v) > boosted(card, v).attack and
+            prefer_defense = card.code in (KURIBOH,WALL_OF_ILLUSION) or (enemy_threat(v) > boosted(card, v).attack and
                 boosted(card, v).defense >= enemy_threat(v) and not any(beats(boosted(card, v).attack, t) for t in v.opposing))
             score, reason = (100 if (a == "summon_defense") == prefer_defense else 0), "revival_position"
         elif a in ("effect_target", "select_toggle") and c.target_zone in (8,256) and v.effect_code in BACKROW_FLIPS:
