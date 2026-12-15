@@ -3,7 +3,9 @@ import unittest
 from dataclasses import replace
 from ai.observation import Card, Monster, Observation, Choice
 from ai.decks.beatdown import ScoredChoice
-from ai.shared_decisions import _conserve_low_value_revival, _price_known_bounce_equips
+from ai.shared_decisions import (_conserve_low_value_revival, _price_known_bounce_equips,
+    _prefer_actual_premature_target, _complete_public_summon_lethal, _defer_equal_lp_megamorph)
+from ai.early_defense import card_destruction_value
 from ai.kaiba_mixed import imperial_order_payment, OLD_IMPERIAL_ORDER, prefer_profitable_barrel_tribute
 from ai.decks.yugi_set1 import wall_revival_trade, wall_revival_rank, revive_rank
 
@@ -186,3 +188,78 @@ class BatchRegressionTests(unittest.TestCase):
         v=view(hand=(jinn,),own_grave=(lamp,),normal_available=False,
                card_types=TYPES+((lamp.code,0x200021),(jinn.code,17)))
         self.assertGreater(revive_rank(lamp,v),0)
+
+
+    def test_reject_planned_weak_body_despite_other_effect_target(self):
+        skull=Card(70781052,2500,1200,6)
+        sangan=Card(26202165,1000,600,3)
+        v=view(own=(Monster(0,WITCH,True,True),),hand=(skull,Card(PREMATURE,0,0,0)),
+               own_grave=(GIANT,sangan),normal_available=False,battle_available=True,
+               life=2900,opposing_life=5400,card_types=TYPES+((sangan.code,33),(skull.code,17)))
+        result=[scored(0,"activate",Card(PREMATURE,0,0,0),score=317.55),
+                scored(1,"battle_phase",score=10.39),scored(2,"end_phase")]
+        _conserve_low_value_revival(v,result,{0:{"role":"revive","code":GIANT.code,"attack":True}})
+        self.assertLess(result[0].score,0)
+
+    def test_weak_horse_not_a_defensive_upgrade_to_stronger_board(self):
+        v=view(own=(Monster(1,replace(GIANT,attack=2600),True,True),
+                    Monster(0,VORSE,True,True)),
+               opposing=(Monster(0,WALL,True,False),Monster(1,None,False,False)),
+               opposing_grave=(HORSE,),normal_available=False,battle_available=True,
+               life=7950,opposing_life=8000)
+        result=[scored(0,"activate",Card(REBORN,0,0,0),score=330.21),
+                scored(1,"battle_phase",score=37)]
+        _conserve_low_value_revival(v,result)
+        self.assertLess(result[0].score,0)
+
+    def test_premature_target_prefers_real_payoff_to_stale_plan(self):
+        v=view(own_grave=(GIANT,VORSE),effect_code=PREMATURE,life=6200)
+        result=[scored(0,"grave_target",GIANT,score=1000096),
+                scored(1,"grave_target",VORSE,score=10)]
+        _prefer_actual_premature_target(v,result)
+        self.assertGreater(result[1].score,result[0].score)
+
+    def test_lethal_overrides_ancient_lamp_defensive_policy(self):
+        lamp=Card(54912977,900,1400,3)
+        jinn=Card(97590747,1800,1000,4)
+        hane=Card(7089711,450,500,2)
+        v=view(own=(Monster(0,jinn,True,True),Monster(1,hane,True,True),
+                    Monster(2,GIANT,True,True)),hand=(lamp,),normal_available=True,
+               battle_available=True,life=3900,opposing_life=4400,
+               card_types=TYPES+((lamp.code,33),(jinn.code,17),(hane.code,0x200021)))
+        result=[scored(0,"normal_summon",lamp,score=-10000),
+                scored(1,"battle_phase",score=33.53),scored(2,"end_phase")]
+        _complete_public_summon_lethal(v,result)
+        self.assertGreater(result[0].score,result[1].score)
+        v=replace(v,opposing_life=8000)
+        result=[scored(0,"normal_summon",lamp,score=-10000),scored(1,"battle_phase",score=33.53)]
+        _complete_public_summon_lethal(v,result)
+        self.assertLess(result[0].score,0)
+
+    def test_card_destruction_does_not_discard_live_tribute(self):
+        bug=Card(54652250,450,600,2)
+        ushi=Card(48649353,2150,1950,6)
+        refresh=Card(72892473,0,0,0)
+        v=view(own=(Monster(0,bug,True,True),),hand=(ushi,HORSE,refresh),
+               normal_available=True,battle_available=True,life=6200,opposing_life=8000,
+               card_types=TYPES+((bug.code,0x200021),(ushi.code,17),(refresh.code,2)))
+        choice=Choice(0,"activate",refresh,origin_zone=2)
+        self.assertLess(card_destruction_value(v,choice),0)
+        self.assertGreater(card_destruction_value(replace(v,opposing_deck_count=1),choice),0)
+
+    def test_megamorph_waits_for_real_lp_payment(self):
+        mega=Card(22046459,0,0,0)
+        barrel=Card(81480460,2600,2200,7)
+        v=view(own=(Monster(0,barrel,True,True),),opposing=(Monster(0,None,False,False),),
+               life=8000,opposing_life=8000,battle_available=True)
+        result=[scored(0,"activate",mega,score=500),scored(1,"activate",Card(PREMATURE,0,0,0),score=20)]
+        _defer_equal_lp_megamorph(v,result)
+        self.assertLess(result[0].score,result[1].score)
+
+    def test_megamorph_wall_exchange_not_worth_single_equip_loss(self):
+        v=view(own=(Monster(0,replace(VORSE,attack=3800),True,True),),
+               opposing=(Monster(0,WALL,True,False),),battle_active=True,
+               equip_links=((False,False,0,22046459),))
+        result=[scored(0,"attack",VORSE,slot=0,score=64.17),scored(1,"main_phase_2")]
+        _price_known_bounce_equips(v,result)
+        self.assertLess(result[0].score,result[1].score)
