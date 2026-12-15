@@ -54,6 +54,58 @@ def revival_body_rank(card, v, board, *, similar=False):
     return -1
 
 
+
+def wall_revival_trade(c, v):
+    """Minimum opposing card loss required to clear a revived DEF Wall.
+
+    None means no known attacker can clear it. Zero means the opponent
+    has a reusable free out; positive values count opponent-owned attached
+    cards and normal tribute requirements, not the lost Normal Summon.
+    Current visible ATK includes field/continuous boosts automatically.
+    """
+    wall=boosted(c,v)
+    # A temporarily borrowed monster returns to the enemy at End Phase.
+    row=[(m,True) for m in v.opposing]
+    row.extend((m,False) for m in v.own if temporary_tribute(v,m))
+    costs=[]
+    for m,enemy in row:
+        if not m.face_up or not m.card:
+            continue
+        if enemy and (m.cannot_attack or not m.in_attack and m.cannot_change_position):
+            continue
+        if m.card.attack<=wall.defense:
+            continue
+        tribute=0 if m.card.level<=4 else 1 if m.card.level<=6 else 2
+        # A special summon may not require tributes on its next summon.
+        if dict(v.card_types).get(m.card.code,0)&SPECIAL:
+            tribute=0
+        attached=sum(source_enemy and target_enemy==enemy and slot==m.slot
+                     for source_enemy,target_enemy,slot,_ in v.equip_links)
+        costs.append(tribute+attached)
+    # A previously confirmed hand monster can also be the cheaper out.
+    # Do not speculate about unknown cards or the next draw.
+    for h in v.known_opposing_hand:
+        if h.level<=4 and normal_monster(h,v) and boosted(h,v).attack>wall.defense:
+            costs.append(0)
+    return min(costs,default=None)
+
+
+def wall_revival_rank(c,v):
+    """Revive Wall for an actual resource tax or necessary defense."""
+    if from_view(v).monster_negated:
+        return -1
+    trade=wall_revival_trade(c,v)
+    if trade==0:
+        return -1
+    if trade is not None:
+        return 175+35*trade
+    # No known out: Wall may hold against current public attackers.
+    # Do not spend Reborn just to add an idle wall to an empty field.
+    if enemy_threat(v) and not wall_holds(v):
+        return 145+boosted(c,v).defense/100
+    return -1
+
+
 def revive_rank(c, v):
     if c is None or len(v.own) >= 5:
         return -1
@@ -63,8 +115,10 @@ def revive_rank(c, v):
     slot=free_slot(v)
     followup=revival_tribute_followup(v,c)
     board=replace(v,own=v.own+(Monster(slot,card,True,True),))
-    if c.code==WALL_OF_ILLUSION and enemy_threat(v) and not wall_holds(v) and not from_view(v).monster_negated:
-        direct=145+card.defense/100
+    if c.code==WALL_OF_ILLUSION:
+        direct=wall_revival_rank(c,v)
+        if followup:
+            direct=max(direct,110+card.attack/100)
     elif is_flip(c,v) or c.code==KURIBOH:
         direct=110 if followup else -1
     else:
