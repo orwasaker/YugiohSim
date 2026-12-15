@@ -481,7 +481,10 @@ def battle_rollout(own, opp, life, enemy_life, ready, morphs=(), deck=None, atta
                 rest = battle_rollout(step.own, step.opp, step.life, step.enemy_life,
                                       tuple(i for i in ready if i != attacker.slot),morphs,left,attack_cost,trade_policy,protect_own,metal_slots,pendants)
                 result = replace(rest, gain=step.gain+rest.gain, moves=step.moves+rest.moves)
-            if trade_policy is not None and wasteful_attack(attacker,target,opp,step,life,enemy_life):
+            # Match the native attack scorer even for generic deck profiles.
+            # A hypothetical LP-changing crash cannot justify entering BP
+            # unless the same profitable continuation permits that attack.
+            if wasteful_attack(attacker,target,opp,step,life,enemy_life):
                 if not profitable_morph_sacrifice(own,opp,step,result,life,enemy_life,ready,morphs,deck,attack_cost,trade_policy,protect_own,metal_slots,pendants,attacker):
                     continue
             if trade_policy is not None and not equal_trade_worthwhile(attacker,target,own,opp,step,result,life,enemy_life,trade_policy):
