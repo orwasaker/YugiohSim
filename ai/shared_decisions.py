@@ -59,7 +59,7 @@ def _conserve_low_value_revival(v,result,plan_intents=None):
         return
     types=dict(v.card_types)
     def needs_payoff(t):
-        return (t.code in (WALL_OF_ILLUSION,KURIBOH) or is_flip(t,v)
+        return (t.code in (WALL_OF_ILLUSION,KURIBOH,54912977) or is_flip(t,v)
                 or t.attack<1500 and not types.get(t.code,0)&0x20)
     for i,item in enumerate(result):
         c=item.choice
@@ -559,6 +559,14 @@ def _conserve_single_target_raigeki(v,result):
     # without consuming Raigeki. Do not count an illegal hypothetical ATK
     # placement as the wipe's payoff.
     safe_set=False
+    # Defense already established is just as relevant as a set still
+    # available in hand. A successful set must not make Raigeki attractive
+    # by removing the normal-placement option from the next native menu.
+    if (target.face_up and target.card and target.card.code not in DANGEROUS|FLIP_REMOVAL
+            and projected_incoming(v)==0):
+        safe_set=any(m.card and not m.in_attack and
+                     (m.card if m.face_up else boosted(m.card,v)).defense>=target.card.attack
+                     for m in v.own)
     if (v.normal_available and len(v.own)<5 and target.face_up and target.card
             and target.card.code not in DANGEROUS|FLIP_REMOVAL):
         slot=next(i for i in range(5) if all(m.slot!=i for m in v.own))
@@ -599,8 +607,6 @@ def _prefer_ready_removal_before_boost(v,result):
     if v.opponent_turn or v.battle_active or v.main_phase_2 or len(v.opposing)!=1 or from_view(v).monster_negated:
         return
     target=v.opposing[0]
-    if target.card is None or not target.face_up:
-        return
     ready=[]
     for i,item in enumerate(result):
         c=item.choice
@@ -615,7 +621,18 @@ def _prefer_ready_removal_before_boost(v,result):
     for i,item in enumerate(result):
         c=item.choice
         code=c.card.code if c.card else c.source_code
-        if c.action!="activate" or code not in EQUIPS or item.score<=0:
+        if c.action!="activate" or item.score<=0:
+            continue
+        if code==RAIGEKI:
+            # Man-Eater Bug destroys the same sole monster for no extra
+            # card cost, even if its identity is not yet known. Hane-Hane
+            # is a bounce, not always an equivalent permanent removal.
+            bugs=[j for j in ready if result[j].choice.card.code==BUG]
+            if bugs:
+                result[i]=_with_score(item,min(item.score,max(result[j].score for j in bugs)-1),
+                                      "resolve_free_destruction_before_raigeki")
+            continue
+        if code not in EQUIPS:
             continue
         # A verified immediate game-ending attack is still a valid line.
         if v.battle_available and any(
@@ -671,6 +688,46 @@ def _conserve_boosts_against_live_wall(v,result):
                             winners.append(m.slot)
         if not winners:
             result[i]=_with_score(item,min(item.score,-10000),"avoid_unneeded_boost_against_live_wall")
+
+
+def _enforce_equip_context(v,result,plan_intents=None):
+    """Final activation/target guard; a later specialist score must not
+    revive a contextually invalid equip transition."""
+    from ai.predictive import EQUIPS, initial, equip_context_allowed
+    mega=22046459
+    if not any((x.choice.action=="activate" and
+                (x.choice.card.code if x.choice.card else x.choice.source_code) in EQUIPS)
+               or (v.effect_code in EQUIPS and x.choice.action in
+                   ("effect_target","select_toggle","select_card","equip_target"))
+               for x in result):
+        return
+    state=initial(v)
+    for i,item in enumerate(result):
+        c=item.choice
+        code=c.card.code if c.card else c.source_code
+        if c.action=="activate" and code in EQUIPS and item.score>0:
+            # Equal-LP Megamorph has its own sequencing policy. Do not
+            # expand the set of allowable equal-LP activations here.
+            sides=((True,v.opposing),) if code==mega and v.life>v.opposing_life else ((False,v.own),)
+            if code==mega and v.life==v.opposing_life:
+                sides=((False,v.own),(True,v.opposing))
+            allowed=[(enemy,m.slot) for enemy,row in sides for m in row
+                     if equip_context_allowed(state,code,m,enemy)]
+            if not allowed:
+                result[i]=_with_score(item,min(item.score,-10000),"equip_position_or_timing_no_payoff")
+                if plan_intents is not None:
+                    plan_intents.pop(c.index,None)
+            elif plan_intents is not None:
+                intent=plan_intents.get(c.index,{})
+                if intent.get("role")=="equip" and (bool(intent.get("opposing")),intent.get("slot")) not in allowed:
+                    plan_intents.pop(c.index,None)
+        elif (v.effect_code in EQUIPS and c.target_zone==4 and c.action in
+              ("effect_target","select_toggle","select_card","equip_target")):
+            # This is a mandatory native selection once the spell was
+            # spent. Re-rank unsuitable candidates, never delete choices.
+            m=next((m for m in (v.opposing if c.opposing_target else v.own) if m.slot==c.slot),None)
+            if not equip_context_allowed(state,v.effect_code,m,c.opposing_target):
+                result[i]=_with_score(item,min(item.score,-10000),"equip_position_or_timing_no_payoff")
 
 
 def _price_known_bounce_equips(v,result):
@@ -1291,7 +1348,9 @@ def _preserve_tribute_resources(v,result):
     its material. Do not invent a tribute merely because one is legal."""
     if v.opponent_turn or v.battle_active or not v.normal_available or v.extra_tribute_slots:return
     from ai.early_rules import tribute_groups
-    from ai.predictive import EQUIPS, POLY, initial, projected_battle, battle_restricted
+    from ai.predictive import (EQUIPS, POLY, initial, projected_battle,
+                               battle_restricted, equip_transition, equip_context_allowed)
+    from ai.early_rules import projected_incoming
     from ai.kaiba_equip import TOPDECK_EQUIPS
     # Compare legal positive development and phase choices, after all
     # existing borrowed-attack and tribute restrictions.
@@ -1314,6 +1373,37 @@ def _preserve_tribute_resources(v,result):
         if c.action!="activate" or item.score<=0:continue
         if code in EQUIPS and not (code==22046459 and v.life>v.opposing_life):
             if any(m.slot in reserved and m.face_up and m.card and not m.effect_target_restricted for m in v.own):
+                # The earlier revival or development may have a concrete
+                # combat purpose. Do not automatically demote a verified
+                # useful boost below a speculative defensive tribute just
+                # because the same body could be used as material.
+                if (chosen.choice.action=="set_monster" and item.score>chosen.score
+                        and v.battle_available and not v.main_phase_2
+                        and all(t.card is not None for t in v.opposing)):
+                    state=initial(v)
+                    if not battle_restricted(state):
+                        before=projected_battle(state,rule_trades=True)
+                        profitable=False
+                        for m in state.own:
+                            if (not m.in_attack or m.cannot_attack or
+                                    not equip_context_allowed(state,code,m)):
+                                continue
+                            after=projected_battle(equip_transition(state,code,m),rule_trades=True)
+                            if after.life<=0 or after.life<before.life:
+                                continue
+                            if before.enemy_life>0 and after.enemy_life<=0:
+                                profitable=True
+                                break
+                            if (len(after.opp)<len(before.opp) and
+                                    any(n.slot==m.slot for n in after.own) and
+                                    any(a==m.slot for a,_ in after.moves)):
+                                future=replace(v,own=after.own,opposing=after.opp,
+                                               life=after.life,opposing_life=after.enemy_life)
+                                if projected_incoming(future)<after.life:
+                                    profitable=True
+                                    break
+                        if profitable:
+                            continue
                 result[i]=_with_score(item,min(item.score,chosen.score-.01),"tribute_before_spending_equip")
         elif code==POLY and chosen.choice.action=="normal_summon":
             # A direct tribute with at least the fusion's ATK and no
@@ -1682,4 +1772,5 @@ def apply_shared_preferences(v,ranked,profile=None,plan_intents=None):
     _conserve_single_target_raigeki(v,result)
     _prefer_ready_removal_before_boost(v,result)
     _conserve_boosts_against_live_wall(v,result)
+    _enforce_equip_context(v,result,plan_intents)
     return result
