@@ -807,6 +807,35 @@ def refresh_gate_change(before,after):
     return replace(after,own=own,opp=opp)
 
 
+WALL_OF_ILLUSION=13945283
+
+def defensive_first(card,types):
+    """Match the native low-ATK defender placement policy."""
+    return card is not None and 1<=card.level<=4 and (
+        card.code==WALL_OF_ILLUSION or
+        bool(types.get(card.code,0x11)&0x10) and
+        card.attack<1500 and card.defense>=card.attack+500)
+
+def defensive_attack_allowed(before,after,card,slot):
+    """Use exactly the same immediate-payoff test in planning and play.
+    Wall has a particularly valuable defensive effect: chip damage and
+    destroying a weak attacker are not reasons to expose it."""
+    if not before.battle or battle_restricted(before) or any(m.card is None for m in before.opp):
+        return False
+    if card.code==WALL_OF_ILLUSION and slot in before.temporary:
+        return True
+    baseline=projected_battle(before,rule_trades=True)
+    if baseline.enemy_life<=0:
+        return False
+    battle=projected_battle(after,rule_trades=True)
+    if battle.life>0 and battle.enemy_life<=0:
+        return True
+    if card.code==WALL_OF_ILLUSION:
+        return False
+    return (card.attack>=1000 and battle.life>=baseline.life
+            and len(battle.opp)<len(baseline.opp)
+            and any(attacker==slot for attacker,_ in battle.moves))
+
 def transitions(s,types):
     # Every transition is a prediction, never a native response.
     limits=state_restrictions(s)
@@ -827,7 +856,11 @@ def transitions(s,types):
         if not m.face_up and m.slot in s.temporary and harmful_borrowed_flip(m.card,s.opp,len(s.hand),s.enemy_hand):
             continue
         changed=replace(m,face_up=True,in_attack=not m.in_attack)
-        yield ('reposition',m.card.code),replace(s,own=tuple(changed if x==m else x for x in s.own),position_locks=tuple(sorted(set(s.position_locks)|{m.slot})))
+        child=replace(s,own=tuple(changed if x==m else x for x in s.own),
+                      position_locks=tuple(sorted(set(s.position_locks)|{m.slot})))
+        if changed.in_attack and m.card.code==WALL_OF_ILLUSION and not defensive_attack_allowed(s,child,m.card,m.slot):
+            continue
+        yield ('reposition',m.card.code),child
     if s.normal:
         for c in sorted(set(s.hand),key=lambda c:c.code):
             if not types.get(c.code,0)&1 or types.get(c.code,0)&(0x40|0x80|0x2000|0x800000|0x4000000|0x2000000):continue
@@ -851,7 +884,10 @@ def transitions(s,types):
                     if any(not enemy and not relinquished_tribute_allowed(m,c,s.opp,s.life,
                                 m.slot in s.temporary,not atk) for enemy,m in trib):continue
                     q=summon(t,c,atk)
-                    if q:yield ("normal_summon" if atk else "set_monster",c.code),q
+                    if q:
+                        if atk and defensive_first(c,types) and not defensive_attack_allowed(s,q,c,slot(t)):
+                            continue
+                        yield ("normal_summon" if atk else "set_monster",c.code),q
     source_state=s
     # Model a previously set Spell when it can now be activated. It is
     # temporarily moved into the existing spend path, not drawn again.
