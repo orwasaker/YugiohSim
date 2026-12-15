@@ -98,3 +98,23 @@ def import_deck(name, link, resources):
         raise ValueError(f"Unable to save imported deck: {error}") from None
     load_library(resources)
     return key
+
+
+def overwrite_deck(key, link, resources):
+    """Update an existing file-backed deck without changing its identity."""
+    if not isinstance(key, str) or not isinstance(link, str):
+        raise ValueError("Choose an existing deck and provide its cards.")
+    paths = {}
+    entries = read_entries(DECK_ROOT, paths=paths)
+    if key not in entries:
+        raise ValueError("This deck has no editable source file. Use Save As Copy.")
+    sections = decode_ydke(link)
+    validate_deck(sections, resources)
+    entry = dict(entries[key])
+    entry.update(zip(("main", "extra", "side"), sections))
+    try:
+        save_entry(paths[key], entry)
+    except OSError as error:
+        raise ValueError(f"Unable to save deck changes: {error}") from None
+    load_library(resources)
+    return key

@@ -7,7 +7,7 @@ from pathlib import Path
 DECK_ROOT=Path(os.environ.get("YUGIOH_DECKS_DIR",str(Path(__file__).resolve().parent.parent/"decks")))
 KINDS={"kaiba","yugi","imported"}
 
-def read_entries(root=None):
+def read_entries(root=None, *, paths=None):
     root=Path(root) if root is not None else DECK_ROOT
     entries={}
     for path in sorted(root.rglob("*.json"),key=lambda p:p.as_posix().casefold()):
@@ -34,6 +34,8 @@ def read_entries(root=None):
             entry["kind"]=kind
             entry["folder"]=list(path.relative_to(root).parent.parts)
             entries[key]=entry
+            if paths is not None:
+                paths[key]=path
         except (OSError,ValueError,TypeError,KeyError) as error:
             logging.warning("Skipping deck file %s: %s",path,error)
     return entries
