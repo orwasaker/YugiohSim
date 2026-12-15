@@ -104,7 +104,7 @@ PHASES = {
     64: ("battle", "Damage Step"), 128: ("battle", "Battle Phase"),
     256: ("main2", "Main Phase 2"), 512: ("end", "End Phase"),
 }
-HOUSE_RULES = ("draw_two", "normal_two", "grave_tribute", "generic")
+HOUSE_RULES = ("draw_two", "normal_two", "grave_tribute", "generic", "stat_fusion")
 GRAVE_TRIBUTE_PROCEDURE = 0x5953500000000001
 GRAVE_TRIBUTE_HINT = 0x5953500000000002
 
@@ -2577,12 +2577,7 @@ class PlayableDuel:
 
     def respond_native(self, player, choice, raw, slots=None):
         if choice.action == "add_random_spell_trap":
-            code = self.outside_card_rng.choice(self.outside_cards)
-            script = f"YugiohSimOutsideCard = {code}".encode("ascii")
-            if not self.core.load_script(self.duel.handle, script, len(script), b"outside_spell_trap.lua"):
-                raise RuntimeError("Could not prepare an outside card.")
-            self.duel.check_errors()
-            self.outside_card_in_transit = code
+            self.prepare_outside_card(self.outside_card_rng.choice(self.outside_cards))
         if self.grave_tribute_prompt:
             if choice.action in ("tribute", "select_toggle"):
                 self.summon_tribute_picks.append(raw.target)
@@ -2729,6 +2724,45 @@ class PlayableDuel:
             self.pending_tribute = True
             self.pending_tribute_code = choice.card.code
         self.core.respond(self.duel.handle, response, len(response))
+
+    def outside_card_command(self):
+        if self.result is not None or self.self_play or self.waiting is None:
+            raise ValueError("No outside-card action is available.")
+        kind, actions, choices, available = self.waiting
+        if kind not in (IDLE, BATTLE):
+            raise ValueError("Add a card at a normal turn command, not during a selection.")
+        choice = next((choice for choice in choices if choice.action == "add_random_spell_trap"), None)
+        if choice is None:
+            raise ValueError("No outside-card action is available.")
+        return actions[choice.index]
+
+    def outside_catalog(self):
+        self.outside_card_command()
+        return {"type": "outside_catalog", "cards": [
+            {"id": code, "name": card.name,
+             "extra": bool(card.type & (0x40 | 0x2000 | 0x800000 | 0x4000000))}
+            for code, card in sorted(self.resources.cards.items(), key=lambda entry: (entry[1].name.casefold(), entry[0]))
+            if card.type & 7 and not card.type & 0x4000
+        ]}
+
+    def prepare_outside_card(self, code):
+        script = f"YugiohSimOutsideCard = {code}".encode("ascii")
+        if not self.core.load_script(self.duel.handle, script, len(script), b"outside_spell_trap.lua"):
+            raise RuntimeError("Could not prepare an outside card.")
+        self.duel.check_errors()
+        self.outside_card_in_transit = code
+
+    def add_outside_card(self, code):
+        raw = self.outside_card_command()
+        card = self.resources.cards.get(code) if type(code) is int else None
+        if card is None or not card.type & 7 or card.type & 0x4000:
+            raise ValueError("Choose a supported non-Token card.")
+        if (not card.type & 0x10 or card.type & 0x1000000) and not self.resources.script_bytes(card.script_name):
+            raise ValueError(f"No installed effect script for {card.name}.")
+        self.prepare_outside_card(code)
+        self.core.respond(self.duel.handle, raw.response, len(raw.response))
+        self.waiting = None
+        return self.advance()
 
     def act(self, prompt, index, slots=None):
         if self.waiting is None or prompt != self.identifier:
