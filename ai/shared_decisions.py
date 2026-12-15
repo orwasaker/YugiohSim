@@ -465,7 +465,7 @@ def _preserve_defensive_normal_monsters(v,result):
     if v.opponent_turn or v.battle_active:
         return
     from ai.observation import Monster
-    from ai.predictive import initial, defensive_first, defensive_attack_allowed, WALL_OF_ILLUSION
+    from ai.predictive import initial, defensive_first, defensive_attack_allowed, WALL_OF_ILLUSION, KISEITAI
     state=initial(v)
     types=dict(v.card_types)
     sets={x.choice.card.code for x in result if x.choice.action=="set_monster" and x.choice.card}
@@ -479,7 +479,7 @@ def _preserve_defensive_normal_monsters(v,result):
                 continue
             slot=next(j for j in range(5) if all(m.slot!=j for m in v.own))
             child=replace(state,own=state.own+(Monster(slot,card,True,True),),normal=False)
-        elif c.action=="reposition" and c.card.code==WALL_OF_ILLUSION:
+        elif c.action=="reposition" and c.card.code in (WALL_OF_ILLUSION,KISEITAI):
             m=next((m for m in v.own if m.slot==c.slot and not m.in_attack),None)
             if m is None:
                 continue
@@ -492,7 +492,8 @@ def _preserve_defensive_normal_monsters(v,result):
         if not v.main_phase_2 and defensive_attack_allowed(state,child,card,slot):
             continue
         result[i]=_with_score(item,min(item.score,-10000),
-                              "preserve_wall_defensive_role" if card.code==WALL_OF_ILLUSION
+                              "preserve_kiseitai_facedown_effect" if card.code==KISEITAI
+                              else "preserve_wall_defensive_role" if card.code==WALL_OF_ILLUSION
                               else "preserve_high_defense_normal_monster")
 
 
