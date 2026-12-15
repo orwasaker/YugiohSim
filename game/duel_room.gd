@@ -859,7 +859,10 @@ func receive(message: Dictionary) -> void:
 			hidden_battle_caption = Vector3i(-1, -1, -1)
 			last_battle_reveal = Vector2i(-1, -1)
 			notice = ""
-			render_menu()
+			if message.has("editor"):
+				render_deck_view(message.editor)
+			else:
+				render_menu()
 		"duel":
 			if not bool(message.get("in_damage_step", false)):
 				hidden_battle_caption = Vector3i(-1, -1, -1)
@@ -879,9 +882,9 @@ func receive(message: Dictionary) -> void:
 			show_effect_prompt()
 			if snapshot.prompt == null and snapshot.result == null:
 				schedule_duel_step()
-		"import_error", "random_deck_error":
+		"import_error", "random_deck_error", "save_deck_error":
 			var alert := AcceptDialog.new()
-			alert.title = "Random deck generation failed" if message.type == "random_deck_error" else "Deck import failed"
+			alert.title = {"random_deck_error": "Random deck generation failed", "save_deck_error": "Deck save failed", "import_error": "Deck import failed"}.get(str(message.type), "Deck error")
 			alert.dialog_text = str(message.message)
 			add_child(alert)
 			alert.confirmed.connect(alert.queue_free)
@@ -3918,6 +3921,8 @@ func render_deck_view(data: Dictionary) -> void:
 	construction.import_requested.connect(show_ydke_import)
 	construction.save_requested.connect(func(deck_name, link):
 		send({"command": "import_ydke", "name": deck_name, "ydke": link}))
+	construction.overwrite_requested.connect(func(deck_id, link, stay_editor):
+		send({"command": "save_deck", "id": deck_id, "ydke": link, "stay_editor": stay_editor}))
 	construction.page_requested.connect(connection.send)
 	construction.request_page()
 
@@ -6478,6 +6483,9 @@ func card_texture(card: Dictionary, fetch_upgrade := true) -> Texture2D:
 	var path := str(card.get("image", ""))
 	var frame := texture_at(path)
 	var code := int(card.id)
+	# A custom card is local-only; never replace it with an online lookup.
+	if code == 90002004:
+		return frame if frame != null else card_back
 	var anime_manga := bool(card.get("anime_manga", false))
 	if bool(card.get("artwork_selected", false)):
 		return frame
