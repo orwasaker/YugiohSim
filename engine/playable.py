@@ -29,7 +29,7 @@ from .smoke_duel import (
     PLACE, SELECT_CARD, SELECT_POSITION, SELECT_UNSELECT, SELECT_SUM, SORT_CHAIN, YES_NO,
     action_response, decode_prompt, messages, sum_combinations,
 )
-from .resources import IMPERIAL_ORDER_PRINTS, TYPE_FIELD
+from .resources import ANIME_MANGA_FLAG, IMPERIAL_ORDER_PRINTS, TYPE_FIELD
 from .hand_presentation import HumanHandOrder
 from .stat_presentation import order_equip_stat_events
 from .yugi_deck import YUGI_DECK_ID, YUGI_DECKS
@@ -184,8 +184,11 @@ def construction_card(resources, code):
                    "left_scale": (card.level >> 24) & 0xFF, "right_scale": (card.level >> 16) & 0xFF,
                    "image": resources.card_image(code),
                    "artwork_selected": resources.artwork.selected_path(code) is not None,
+                   "anime_manga": bool(getattr(card, "ot", 0) & ANIME_MANGA_FLAG),
                    "attribute": getattr(card, "attribute", 0), "race": card.race,
                    "type_flags": card.type, "type_line": card_type_line(card.type, card.race)}
+        if details["anime_manga"]:
+            details["printed_artwork"] = resources.printed_artwork(card)
     return details
 
 
@@ -2794,10 +2797,13 @@ class PlayableDuel:
                    "attack": card.attack, "defense": card.defense, "level": card.level,
                    "image": self.resources.card_image(card.code),
                    "artwork_selected": self.resources.artwork.selected_path(card.code) is not None,
+                   "anime_manga": bool(record.ot & ANIME_MANGA_FLAG),
                    "flip": card.code in FLIP_MONSTERS, "effect_monster": bool(record.type & 0x20),
                    "original_attack": record.attack, "original_defense": record.defense,
                    "spell": bool(record.type & 0x2), "trap": bool(record.type & 0x4), "type_flags": record.type,
                    "type_line": card_type_line(record.type, record.race)}
+        if details["anime_manga"]:
+            details["printed_artwork"] = self.resources.printed_artwork(record)
         self.descriptions[card.code] = details
         return details
 

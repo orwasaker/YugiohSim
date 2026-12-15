@@ -176,8 +176,7 @@ func setup(board: Control, art: DuelArt, question: String, time_scale: float, pr
 			var icon := TextureButton.new()
 			icon.name = "Race%d" % index
 			icon.accessibility_name = entry.label
-			var cell := int(entry.cell)
-			icon.texture_normal = art.race_icon(cell)
+			icon.texture_normal = art.race_icon(int(entry.race))
 			icon.texture_disabled = icon.texture_normal
 			icon.ignore_texture_size = true
 			icon.stretch_mode = TextureButton.STRETCH_SCALE

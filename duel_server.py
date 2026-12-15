@@ -10,12 +10,11 @@ import socket
 from engine.core import Core
 from engine.playable import PlayableDuel, deck_menu, deck_view, construction_card, construction_owned_codes
 from engine.ydke_decks import load_library, import_deck
-from engine.resources import DEFAULT_INSTALL, UPDATE_PATH, Resources
+from engine.resources import ANIME_MANGA_FLAG, DEFAULT_INSTALL, UPDATE_PATH, Resources
 
 
 MAX_COMMAND = 4096
 RUSH_DUEL_FLAG = 0x200
-ANIME_MANGA_FLAG = 0x4
 
 
 def write(stream, message):

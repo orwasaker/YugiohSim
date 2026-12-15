@@ -2,6 +2,7 @@
 
 from contextlib import closing
 from dataclasses import dataclass, replace
+from functools import cached_property
 from pathlib import Path
 import re
 import sqlite3
@@ -21,6 +22,7 @@ PRE_ERRATA_RING_OF_DESTRUCTION = 511000824
 RING_PRE_ERRATA_PRINTS = (PRE_ERRATA_RING_OF_DESTRUCTION, 511000825)
 TCG_ARTWORK_CODES = dict.fromkeys((RING_OF_DESTRUCTION, *RING_PRE_ERRATA_PRINTS), 83555667)
 TYPE_NORMAL = 0x10
+ANIME_MANGA_FLAG = 0x4
 TYPE_PENDULUM = 0x1000000
 TYPE_LINK = 0x4000000
 TYPE_FIELD = 0x80000
@@ -155,6 +157,19 @@ class Resources:
                     if candidate.is_file() and candidate.resolve().is_relative_to(root):
                         return str(candidate)
         return ""
+
+    @cached_property
+    def printed_cards_by_name(self):
+        return {card.name.casefold(): card for card in self.cards.values() if card.ot & 3 and not card.alias}
+
+    def printed_artwork(self, card):
+        name = re.sub(r"\s+\((?:anime|manga)\)$", "", card.name, flags=re.IGNORECASE).casefold()
+        printed = self.cards.get(card.alias)
+        if printed is None or not printed.ot & 3 or printed.name.casefold() != name:
+            printed = self.printed_cards_by_name.get(name)
+        if printed is None:
+            return {}
+        return {"image": self.card_image(printed.code), "pendulum": bool(printed.type & TYPE_PENDULUM)}
 
     def field_asset_card(self, code):
         return {"id": code, "name": self.cards[code].name, "image": self.card_image(code)}

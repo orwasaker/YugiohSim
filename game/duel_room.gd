@@ -92,6 +92,7 @@ var menu_header: VBoxContainer
 var deck_view_id := ""
 const DeckConstruction = preload("res://deck_construction.gd")
 const CardImageFetcher = preload("res://card_image_fetcher.gd")
+const AnimeCardFallback = preload("res://anime_card_fallback.gd")
 var construction: DeckConstruction
 var menu_row: HBoxContainer
 var screen_frame: VBoxContainer
@@ -167,6 +168,7 @@ var frame_number := 0
 var notice := ""
 var images := {}
 var card_image_fetcher := CardImageFetcher.new()
+var anime_card_fallback := AnimeCardFallback.new()
 var card_back: Texture2D
 var duel_cursor := DuelCursor.new()
 var active_badge := ""
@@ -251,6 +253,7 @@ var smoke_mode := false
 func _ready() -> void:
 	smoke_mode = "--smoke" in OS.get_cmdline_user_args()
 	add_child(card_image_fetcher)
+	add_child(anime_card_fallback)
 	if smoke_mode:
 		card_image_fetcher.online = false
 	if smoke_mode:
@@ -3811,6 +3814,8 @@ func render_deck_view(data: Dictionary) -> void:
 	padding(screen_margins, 0, 0)
 	construction = DeckConstruction.new()
 	body.add_child(construction)
+	construction.is_artwork_rejected = card_image_fetcher.is_rejected
+	construction.toggle_artwork = card_image_fetcher.toggle_rejection
 	construction.setup(data, duel_art, card_back, construction_face)
 	construction.add_catalogue_controls(func(button: Button): style_button(button, false, true))
 	fill_deck_popup(construction.deck_picker.get_popup(), range(deck_options.size()), 0, func(index):
@@ -4360,10 +4365,7 @@ func show_race_badge(card: TextureRect, mask: int, seat: int = 0) -> void:
 	badge.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	badge.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	badge.z_index = 2
-	for cell in range(26):
-		if mask == (1 << cell):
-			badge.texture = duel_art.race_icon(cell)
-			break
+	badge.texture = duel_art.race_icon(mask)
 	if badge.texture == null:
 		badge.free()
 		return
@@ -5626,13 +5628,7 @@ func show_effect_prompt() -> void:
 	if not races.is_empty():
 		var portraits: Array = []
 		for choice in races:
-			var mask := int(choice.race_mask)
-			var cell := -1
-			for i in range(26):
-				if mask == (1 << i):
-					cell = i
-					break
-			portraits.append({"label": choice.race_name, "cell": cell})
+			portraits.append({"label": choice.race_name, "race": int(choice.race_mask)})
 		open_prompt_window("Choose a monster Type.", DuelPrompt.Mode.RACE,
 			func(index: int): act(races[index]), Callable(), [], 0, portraits)
 		return
@@ -6319,10 +6315,16 @@ func card_texture(card: Dictionary, fetch_upgrade := true) -> Texture2D:
 	var path := str(card.get("image", ""))
 	var frame := texture_at(path)
 	var code := int(card.id)
+	var anime_manga := bool(card.get("anime_manga", false))
 	if bool(card.get("artwork_selected", false)):
 		return frame
+	if anime_manga and fetch_upgrade and card_image_fetcher.is_rejected(card):
+		return anime_card_fallback.render(card)
 	if code != 70781052:
 		if fetch_upgrade and (path.is_empty() or path.get_file().get_basename() == str(code)):
+			if anime_manga:
+				var fallback := func(display: ImageTexture): return anime_card_fallback.render(card, display)
+				return card_image_fetcher.artwork(code, frame, card_back, str(card.name), fallback)
 			return card_image_fetcher.artwork(code, frame, card_back)
 		return frame
 	const key := "summoned-skull-original"

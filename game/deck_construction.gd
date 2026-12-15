@@ -56,6 +56,8 @@ var art: Art
 var deck_picker := MenuButton.new()
 var face_cache := {}
 var face_for: Callable
+var is_artwork_rejected: Callable
+var toggle_artwork: Callable
 var back: Texture2D
 var deck: Dictionary
 var expanded := false
@@ -494,8 +496,8 @@ func thumbnail(card: Dictionary) -> Texture2D:
 		var texture: Texture2D
 		var path := str(card.image)
 		var pixels := Image.load_from_file(path) if not path.is_empty() and code != 70781052 else null
-		if pixels != null and not pixels.is_empty() and (
-				CardImageFetcher.is_hd(pixels.get_size()) or card.get("artwork_selected", false)):
+		if pixels != null and not pixels.is_empty() and not card.get("anime_manga", false) and (
+				card.get("artwork_selected", false) or CardImageFetcher.is_hd(pixels.get_size())):
 			pixels.resize(66, 98, Image.INTERPOLATE_BILINEAR)
 			texture = ImageTexture.create_from_image(pixels)
 		else:
@@ -529,10 +531,9 @@ func draw_icons(card: Dictionary,y: int) -> void:
 	var race := int(card.get("race",0))
 	if attr > 0:
 		draw_row_icon(icon_cell("icon_zokusei", [4,2,3,5,0,1,9][clampi(roundi(log(attr)/log(2)),0,6)]), Vector2(112,y))
-	if race > 0:
-		var cell := roundi(log(race)/log(2))
-		if cell < 26:
-			draw_row_icon(art.race_icon(cell), Vector2(129,y))
+	var race_texture := art.race_icon(race)
+	if race_texture != null:
+		draw_row_icon(race_texture, Vector2(129,y))
 	draw_rating(card, Vector2(147,y))
 
 
@@ -859,11 +860,23 @@ func show_context(card: Dictionary, section: String,index: int) -> void:
 		context.add_item("Move to "+target.capitalize()+" Deck",1)
 		context.set_item_disabled(0,deck[target].size()>=(60 if target=="main" else 15))
 		context.add_item("Remove",2)
+	if bool(card.get("anime_manga", false)) and not bool(card.get("artwork_selected", false)) and toggle_artwork.is_valid():
+		context.add_separator()
+		context.add_item("Restore Artwork" if is_artwork_rejected.call(card) else "Reject Artwork", 4)
 	context.position = Vector2i(DisplayServer.mouse_get_position()) if not context.is_embedded() else Vector2i(get_viewport().get_mouse_position())
 	context.popup()
 
 func context_choice(id: int) -> void:
-	if id == 3:
+	if id == 4:
+		if toggle_artwork.call(context_card):
+			var code := int(context_card.id)
+			face_cache.erase(code)
+			thumb_cache.erase(code)
+			build_shelves()
+			build_browser()
+			inspected = -1
+			inspect(context_card)
+	elif id == 3:
 		add_card(context_card,home_section(context_card))
 	elif id == 0:
 		add_card(context_card,"side")
