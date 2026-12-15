@@ -192,7 +192,7 @@ var hovered_location: Array = []
 var hovered_choice := 0
 var automatic_placement := true
 var classic_field_spells := true
-var house_rules := {"draw_two": false, "normal_two": false, "grave_tribute": false}
+var house_rules := {"draw_two": false, "normal_two": false, "grave_tribute": false, "generic": false}
 var grave_tribute_list: DuelDeckList
 var house_rule_buttons: Dictionary = {}
 var outside_card_button: Button
@@ -333,7 +333,7 @@ func _ready() -> void:
 	ai_log_button = button_item(control_buttons, "AI Log", show_ai_log)
 	ai_log_button.process_mode = Node.PROCESS_MODE_ALWAYS
 	ai_log_button.hide()
-	var rule_labels := {"draw_two": "Draw 2", "normal_two": "N2", "grave_tribute": "Tribute using GY"}
+	var rule_labels := {"draw_two": "Draw 2", "normal_two": "N2", "grave_tribute": "Tribute using GY", "generic": "Generic Yu-Gi-Oh"}
 	for rule in house_rules:
 		var toggle := button_item(control_buttons, rule_labels[rule], request_house_rule_toggle.bind(rule))
 		toggle.toggle_mode = true
