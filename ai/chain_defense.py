@@ -14,7 +14,10 @@ MIRROR_FORCE=44095762
 NEGATE_ATTACK=14315573
 WABOKU=12607053
 ROAR=36361633
-TRACKED_TARGETS=SINGLE_MONSTER_LOCKS|RINGS|{TRAP_HOLE}
+# Single-target monster effects also commit their native selected slots.
+# Bounce counts as removal from the board, not literal destruction.
+MONSTER_REMOVALS=frozenset({54652250,7089711,93920745,81480460,81480461})
+TRACKED_TARGETS=SINGLE_MONSTER_LOCKS|RINGS|{TRAP_HOLE}|MONSTER_REMOVALS
 ATTACK_STOPS={NEGATE_ATTACK,WABOKU,ROAR}
 
 def code_of(c):
@@ -33,8 +36,9 @@ def pending_links(v):
 
 def destroys(v,code,targets=()):
     row={m.slot:m for m in v.opposing}
-    if code in RINGS|{TRAP_HOLE}:
-        return {s for enemy,s in targets if enemy and s in row and not row[s].effect_protection}
+    if code in RINGS|{TRAP_HOLE}|MONSTER_REMOVALS:
+        return {s for enemy,s in targets if enemy and s in row and
+                (code in (7089711,93920745) or not row[s].effect_protection)}
     if code==MIRROR_FORCE:
         return {m.slot for m in v.opposing if m.face_up and m.in_attack and not m.effect_protection}
     if code in v.crush_card_codes:
@@ -55,7 +59,8 @@ def winning_ring(v,code,targets):
 
 def coordinate(v,ranked):
     """Return final score adjustments, after specialist/continuation bonuses."""
-    from ai.early_defense import circle_rank, incoming_damage
+    from ai.early_defense import circle_rank, incoming_damage, pronged_exchange
+    from ai.early_rules import TWO_PRONGED
     from ai.kaiba_blueeyes import ring_rank
     r=from_view(v)
     if r.trap_negated or r.trap_prohibited:
@@ -74,6 +79,7 @@ def coordinate(v,ranked):
         if code in RINGS:
             ring_targets.update((enemy,s) for enemy,s in targets)
             win_targets.update(winning_ring(v,code,targets))
+    removed.update(v.pronged_reserved_enemy)
     codes={code for code,_ in pending}
     covered=removed|locked
     attackers={m.slot for m in v.opposing if m.face_up and m.in_attack and m.card
@@ -92,12 +98,16 @@ def coordinate(v,ranked):
         code=code_of(c)
         if c.action not in ("activate","chain") or item.score<=-100000000 or card_activation_state(c,v):
             continue
-        if code not in TRACKED_TARGETS|ATTACK_STOPS|{MIRROR_FORCE}|set(v.crush_card_codes):
+        if code not in TRACKED_TARGETS|ATTACK_STOPS|{MIRROR_FORCE,TWO_PRONGED}|set(v.crush_card_codes):
             continue
         # Determine actual intended scope. Ring may choose between several
         # monsters; only the positively ranked, preferred target is relevant.
         targets=set()
         winning=False
+        if code==TWO_PRONGED:
+            if win_targets or not pronged_exchange(v):
+                veto(i,"avoid_redundant_pronged_removal")
+            continue
         if code==TRAP_HOLE:
             if v.opposing_normal_summon_slot is not None:
                 targets={(True,v.opposing_normal_summon_slot)}
@@ -141,7 +151,7 @@ def coordinate(v,ranked):
                 continue
         if code in RINGS and targets:
             slot=next(iter(targets))[1]
-            if slot in removed or (slot in locked and not winning):
+            if (slot in removed or slot in locked) and not winning:
                 veto(i,"ring_target_already_covered")
                 continue
             if lethal and full_stop and not winning and next(m for m in v.opposing if m.slot==slot).card.attack>=v.life:
