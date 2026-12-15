@@ -215,6 +215,9 @@ def soul_exchange_followups(v):
 
 def tactical(c,v,profile,mandatory):
     a=c.action; card=c.card; code=card.code if card else c.source_code
+    from ai.lp_support import lp_support_value
+    support=lp_support_value(c,v)
+    if support is not None:return support
     threat=strongest_attack(v.opposing); strength=strongest_attack(v.own)
     if a=="set_spell_trap":
         deferred=delayed_spell_value(card,v)
