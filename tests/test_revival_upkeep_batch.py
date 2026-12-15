@@ -9,12 +9,13 @@ from ai.shared_decisions import (_conserve_low_value_revival, _price_known_bounc
     _prefer_uncommitted_removal, _prefer_viable_attacker_to_speculative_set,
     _verified_control_lethal, _validate_immediate_battle_prediction,
     _preserve_defensive_normal_monsters, _prefer_soul_exchange_to_wasteful_placement,
-    _conserve_single_target_raigeki, _conserve_boosts_against_live_wall)
+    _conserve_single_target_raigeki, _conserve_boosts_against_live_wall,
+    _prefer_ready_removal_before_boost)
 from ai.kaiba_blueeyes import negate_counter_worth
 from ai.decks.early_era import preparation_priority
 from ai.chain_defense import TRACKED_TARGETS, coordinate
 from ai.early_defense import pending_removed, pronged_exchange
-from ai.predictive import initial, projected_battle
+from ai.predictive import initial, projected_battle, transitions
 from ai.early_defense import card_destruction_value
 from ai.kaiba_mixed import imperial_order_payment, OLD_IMPERIAL_ORDER, prefer_profitable_barrel_tribute
 from ai.decks.yugi_set1 import wall_revival_trade, wall_revival_rank, revive_rank
@@ -557,3 +558,68 @@ class BatchRegressionTests(unittest.TestCase):
         result=[scored(0,"activate",mega,score=1060),scored(1,"battle_phase",score=20)]
         _conserve_boosts_against_live_wall(v,result)
         self.assertEqual(result[0].score,1060)
+
+
+    def test_wall_not_normal_summoned_to_destroy_weak_attacker(self):
+        rat=Card(549481,500,2000,4)
+        v=view(hand=(WALL,),opposing=(Monster(0,rat,True,True),),
+               life=8000,opposing_life=8000,normal_available=True,battle_available=True,
+               card_types=TYPES+((rat.code,17),))
+        result=[scored(0,"normal_summon",WALL,score=240),
+                scored(1,"set_monster",WALL,score=50)]
+        _preserve_defensive_normal_monsters(v,result)
+        self.assertLess(result[0].score,0)
+        self.assertNotIn(("normal_summon",WALL.code),
+                         [key for key,_ in transitions(initial(v),dict(v.card_types))])
+
+    def test_wall_attack_placement_preserved_for_real_lethal(self):
+        v=view(hand=(WALL,),own=(Monster(0,VORSE,True,True),),
+               opposing_life=2800,normal_available=True,battle_available=True)
+        result=[scored(0,"normal_summon",WALL,score=1001000),
+                scored(1,"set_monster",WALL,score=50)]
+        _preserve_defensive_normal_monsters(v,result)
+        self.assertEqual(result[0].score,1001000)
+        self.assertIn(("normal_summon",WALL.code),
+                      [key for key,_ in transitions(initial(v),dict(v.card_types))])
+
+    def test_wall_not_flipped_up_for_chip_damage(self):
+        v=view(own=(Monster(0,WALL,False,False),),
+               life=8000,opposing_life=8000,battle_available=True)
+        result=[scored(0,"reposition",WALL,slot=0,score=340),
+                scored(1,"end_phase")]
+        _preserve_defensive_normal_monsters(v,result)
+        self.assertLess(result[0].score,0)
+        self.assertNotIn(("reposition",WALL.code),
+                         [key for key,_ in transitions(initial(v),dict(v.card_types))])
+
+    def test_predictor_does_not_attack_with_giant_after_wipe_for_chip(self):
+        v=view(hand=(GIANT,),life=8000,opposing_life=5700,
+               normal_available=True,battle_available=True)
+        keys=[key for key,_ in transitions(initial(v),dict(v.card_types))]
+        self.assertIn(("set_monster",GIANT.code),keys)
+        self.assertNotIn(("normal_summon",GIANT.code),keys)
+
+    def test_save_raigeki_when_giant_can_hold_lone_la_jinn(self):
+        jinn=Card(97590747,1800,1000,4)
+        raigeki=Card(12580477,0,0,0)
+        v=view(hand=(GIANT,raigeki),opposing=(Monster(1,jinn,True,True),),
+               life=8000,opposing_life=5700,normal_available=True,battle_available=True,
+               card_types=TYPES+((jinn.code,17),(raigeki.code,2)))
+        result=[scored(0,"activate",raigeki,score=379.87),
+                scored(1,"set_monster",GIANT,score=98.75)]
+        _conserve_single_target_raigeki(v,result)
+        self.assertLess(result[0].score,0)
+
+    def test_resolve_man_eater_bug_before_redundant_megamorph(self):
+        bug=Card(54652250,450,600,2)
+        mega=Card(22046459,0,0,0)
+        blue=Card(89631139,3000,2500,8)
+        v=view(hand=(mega,blue),own=(Monster(1,bug,False,False),
+                                     Monster(2,WALL,True,True)),
+               opposing=(Monster(0,WALL,True,True),),
+               life=7500,opposing_life=5400,normal_available=True,battle_available=True,
+               card_types=TYPES+((bug.code,0x200021),(mega.code,262146),(blue.code,17)))
+        result=[scored(0,"activate",mega,score=342.26),
+                scored(1,"reposition",bug,slot=1,score=55)]
+        _prefer_ready_removal_before_boost(v,result)
+        self.assertGreater(result[1].score,result[0].score)
