@@ -103,6 +103,7 @@ SNATCH=45986603
 PREMATURE=70828912
 HEAVY_STORM=19613556
 DUSTERS={18144506,18144507}
+SPELLBINDING_CIRCLES={18807108,18807109}
 
 # Public continuous attack taxes and protection equips. A face-down
 # card's possible identity is never used to justify these exceptions.
@@ -212,6 +213,51 @@ def own_live_snatch(v):
     return any(not source and not target and k==SNATCH
                for source,target,_,k in v.equip_links)
 
+def circle_sweep_lethal(v,choice=None):
+    """Conservative immediate win unlocked by removing only enemy Circles.
+
+    Do not invent a future summon, an unknown defender's statistics, or
+    the effect of sacrificing our own active backrow. An observed lock
+    must belong to a Circle being destroyed. Other attack restrictions
+    remain in force. Only override the card-economy rule when a direct
+    attack sequence on the now-empty backrow and field is sufficient.
+    """
+    if (v.opponent_turn or v.main_phase_2 or not v.battle_available
+            or v.battle_active or v.opposing or v.attack_declarations_blocked
+            or v.opposing_battle_protected or v.equip_links or v.stolen_slots):
+        return False
+    row=records(v)
+    if any(not enemy and face and not (choice is not None
+           and choice.origin_zone in (SZONE,FZONE) and choice.origin_slot==slot)
+           for enemy,slot,k,face in row):
+        return False
+    sources={(enemy,slot):k for enemy,slot,k,face in row if face}
+    if not any(enemy and k in SPELLBINDING_CIRCLES for (enemy,slot),k in sources.items()):
+        return False
+    def freed(m):
+        locks=[sources.get((enemy,slot)) if enemy else None
+               for enemy,slot,target in v.attack_lock_sources if target==m.slot]
+        return bool(locks) and all(k in SPELLBINDING_CIRCLES for k in locks)
+    attackers=[m for m in v.own if m.card and m.face_up and m.in_attack
+               and not m.cannot_direct_attack]
+    before=sum(m.card.attack for m in attackers if not m.cannot_attack)
+    after=sum(m.card.attack for m in attackers if not m.cannot_attack or freed(m))
+    return before<v.opposing_life<=after
+
+
+def circle_sweep_cost_veto(code,v,choice=None):
+    """Do not sacrifice a friendly backrow just to remove a single-body lock."""
+    if code!=HEAVY_STORM:
+        return False
+    own,enemy=sweep_counts(v,code,choice)
+    if not own or not enemy:
+        return False
+    opposing=[(k,face) for e,slot,k,face in records(v)
+              if e and not (face and spent_chain_card(k,True,slot,v))]
+    return (bool(opposing) and all(face and k in SPELLBINDING_CIRCLES for k,face in opposing)
+            and enemy-own<2 and not circle_sweep_lethal(v,choice))
+
+
 def critical_sweep_value(code,v,choice=None):
     """Net S/T advantage, with specific public tactical exceptions.
 
@@ -233,6 +279,8 @@ def critical_sweep_value(code,v,choice=None):
     storm=code==HEAVY_STORM
     own,enemy=sweep_counts(v,code,choice)
     if not enemy:return -10000
+    if circle_sweep_cost_veto(code,v,choice):return -10000
+    circle_lethal=storm and own and circle_sweep_lethal(v,choice)
     from ai.kaiba_destiny import own_board_progress, enemy_board_progress, board_present, combo_possible
     own_destiny=own_board_progress(v) or int(board_present(v) and combo_possible(v))
     enemy_destiny=enemy_board_progress(v)
@@ -289,8 +337,13 @@ def critical_sweep_value(code,v,choice=None):
              for e,k in public_locks(v))
     row={(e,i):k for e,i,k,face in records(v) if face}
     lock=lock or any(source and live(row.get((source,slot))) and
+                     (not (storm and own and row.get((source,slot)) in SPELLBINDING_CIRCLES)
+                      or circle_lethal) and
                      any(m.slot==target for m in attackers)
                      for source,slot,target in v.attack_lock_sources)
+    # A single-monster Circle is not a blanket attack lock, and must not
+    # supply the expensive Storm exception when other backrow is present.
+    lock=lock or circle_lethal
     tax=bool(available_cards and any(live(k) for k in ATTACK_TAXES))
     # Preserve the single-Snatch/Premature removal correction. Enemy Snatch
     # returning a stronger body is a real improvement, even on a small row.

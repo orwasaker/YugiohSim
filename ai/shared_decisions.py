@@ -924,7 +924,7 @@ def apply_shared_preferences(v,ranked,profile=None,plan_intents=None):
     empty_field_defense(v,result)
     # Final voluntary safety veto, after all tactical and plan bonuses.
     from ai.consequences import wipe_damage, target_is_unsafe, unsafe_materials
-    from ai.backrow_removal import SINGLE_DESTRUCTION, records, target_value
+    from ai.backrow_removal import SINGLE_DESTRUCTION, records, target_value, circle_sweep_cost_veto
     from ai.kaiba_blueeyes import SOUL, soul_options, RINGS
     from ai.early_rules import VOLUNTARY
     optional=any(x.choice.action in VOLUNTARY for x in result)
@@ -957,6 +957,9 @@ def apply_shared_preferences(v,ranked,profile=None,plan_intents=None):
         unsafe=False
         if optional and c.action in ("activate","chain"):
             unsafe=wipe_damage(code,v)>=v.life
+            if circle_sweep_cost_veto(code,v,c):
+                result[i]=_with_score(item,min(item.score,-10000),"preserve_backrow_against_circle")
+                continue
             if code==SOUL and not soul_options(v):unsafe=True
             if code in SINGLE_DESTRUCTION and not unsafe:
                 candidates=[target_value(code,e,slot,k,face,v) for e,slot,k,face in records(v)

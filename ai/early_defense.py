@@ -326,6 +326,13 @@ def card_destruction_value(v,choice):
             if offensive_control(v) else None)
         if future is not None and soul_options(future):
             return -10000
+    # When undefended, even a modest legal Normal Set is a known
+    # resource. Deploy it before gambling on a hand refresh. Kuriboh
+    # and protected Exodia pieces retain their separate hand policies.
+    if not v.own and v.normal_available and any(
+            normal_monster(c,v) and 1<=c.level<=4 and c.code!=KURIBOH
+            and not (v.exodia_possible and c.code in EXODIA) for c in hand):
+        return -10000
     # Preserve a known useful low-level monster even after the current
     # Normal Summon was used. Next-turn reserves do not become dead cards
     # just because they cannot be deployed immediately. Guaranteed deck-out
