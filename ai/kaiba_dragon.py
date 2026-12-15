@@ -40,12 +40,20 @@ def equip_rank(v,m,code):
         return -10000
     if m.slot in v.stolen_slots:
         return -10000
+    from ai.predictive import DYNAMIC_EQUIPS, equip_context_allowed
+    state=initial(v)
+    if not equip_context_allowed(state,code,m):
+        return -10000
     old=m.card.attack
-    new=old+EQUIPS[code]+(500 if m.card.code==93013676 and not m.disabled and not from_view(v).monster_negated else 0)
+    # In a target prompt the newly activated equip is already on the
+    # field. For an activation probe account for its future placement.
+    child=equip_transition(state,code,m,already_in_back=v.effect_code==code or any(
+        c.code==code for c in v.ready_set_spells))
+    new=next(x.card.attack for x in child.own if x.slot==m.slot)
     if v.battle_available and all(t.card for t in v.opposing):
         state=initial(v)
         before=projected_battle(state,rule_trades=True)
-        after=projected_battle(equip_transition(state,code,m),rule_trades=True)
+        after=projected_battle(child,rule_trades=True)
         if before.enemy_life<=0 or after.life<=0:
             return -10000
         if after.enemy_life<=0:
