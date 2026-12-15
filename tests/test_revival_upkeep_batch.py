@@ -4,7 +4,8 @@ from dataclasses import replace
 from ai.observation import Card, Monster, Observation, Choice
 from ai.decks.beatdown import ScoredChoice
 from ai.shared_decisions import (_conserve_low_value_revival, _price_known_bounce_equips,
-    _prefer_actual_premature_target, _complete_public_summon_lethal, _defer_equal_lp_megamorph)
+    _prefer_actual_premature_target, _complete_public_summon_lethal, _defer_equal_lp_megamorph,
+    _complete_public_position_lethal, _prefer_mask_recovery)
 from ai.early_defense import card_destruction_value
 from ai.kaiba_mixed import imperial_order_payment, OLD_IMPERIAL_ORDER, prefer_profitable_barrel_tribute
 from ai.decks.yugi_set1 import wall_revival_trade, wall_revival_rank, revive_rank
@@ -263,3 +264,76 @@ class BatchRegressionTests(unittest.TestCase):
         result=[scored(0,"attack",VORSE,slot=0,score=64.17),scored(1,"main_phase_2")]
         _price_known_bounce_equips(v,result)
         self.assertLess(result[0].score,result[1].score)
+
+
+    def test_lethal_flip_summon_ancient_lamp(self):
+        lamp=Card(54912977,900,1400,3)
+        skull=Card(70781052,2500,1200,6)
+        v=view(own=(Monster(0,skull,True,True),Monster(1,lamp,False,False)),
+               normal_available=False,battle_available=True,life=3700,opposing_life=2850,
+               card_types=TYPES+((lamp.code,33),(skull.code,17)))
+        result=[scored(0,"reposition",lamp,slot=1,score=-10000),
+                scored(1,"battle_phase",score=23.61)]
+        _complete_public_position_lethal(v,result)
+        self.assertGreater(result[0].score,result[1].score)
+
+    def test_lethal_position_change_does_not_ignore_flip_reset(self):
+        jar=Card(34124316,900,900,3)
+        skull=Card(70781052,2500,1200,6)
+        v=view(own=(Monster(0,skull,True,True),Monster(1,jar,False,False)),
+               battle_available=True,opposing_life=2850,
+               card_types=TYPES+((jar.code,0x200021),(skull.code,17)))
+        result=[scored(0,"reposition",jar,slot=1,score=-10000),
+                scored(1,"battle_phase",score=23.61)]
+        _complete_public_position_lethal(v,result)
+        self.assertLess(result[0].score,0)
+
+    def test_nonlethal_position_change_keeps_normal_policy(self):
+        lamp=Card(54912977,900,1400,3)
+        v=view(own=(Monster(0,VORSE,True,True),Monster(1,lamp,False,False)),
+               battle_available=True,opposing_life=5000)
+        result=[scored(0,"reposition",lamp,slot=1,score=-10000),
+                scored(1,"battle_phase",score=23.61)]
+        _complete_public_position_lethal(v,result)
+        self.assertEqual(result[0].score,-10000)
+
+    def test_mask_mirror_force_over_negate_attack(self):
+        mirror=Card(44095762,0,0,0)
+        negate=Card(14315573,0,0,0)
+        v=view(effect_code=28933734,opponent_turn=True,battle_active=True,
+               opposing=(Monster(0,VORSE,True,True),Monster(1,HORSE,True,True)))
+        result=[scored(0,"grave_target",negate,score=1100),
+                scored(1,"grave_target",mirror,score=220)]
+        _prefer_mask_recovery(v,result)
+        self.assertGreater(result[1].score,result[0].score)
+
+    def test_mask_negate_when_enemy_indestructible_by_effect(self):
+        mirror=Card(44095762,0,0,0)
+        negate=Card(14315573,0,0,0)
+        v=view(effect_code=28933734,opposing=(Monster(0,VORSE,True,True,effect_protection=True),))
+        result=[scored(0,"grave_target",negate,score=1100),
+                scored(1,"grave_target",mirror,score=220)]
+        _prefer_mask_recovery(v,result)
+        self.assertGreater(result[0].score,result[1].score)
+
+    def test_mask_ring_contextual_life_and_lethal(self):
+        mirror=Card(44095762,0,0,0)
+        ring=Card(511000824,0,0,0)
+        negate=Card(14315573,0,0,0)
+        v=view(effect_code=28933734,life=1550,opposing_life=6500,
+               opposing=(Monster(0,VORSE,True,True),))
+        def rank(v):
+            result=[scored(0,"grave_target",ring,score=220),
+                    scored(1,"grave_target",mirror,score=220),
+                    scored(2,"grave_target",negate,score=1100)]
+            _prefer_mask_recovery(v,result)
+            return max(result,key=lambda x:x.score).choice.card.code
+        self.assertEqual(rank(v),mirror.code)
+        self.assertEqual(rank(replace(v,life=4000,opposing_life=1500)),ring.code)
+
+    def test_mask_single_trap_target_still_retrieved(self):
+        negate=Card(14315573,0,0,0)
+        v=view(effect_code=28933734)
+        result=[scored(0,"grave_target",negate,score=1100)]
+        _prefer_mask_recovery(v,result)
+        self.assertEqual(result[0].score,1100)
