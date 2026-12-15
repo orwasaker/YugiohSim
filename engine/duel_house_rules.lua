@@ -283,3 +283,91 @@ update:SetOperation(function()
     end
 end)
 Duel.RegisterEffect(update,0)
+
+
+-- Generic Mode's explicit alternate inherent summon procedures.
+-- Keep the printed procedures registered and leave their ranges unchanged.
+local special_rules={
+    [50705071]="metal", [64335804]="metal",
+    [25833572]="guardian", [14141448]="moth", [48579379]="ultimate_moth"
+}
+local special_registered={}
+local function special_pool(c,tp,rule)
+    local g=Duel.GetReleaseGroup(tp):Filter(function(tc)
+        if not tc:IsControler(tp) or not tc:IsLocation(LOCATION_MZONE) then return false end
+        if rule=="moth" then return tc:GetDefense()>=2000 end
+        if rule=="ultimate_moth" then return tc:GetDefense()>=2500 or tc:GetAttack()>=2600 end
+        return tc:IsType(TYPE_MONSTER)
+    end,c)
+    if rule=="metal" then
+        g:Merge(Duel.GetMatchingGroup(function(tc)
+            return tc:IsType(TYPE_SPELL|TYPE_TRAP) and tc:IsAbleToGraveAsCost()
+        end,tp,LOCATION_ONFIELD,0,nil))
+    elseif rule=="ultimate_moth" then
+        g:Merge(Duel.GetMatchingGroup(function(tc)
+            return tc:IsType(TYPE_MONSTER) and tc:IsAbleToRemoveAsCost()
+                and (tc:GetDefense()>=2500 or tc:GetAttack()>=2600)
+        end,tp,LOCATION_GRAVE,0,nil))
+    end
+    return g
+end
+local function special_count(rule)
+    return rule=="guardian" and 3 or (rule=="metal" and 2 or 1)
+end
+local function special_check(rule)
+    return function(sg,e,tp)
+        local field=sg:Filter(Card.IsLocation,nil,LOCATION_MZONE)
+        if rule=="metal" and (#field~=1 or sg:FilterCount(Card.IsType,nil,TYPE_SPELL|TYPE_TRAP)~=1) then
+            return false
+        end
+        return Duel.GetMZoneCount(tp,field,tp)>0
+    end
+end
+local function add_special_rule(c,rule)
+    local proc=Effect.CreateEffect(c)
+    proc:SetType(EFFECT_TYPE_FIELD)
+    proc:SetCode(EFFECT_SPSUMMON_PROC)
+    proc:SetProperty(EFFECT_FLAG_UNCOPYABLE|EFFECT_FLAG_CANNOT_DISABLE)
+    proc:SetRange(rule=="metal" and LOCATION_DECK or LOCATION_HAND)
+    proc:SetCondition(function(e,sc)
+        if sc==nil then return true end
+        if not generic_enabled or not sc:IsControler(0) then return false end
+        local n=special_count(rule)
+        return aux.SelectUnselectGroup(special_pool(sc,0,rule),e,0,n,n,special_check(rule),0)
+    end)
+    proc:SetTarget(function(e,tp,eg,ep,ev,re,r,rp,sc)
+        local n=special_count(rule)
+        local check=special_check(rule)
+        local g=aux.SelectUnselectGroup(special_pool(sc,tp,rule),e,tp,n,n,check,1,tp,HINTMSG_RELEASE,check,nil,true)
+        if #g~=n or not check(g,e,tp) then return false end
+        g:KeepAlive()
+        e:SetLabelObject(g)
+        return true
+    end)
+    proc:SetOperation(function(e,tp,eg,ep,ev,re,r,rp,sc)
+        local g=e:GetLabelObject()
+        if not g then return end
+        local field=g:Filter(Card.IsLocation,nil,LOCATION_MZONE)
+        local grave=g:Filter(Card.IsLocation,nil,LOCATION_GRAVE)
+        local st=g-field-grave
+        if #st>0 then Duel.SendtoGrave(st,REASON_COST) end
+        if #field>0 then Duel.Release(field,REASON_COST) end
+        if #grave>0 then Duel.Remove(grave,POS_FACEUP,REASON_COST) end
+        g:DeleteGroup()
+    end)
+    c:RegisterEffect(proc)
+end
+local special_update=Effect.GlobalEffect()
+special_update:SetType(EFFECT_TYPE_FIELD|EFFECT_TYPE_CONTINUOUS)
+special_update:SetCode(EVENT_ADJUST)
+special_update:SetOperation(function()
+    for c in Duel.GetMatchingGroup(function(tc)
+        return special_rules[tc:GetOriginalCode()]~=nil
+    end,0,LOCATION_HAND|LOCATION_DECK,0,nil):Iter() do
+        if not special_registered[c] then
+            special_registered[c]=true
+            add_special_rule(c,special_rules[c:GetOriginalCode()])
+        end
+    end
+end)
+Duel.RegisterEffect(special_update,0)
