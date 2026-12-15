@@ -432,6 +432,9 @@ def mega_rank(m,v,enemy):
         return -10000
     if enemy!=(v.life>v.opposing_life):
         return -10000
+    from ai.predictive import equip_context_allowed
+    if not equip_context_allowed(initial(v),MEGA,m,enemy):
+        return -10000
     old=m.card.attack
     original=dict(v.original_attacks).get(m.card.code,old)
     already=any(target_enemy==enemy and slot==m.slot and code==MEGA for _,target_enemy,slot,code in v.equip_links)
