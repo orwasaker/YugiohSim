@@ -147,6 +147,135 @@ def _complete_public_summon_lethal(v,result):
                                   "complete_public_lethal_normal_summon")
 
 
+
+def _complete_public_position_lethal(v,result):
+    """Prefer a native legal ATK-position change that completes lethal.
+
+    Unlike a Normal Summon, this does not require an unused Normal Summon
+    or a free monster zone. Do not assume the outcome of an unresolved
+    FLIP effect (particularly board resets), or invent a position change.
+    """
+    from ai.predictive import initial, projected_battle, battle_restricted, requires_flip_resolution
+    if (v.opponent_turn or v.battle_active or v.main_phase_2 or not v.battle_available
+            or any(m.card is None for m in v.opposing)):
+        return
+    if not any(x.choice.action=="battle_phase" for x in result):
+        return
+    options=[(i,x) for i,x in enumerate(result) if x.choice.action=="reposition"]
+    if not options:
+        return
+    state=initial(v)
+    if battle_restricted(state):
+        return
+    before=projected_battle(state,rule_trades=True)
+    if before.enemy_life<=0:
+        return
+    types=dict(v.card_types)
+    for i,item in options:
+        c=item.choice
+        m=next((m for m in v.own if m.slot==c.slot),None)
+        if (m is None or m.card is None or m.in_attack or m.cannot_attack
+                or m.cannot_change_position or m.slot in v.position_locks):
+            continue
+        if not m.face_up and not m.disabled and not from_view(v).monster_negated and (
+                is_flip(m.card,v) or requires_flip_resolution(m.card,types)):
+            continue
+        if "avoid_known_lethal_consequence" in item.contributions:
+            continue
+        card=m.card if m.face_up else boosted(m.card,v)
+        if card.attack<=0:
+            continue
+        future=replace(v,own=tuple(replace(n,card=card,face_up=True,in_attack=True)
+                                   if n.slot==m.slot else n for n in v.own))
+        after=projected_battle(initial(future),rule_trades=True)
+        if after.life>0 and after.enemy_life<=0:
+            result[i]=_with_score(item,max(item.score,1000000+1000),
+                                  "complete_public_lethal_position_change")
+
+
+def _mask_recovery_rank(v,card,base=0):
+    """Value a trap for future use, not as a response in this battle.
+
+    Retrieval gives a hand card, not a ready Trap. Public targets only
+    inform prospective value; no assumption that they survive until set.
+    """
+    from ai.kaiba_blueeyes import RINGS, RING
+    from ai.early_rules import MIRROR_FORCE, removable
+    from ai.consequences import unsafe_materials
+    code=card.code
+    negate=14315573
+    enemies=tuple(m for m in v.opposing if m.face_up and m.card)
+    attackers=tuple(m for m in enemies if m.card.attack>0 and
+                    (m.in_attack or not m.cannot_change_position))
+    # A temporary attack lock may expire before the recovered trap is live.
+    # A known effect-protected attacker is a reason to value a phase stop.
+    destroyable=tuple(m for m in attackers if not m.effect_protection
+                      and not unsafe_materials(v,enemy_slots=(m.slot,)))
+    copies=sum(h.code==code for h in v.hand)+v.own_backrow.count(code)
+    defense_reserve=any(h.code in (MIRROR_FORCE,negate,12607053) for h in v.hand) or any(
+        k in (MIRROR_FORCE,negate,12607053) for k in v.own_backrow)
+    score=max(65,min(165,base))
+    if code==MIRROR_FORCE:
+        score=205+min(45,15*len(destroyable))
+        if attackers and not destroyable:
+            score=105
+        elif len(destroyable)<len(attackers):
+            score-=25
+        if not defense_reserve:
+            score+=12
+    elif code==negate:
+        score=170
+        if attackers and not destroyable:
+            score+=65
+        elif len(destroyable)<len(attackers):
+            score+=25
+        if not defense_reserve:
+            score+=12
+    elif code in RINGS:
+        safe=[]
+        for m in enemies:
+            if not removable(m) or unsafe_materials(v,enemy_slots=(m.slot,)):
+                continue
+            atk=m.card.attack
+            if code not in (RING,511000825):
+                if atk>v.opposing_life:
+                    continue
+                atk=dict(v.original_attacks).get(m.card.code,atk)
+            if 0<atk<v.life:
+                safe.append(atk)
+        if any(atk>=v.opposing_life for atk in safe):
+            score=360+min(25,max(safe)/100)
+        elif safe:
+            score=165+min(45,max(safe)/60)
+            if defense_reserve:
+                score+=12
+        else:
+            # Unsafe on the present board, but still a possible resource
+            # after LP or targets change. Never penalize it as a dead card.
+            score=110 if enemies else 155
+    elif code==4206964: # Trap Hole needs a future qualifying Normal Summon.
+        score=155
+    elif code in (18807108,18807109):
+        score=150+min(20,10*len(attackers))
+    elif code==TWO_PRONGED:
+        score=130 if len(v.own)>=2 and enemies else 95
+    return score-25*copies
+
+
+def _prefer_mask_recovery(v,result):
+    if v.effect_code!=28933734:
+        return
+    indices=[i for i,x in enumerate(result) if x.choice.action in (
+        "grave_target","select_card","select_toggle","effect_target")
+        and x.choice.card is not None and not x.choice.opposing_target]
+    if len(indices)<2:
+        return
+    for i in indices:
+        item=result[i]
+        result[i]=_with_score(item,_mask_recovery_rank(v,item.choice.card,item.score),
+                              "mask_contextual_trap_recovery")
+
+
 def _defer_equal_lp_megamorph(v,result,plan_intents=None):
     """Do not spend Megamorph before a speculative future LP payment.
 
@@ -1180,6 +1309,8 @@ def apply_shared_preferences(v,ranked,profile=None,plan_intents=None):
     _conserve_low_value_revival(v,result,plan_intents)
     _prefer_actual_premature_target(v,result)
     _complete_public_summon_lethal(v,result)
+    _complete_public_position_lethal(v,result)
+    _prefer_mask_recovery(v,result)
     _defer_equal_lp_megamorph(v,result,plan_intents)
     _price_known_bounce_equips(v,result)
     _prefer_strongest_reborn(v,result)
