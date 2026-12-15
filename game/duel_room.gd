@@ -6065,8 +6065,16 @@ func show_ritual_requirement(choice: Dictionary) -> void:
 	open_prompt_window(question, DuelPrompt.Mode.NOTICE, Callable(), Callable(), [], 0, [], choice)
 	if choice.targets.any(func(location): return int(location[1]) not in [2,4,8]):
 		var labels: Array = choice.cards
-		open_deck_card_list(labels, {"locations": choice.targets,
-			"partial": false, "complete": func(index: int): pick_sum_material(choice, index)})
+		# Mixed hand/field/GY materials must stay selectable across multiple
+		# picks, rather than closing the browser after the first material.
+		var material_list := open_deck_card_list(labels, {"locations": choice.targets,
+			"partial": false, "can_pick": func(index: int): return sum_material_available(choice, index),
+			"live_pick": func(index: int):
+				pick_sum_material(choice, index)
+				if is_instance_valid(deck_list):
+					deck_list.ranks.assign(ritual_selected)
+					deck_list.draw_cards()})
+		material_list.ranks.assign(ritual_selected)
 		
 
 func pick_sum_material(choice: Dictionary, index: int) -> void:
