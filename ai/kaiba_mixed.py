@@ -124,7 +124,7 @@ def imperial_order_payment(v):
     """
     from dataclasses import replace
     from ai.floodgates import restrictions, restriction_option_value, SPELL
-    from ai.early_rules import projected_incoming, battle_out
+    from ai.early_rules import projected_incoming, battle_out, possible_normals
     code=OLD_IMPERIAL_ORDER
     if v.opponent_turn or v.life<=2500 or code not in v.own_face_up_backrow:
         return False
@@ -154,7 +154,11 @@ def imperial_order_payment(v):
     enemy_atk=max((m.card.attack for m in enemies),default=0)
     if len(own_live)<=len(v.opposing) and own_atk<=enemy_atk:
         return False
-    if own_atk<1500:
+    # Standby precedes the Normal Summon. A small attacker backed by a
+    # playable strong monster in hand can already have a commanding turn.
+    # Only count legal no-tribute development, not hypothetical draws.
+    available_atk=max((c.attack for c,group in possible_normals(v) if not group),default=0)
+    if max(own_atk,available_atk)<1500:
         return False
     types=dict(v.card_types)
     own_spells=tuple(c for c in (*v.hand,*v.ready_set_spells) if types.get(c.code,0)&SPELL)
