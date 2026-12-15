@@ -357,7 +357,7 @@ def revival_rank(c,v,code):
         return -10000
     if code==PREMATURE:
         v=replace(v,life=v.life-800)
-    return revive_rank(c,v)
+    return revive_rank(c,v,attack_only=code==PREMATURE)
 
 def shallow_rank(c,v):
     if not c:return -10000
