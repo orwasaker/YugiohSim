@@ -44,31 +44,30 @@ def _reorder(result, indices, key, reason):
 
 
 def _conserve_low_value_revival(v,result):
-    """Do not spend a premium revival merely to add a weak body to a safe board.
+    """Require a concrete payoff for ordinary weak bodies and face-up FLIPs.
 
-    The native target policy remains highest ATK for Monster Reborn. Check
-    the same strongest candidates rather than a hypothetical weaker target.
-    A concrete battle, defensive, tribute or fusion payoff still qualifies.
+    Apply after predictive bonuses. Preserve actual non-FLIP effects (e.g.
+    Witch's search), the existing Wall policy and the strongest Reborn target.
     """
     from ai.predictive import MONSTER_REBORN
     from ai.decks.yugi_set1 import revive_rank
-    from ai.early_rules import grave_monsters, WALL_OF_ILLUSION, temporary_tribute
+    from ai.early_rules import grave_monsters, WALL_OF_ILLUSION, KURIBOH
     premature=70828912
     if v.opponent_turn or v.battle_active:
         return
-    safe_board=not v.opposing and any(
-        m.card and m.face_up and m.in_attack and not m.cannot_attack
-        and m.card.attack>=1500 and not temporary_tribute(v,m) for m in v.own)
     if not any(x.choice.action in ("end_phase","battle_phase","main_phase_2") for x in result):
         return
-    # The conservative veto applies to the low-value body case, not to
-    # powerful attackers or a special-summon-only monster whose eligibility
-    # cannot be reconstructed from public Graveyard data.
     types=dict(v.card_types)
+    def needs_payoff(t):
+        return (t.code in (WALL_OF_ILLUSION,KURIBOH) or is_flip(t,v)
+                or t.attack<1500 and not types.get(t.code,0)&0x20)
     for i,item in enumerate(result):
         c=item.choice
         code=c.card.code if c.card else c.source_code
         if c.action!="activate" or code not in MONSTER_REBORN|{premature} or item.score<=0:
+            continue
+        if code==premature and v.life<=800:
+            result[i]=_with_score(item,-10000,"avoid_lethal_revival_payment")
             continue
         pool=tuple(t for t in grave_monsters(v) if code!=premature or t in v.own_grave)
         if not pool:
@@ -77,25 +76,16 @@ def _conserve_low_value_revival(v,result):
         if any(types.get(t.code,0)&1 and t not in pool for t in public):
             continue
         strongest=max(t.attack for t in pool)
-        if strongest>=1500:
-            continue
         candidates=tuple(t for t in pool if t.attack==strongest) if code in MONSTER_REBORN else pool
+        # Do not change the activation policy for live non-FLIP effects
+        # or strong ordinary attackers in this patch.
+        if any(not needs_payoff(t) for t in candidates):
+            continue
         paid=replace(v,life=v.life-800) if code==premature else v
-        # Wall is a specific defensive resource, not a blanket exception
-        # for effect monsters. Apply its trade policy even against an
-        # occupied board or a monster about to return to the opponent.
-        if all(t.code==WALL_OF_ILLUSION for t in candidates):
-            if max((revive_rank(t,paid) for t in candidates),default=-1)<=0:
-                result[i]=_with_score(item,-10000,"wall_revival_without_meaningful_trade")
-            continue
-        if not safe_board:
-            continue
-        # Other low-ATK effects may have tactical value outside the generic
-        # body model. Do not prohibit them based on ATK alone.
-        if any(types.get(t.code,0)&0x20 for t in candidates):
-            continue
         if max((revive_rank(t,paid) for t in candidates),default=-1)<=0:
-            result[i]=_with_score(item,-10000,"conserve_premium_revival_without_payoff")
+            reason=("wall_revival_without_meaningful_trade" if all(t.code==WALL_OF_ILLUSION for t in candidates)
+                    else "conserve_premium_revival_without_payoff")
+            result[i]=_with_score(item,-10000,reason)
 
 
 def _price_known_bounce_equips(v,result):
