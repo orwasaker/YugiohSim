@@ -391,7 +391,18 @@ def make_decks(names, resources, rng):
                            DARK_MAGICIAN, MALEVOLENT_NUZZLER}
                 deck = [code for code in deck if code not in removed]
         if name in KAIBA_DECKS or name in YUGI_DECKS:
-            deck=historical_main(deck,resources,pre_errata_crush)
+            deck = historical_main(deck, resources, pre_errata_crush)
+            extra = list((KAIBA_DECKS if name in KAIBA_DECKS else YUGI_DECKS)[name][3])
+            # Editable built-in lists obey the same rules as imported decks,
+            # not the fixed size/copy/type assertions for generated fixtures.
+            validate_deck([deck, extra, []], resources)
+            shuffle[name].shuffle(deck)
+            for code in deck + extra:
+                card = resources.cards[code]
+                cards[code] = Card(code, card.attack, card.defense, card.level & 0xFF)
+            decks.append(deck)
+            extra_decks.append(extra)
+            continue
         expected_size = 47 + int(pre_errata_crush is not None) if name == "balanced" else 40
         if len(deck) != expected_size or max(Counter(deck).values()) > 3:
             raise RuntimeError(f"Invalid {name} fixture deck size or copy count.")
