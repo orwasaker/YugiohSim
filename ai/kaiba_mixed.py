@@ -141,24 +141,26 @@ def imperial_order_payment(v):
     incoming=projected_incoming(paid)
     if paid.life-incoming<1500:
         return False
-    own_live=tuple(m for m in v.own if m.face_up and m.card and not m.cannot_attack)
+    own_live=tuple(m for m in v.own if m.face_up and m.card and not m.cannot_attack
+                   and (m.in_attack or not m.cannot_change_position))
     enemies=tuple(m for m in v.opposing if m.face_up and m.card)
-    if not own_live or len(v.own)<len(v.opposing):
-        return False
-    if any(not battle_out(v,m,include_hand=False) for m in enemies):
-        return False
-    # Require real pressure: at parity a useless lock can just stall
-    # while we pay. A numerical advantage or a clear strong attacker
-    # gives the remaining turn a purpose.
-    own_atk=max(m.card.attack for m in own_live)
+    # Standby comes before the Normal Summon: an attack-locked monster
+    # can still be tributed, and a fresh attacker can restore pressure.
+    normals=possible_normals(v)
+    own_atk=max((m.card.attack for m in own_live),default=0)
+    available_atk=max((c.attack for c,_ in normals),default=0)
+    pressure=max(own_atk,available_atk)
     enemy_atk=max((m.card.attack for m in enemies),default=0)
-    if len(own_live)<=len(v.opposing) and own_atk<=enemy_atk:
+    if pressure<1500 or not v.own and not normals:
         return False
-    # Standby precedes the Normal Summon. A small attacker backed by a
-    # playable strong monster in hand can already have a commanding turn.
-    # Only count legal no-tribute development, not hypothetical draws.
-    available_atk=max((c.attack for c,group in possible_normals(v) if not group),default=0)
-    if max(own_atk,available_atk)<1500:
+    if any(not battle_out(v,m,include_hand=True) for m in enemies):
+        return False
+    # Count only actual development, not hypothetical future draws.
+    prospective_count=max([len(own_live)]+[
+        1+sum(m not in group for m in own_live) for _,group in normals])
+    if prospective_count<=len(v.opposing) and pressure<=enemy_atk:
+        return False
+    if len(v.own)+int(bool(normals))<len(v.opposing):
         return False
     types=dict(v.card_types)
     own_spells=tuple(c for c in (*v.hand,*v.ready_set_spells) if types.get(c.code,0)&SPELL)
@@ -169,12 +171,20 @@ def imperial_order_payment(v):
     if any(c.code in urgent for c in own_spells):
         return False
     known=sum(types.get(c.code,0)&SPELL!=0 for c in v.known_opposing_hand)
-    if v.opposing_hand_count<3 and not known:
+    enemy_spell=any(k is not None and types.get(k,0)&SPELL for k in v.opposing_backrow)
+    unknown_sets=sum(k is None for k in v.opposing_backrow)
+    if not (v.opposing_hand_count or enemy_spell or unknown_sets):
         return False
     # The common floodgate scale already discounts unknown enemy
     # resources and charges our own blocked hand/backrow options.
     value=restriction_option_value(v,before)-restriction_option_value(v,after)
     value+=min(known,3)*10
+    # Protect a commanding field from even a single potential comeback
+    # spell. At healthy LP and with no spells of our own to unblock,
+    # retaining the lock is worth more than a generic option count.
+    if not own_spells and paid.life>=4000 and pressure>=1800 and (
+            not v.opposing or prospective_count>len(v.opposing)):
+        value+=10
     cost=12+18000/max(1000,paid.life)
     return value>cost
 
