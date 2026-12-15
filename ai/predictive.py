@@ -761,11 +761,34 @@ def dynamic_equip_bonus(code,monsters,back_count):
     return 0
 
 
-def equip_transition(s,code,m,opposing=False,*,already_in_back=False):
+def refresh_dynamic_equips(before,after):
+    """Update surviving continuous equips as public field counts change."""
+    common=Counter(before.equips)&Counter(after.equips)
+    if not any(code in DYNAMIC_EQUIPS for _,_,_,code in common):
+        return after
+    changes={}
+    for (source,enemy,slot,code),n in common.items():
+        if code not in DYNAMIC_EQUIPS:
+            continue
+        old=dynamic_equip_bonus(code,before.opp if source else before.own,
+                                len(before.other_back if source else before.back))
+        new=dynamic_equip_bonus(code,after.opp if source else after.own,
+                                len(after.other_back if source else after.back))
+        changes[enemy,slot]=changes.get((enemy,slot),0)+n*(new-old)
+    def row(monsters,enemy):
+        return tuple(replace(m,card=replace(m.card,attack=max(0,m.card.attack+changes[enemy,m.slot]),
+                                            defense=max(0,m.card.defense+changes[enemy,m.slot])))
+                     if m.card and changes.get((enemy,m.slot)) else m for m in monsters)
+    return replace(after,own=row(after.own,False),opp=row(after.opp,True))
+
+
+def equip_transition(s,code,m,opposing=False,*,already_in_back=None):
     row=s.opp if opposing else s.own
     # Native target prompts and modeled activations have already moved
     # the resolving equip into an S/T zone; direct tactical probes have
     # not. Account for the new card itself in Mage Power's count.
+    if already_in_back is None:
+        already_in_back=s.back.count(code)>sum(not source and linked==code for source,_,_,linked in s.equips)
     boost=EQUIPS[code]
     if code in DYNAMIC_EQUIPS:
         boost=dynamic_equip_bonus(code,s.own,len(s.back)+(not already_in_back))
@@ -780,9 +803,13 @@ def equip_transition(s,code,m,opposing=False,*,already_in_back=False):
     changed=tuple(replace(x,card=replace(x.card,attack=max(0,x.card.attack+boost),defense=x.card.defense+defense_boost)) if x==m else x for x in row)
     # Opponent can switch position or tribute the target; committed equips
     # have a modest exposure cost even when their immediate effect is useful.
-    return replace(s,**{"opp" if opposing else "own":changed},
-                   equips=s.equips+((False,opposing,m.slot,code),),
-                   risk=s.risk+(.25 if opposing else .1))
+    child=replace(s,**{"opp" if opposing else "own":changed},
+                  equips=s.equips+((False,opposing,m.slot,code),),
+                  risk=s.risk+(.25 if opposing else .1))
+    if not already_in_back and (code in DYNAMIC_EQUIPS or any(
+            linked in DYNAMIC_EQUIPS for _,_,_,linked in s.equips)):
+        child=refresh_dynamic_equips(s,replace(child,back=child.back+(code,)))
+    return child
 
 def disruption_allowed(s,code):
     if not s.enemy_hand:return False
@@ -876,6 +903,11 @@ def defensive_attack_allowed(before,after,card,slot):
             and any(attacker==slot for attacker,_ in battle.moves))
 
 def transitions(s,types):
+    for key,child in _transitions(s,types):
+        yield key,refresh_dynamic_equips(s,child)
+
+
+def _transitions(s,types):
     # Every transition is a prediction, never a native response.
     limits=state_restrictions(s)
     for source in s.own:
@@ -1169,7 +1201,7 @@ def action_intent(before, after, key):
     old_own={m.slot:m for m in before.own}
     new_own={m.slot:m for m in after.own}
     removed=tuple(m.slot for m in before.own if m.slot not in new_own or
-                  new_own[m.slot].card!=m.card)
+                  (new_own[m.slot].card.code if new_own[m.slot].card else None)!=(m.card.code if m.card else None))
     removed_enemy=tuple(m.slot for m in before.opp if all(x.slot!=m.slot for x in after.opp))
     if action in ("normal_summon","set_monster"):
         # A summoned monster can reuse one of the tribute slots.
