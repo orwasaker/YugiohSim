@@ -94,6 +94,15 @@ def serve(stream, core, resources, token, test_seed):
                     previous_house_rules = rules
                     starts += 1
                     response = duel.snapshot()
+                elif command == "wc2004_random_deck" and duel is None:
+                    try:
+                        from engine.wc2004_random import generate_deck
+                        key = generate_deck(resources)
+                        load_library(resources)
+                        owned_codes = None
+                        response = menu_message(imported_id=key)
+                    except (ValueError, OSError) as error:
+                        response = {"type": "random_deck_error", "message": str(error)}
                 elif command == "import_ydke" and duel is None:
                     try:
                         key = import_deck(request.get('name'), request.get('ydke'), resources)
