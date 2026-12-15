@@ -728,6 +728,24 @@ def evaluate(s,profile):
     score-=sum(combat_value(m)*2.0 for m in s.own if m.slot in s.temporary)
     return score
 
+def equip_context_allowed(s,code,m,opposing=False):
+    """ATK manipulation must respect the target's position and timing.
+    A face-up DEF monster's unchanged DEF is not a weaker blocker.
+    With battle unavailable, a lone harmless live Wall is not a reason
+    to expose equipment before the next turn."""
+    if not m or not m.card or not m.face_up or m.effect_target_restricted:
+        return False
+    if opposing and code==22046459 and not m.in_attack:
+        return False
+    if (not s.battle and not opposing and s.opp and
+            not state_restrictions(s).monster_negated and
+            all(t.card and t.face_up and t.card.code==13945283 and not t.disabled
+                for t in s.opp) and
+            all(t.card.attack<=m.card.attack or t.cannot_attack for t in s.opp)):
+        return False
+    return True
+
+
 def equip_transition(s,code,m,opposing=False):
     row=s.opp if opposing else s.own
     boost=EQUIPS[code]
@@ -975,7 +993,7 @@ def transitions(s,types):
             committed=replace(s,hand=remove(s.hand,c),back=s.back+(code,))
             for opposing,row in ((False,s.own),(True,s.opp)):
                 for m in row:
-                    if not m.face_up or not m.card:continue
+                    if not equip_context_allowed(s,code,m,opposing):continue
                     child=equip_transition(committed,code,m,opposing)
                     # Secure control first. Never invest a beneficial equip
                     # in an enemy monster on the assumption a later steal works.
