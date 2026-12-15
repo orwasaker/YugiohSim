@@ -299,7 +299,50 @@ def change_life(s, life=None, enemy_life=None):
                    own=morph_adjust(s.own,False,morphs,s.life,s.enemy_life,life,enemy_life),
                    opp=morph_adjust(s.opp,True,morphs,s.life,s.enemy_life,life,enemy_life))
 
-def attack_step(own, opp, life, enemy_life, attacker, target, morphs=(), protect_own=False, metal_slots=(), pendants=()):
+def dynamic_battle_context(s,reverse=False):
+    """Equip attachments and occupied S/T counts for multi-attack rollouts."""
+    if state_restrictions(s).spell_negated or not any(
+            code in DYNAMIC_EQUIPS for _,_,_,code in s.equips):
+        return ()
+    if reverse:
+        return (tuple((not source,not enemy,slot,code) for source,enemy,slot,code in s.equips),
+                len(s.other_back),len(s.back))
+    return (s.equips,len(s.back),len(s.other_back))
+
+
+def dynamic_battle_after(context,own,opp):
+    if not context:
+        return ()
+    links,own_count,enemy_count=context
+    live=tuple((source,enemy,slot,code) for source,enemy,slot,code in links
+               if any(m.slot==slot for m in (opp if enemy else own)))
+    lost=Counter(links)-Counter(live)
+    return (live,max(0,own_count-sum(n for (source,_,_,_),n in lost.items() if not source)),
+            max(0,enemy_count-sum(n for (source,_,_,_),n in lost.items() if source)))
+
+
+def dynamic_battle_adjust(before_own,before_opp,own,opp,context):
+    if not context:
+        return own,opp
+    links,own_count,enemy_count=context
+    live,new_own_count,new_enemy_count=dynamic_battle_after(context,own,opp)
+    changes={}
+    for source,enemy,slot,code in live:
+        if code not in DYNAMIC_EQUIPS:
+            continue
+        old=dynamic_equip_bonus(code,before_opp if source else before_own,
+                                enemy_count if source else own_count)
+        new=dynamic_equip_bonus(code,opp if source else own,
+                                new_enemy_count if source else new_own_count)
+        changes[enemy,slot]=changes.get((enemy,slot),0)+new-old
+    def update(row,enemy):
+        return tuple(replace(m,card=replace(m.card,attack=max(0,m.card.attack+changes[enemy,m.slot]),
+                                            defense=max(0,m.card.defense+changes[enemy,m.slot])))
+                     if m.card and changes.get((enemy,m.slot)) else m for m in row)
+    return update(own,False),update(opp,True)
+
+
+def attack_step(own, opp, life, enemy_life, attacker, target, morphs=(), protect_own=False, metal_slots=(), pendants=(), dynamic=()):
     """Public-info, ordinary single attack. Never a native response."""
     old_life,old_enemy=life,enemy_life
     original_own,original_opp=own,opp
@@ -372,6 +415,7 @@ def attack_step(own, opp, life, enemy_life, attacker, target, morphs=(), protect
     if morphs:
         own=morph_adjust(own,False,morphs,old_life,old_enemy,life,enemy_life)
         opp=morph_adjust(opp,True,morphs,old_life,old_enemy,life,enemy_life)
+    own,opp=dynamic_battle_adjust(original_own,original_opp,own,opp,dynamic)
     return BattleResult(own, opp, life, enemy_life, gain,
                         ((attacker.slot, target.slot if target is not None else None),))
 
@@ -440,7 +484,7 @@ def wasteful_attack(attacker,target,opp,step,life,enemy_life):
     return step.life<life or not any(m.slot==attacker.slot for m in step.own)
 
 
-def profitable_morph_sacrifice(own,opp,step,result,life,enemy_life,ready,morphs,deck,cost,policy,protect,metal,pendants,attacker):
+def profitable_morph_sacrifice(own,opp,step,result,life,enemy_life,ready,morphs,deck,cost,policy,protect,metal,pendants,attacker,dynamic=()):
     if not morphs or step.life<=0:return False
     remaining=tuple(i for i in ready if i!=attacker.slot)
     improved=any(m.card and m.slot in remaining and any(a.slot==m.slot and a.card and m.card.attack>a.card.attack for a in own) for m in step.own)
@@ -448,12 +492,12 @@ def profitable_morph_sacrifice(own,opp,step,result,life,enemy_life,ready,morphs,
     if not (improved or weakened and remaining):return False
     if len(result.moves)<2:return False
     if result.enemy_life>=enemy_life and len(result.opp)>=len(opp):return False
-    skip=battle_rollout(own,opp,life,enemy_life,remaining,morphs,deck,cost,policy,protect,metal,pendants)
+    skip=battle_rollout(own,opp,life,enemy_life,remaining,morphs,deck,cost,policy,protect,metal,pendants,dynamic)
     return battle_reward(result,life,enemy_life)>battle_reward(skip,life,enemy_life)+.5
 
 
 @lru_cache(maxsize=16384)
-def battle_rollout(own, opp, life, enemy_life, ready, morphs=(), deck=None, attack_cost=0, trade_policy=None, protect_own=False, metal_slots=(), pendants=()):
+def battle_rollout(own, opp, life, enemy_life, ready, morphs=(), deck=None, attack_cost=0, trade_policy=None, protect_own=False, metal_slots=(), pendants=(), dynamic=()):
     """Search attack order, target order and stopping, with each slot used once.
 
     Five monster zones bound the depth. Memoization merges equivalent attack
@@ -471,7 +515,7 @@ def battle_rollout(own, opp, life, enemy_life, ready, morphs=(), deck=None, atta
         for target in possible_targets(attacker, opp):
             if unknown_set(target) and stat(attacker,True)<=PROBE_THRESHOLD:
                 continue
-            step = attack_step(own, opp, life, enemy_life, attacker, target,morphs,protect_own,metal_slots,pendants)
+            step = attack_step(own, opp, life, enemy_life, attacker, target,morphs,protect_own,metal_slots,pendants,dynamic)
             if step.life <= 0:
                 continue
             if step.own == own and step.opp == opp and step.life == life and step.enemy_life == enemy_life:
@@ -482,13 +526,13 @@ def battle_rollout(own, opp, life, enemy_life, ready, morphs=(), deck=None, atta
                 result=step
             else:
                 rest = battle_rollout(step.own, step.opp, step.life, step.enemy_life,
-                                      tuple(i for i in ready if i != attacker.slot),morphs,left,attack_cost,trade_policy,protect_own,metal_slots,pendants)
+                                      tuple(i for i in ready if i != attacker.slot),morphs,left,attack_cost,trade_policy,protect_own,metal_slots,pendants,dynamic_battle_after(dynamic,step.own,step.opp))
                 result = replace(rest, gain=step.gain+rest.gain, moves=step.moves+rest.moves)
             # Match the native attack scorer even for generic deck profiles.
             # A hypothetical LP-changing crash cannot justify entering BP
             # unless the same profitable continuation permits that attack.
             if wasteful_attack(attacker,target,opp,step,life,enemy_life):
-                if not profitable_morph_sacrifice(own,opp,step,result,life,enemy_life,ready,morphs,deck,attack_cost,trade_policy,protect_own,metal_slots,pendants,attacker):
+                if not profitable_morph_sacrifice(own,opp,step,result,life,enemy_life,ready,morphs,deck,attack_cost,trade_policy,protect_own,metal_slots,pendants,attacker,dynamic):
                     continue
             if trade_policy is not None and not equal_trade_worthwhile(attacker,target,own,opp,step,result,life,enemy_life,trade_policy):
                 continue
@@ -530,7 +574,7 @@ def projected_battle(s, rule_trades=False):
     if battle_restricted(s):
         return BattleResult(s.own,s.opp,s.life,s.enemy_life)
     policy = (s.temporary,s.types) if rule_trades else None
-    return battle_rollout(s.own,s.opp,s.life,s.enemy_life,ready_slots(s.own),morph_targets(s),s.deck,attack_cost(s),policy,s.own_battle_protected,metalmorph_slots(s),pendant_links(s))
+    return battle_rollout(s.own,s.opp,s.life,s.enemy_life,ready_slots(s.own),morph_targets(s),s.deck,attack_cost(s),policy,s.own_battle_protected,metalmorph_slots(s),pendant_links(s),dynamic_battle_context(s))
 
 def battle_gain(attackers, defenders, life, enemy_life):
     result = battle_rollout(attackers, defenders, life, enemy_life, ready_slots(attackers))
@@ -554,7 +598,7 @@ def opponent_reply(s, defenders):
     def reply_cost(row):
         result = battle_rollout(row,s.own,s.enemy_life,s.life,ready_slots(row),
                                 tuple((not source,not enemy,slot,atk) for source,enemy,slot,atk in morph_targets(s)),
-                                s.enemy_deck,0 if state_restrictions(s).spell_negated else s.own_face_up_backrow.count(GRAVEKEEPERS_SERVANT),metal_slots=metalmorph_slots(s,True),pendants=pendant_links(s,True))
+                                s.enemy_deck,0 if state_restrictions(s).spell_negated else s.own_face_up_backrow.count(GRAVEKEEPERS_SERVANT),metal_slots=metalmorph_slots(s,True),pendants=pendant_links(s,True),dynamic=dynamic_battle_context(s,True))
         pressure = battle_reward(result,s.enemy_life,s.life)
         if result.enemy_life <= 0:
             return 100.0
@@ -660,15 +704,15 @@ def battle_choice_values(view, choices, rule_trades=False):
             if unknown_set(target) and stat(attacker,True)<=PROBE_THRESHOLD:
                 scores.append(-1000.0)
                 continue
-            step=attack_step(s.own,s.opp,s.life,s.enemy_life,attacker,target,morph_targets(s),s.own_battle_protected,metalmorph_slots(s),pendant_links(s))
+            step=attack_step(s.own,s.opp,s.life,s.enemy_life,attacker,target,morph_targets(s),s.own_battle_protected,metalmorph_slots(s),pendant_links(s),dynamic_battle_context(s))
             if interrupts_battle(target):
                 result=step
             else:
                 rest=battle_rollout(step.own,step.opp,step.life,step.enemy_life,
-                                    tuple(i for i in ready if i!=attacker.slot),morph_targets(s),s.deck-paid,cost,trade_policy,s.own_battle_protected,metalmorph_slots(s),pendant_links(s))
+                                    tuple(i for i in ready if i!=attacker.slot),morph_targets(s),s.deck-paid,cost,trade_policy,s.own_battle_protected,metalmorph_slots(s),pendant_links(s),dynamic_battle_after(dynamic_battle_context(s),step.own,step.opp))
                 result=replace(rest,gain=step.gain+rest.gain,moves=step.moves+rest.moves)
             if step.life<=0 or (wasteful_attack(attacker,target,s.opp,step,s.life,s.enemy_life)
-                    and not profitable_morph_sacrifice(s.own,s.opp,step,result,s.life,s.enemy_life,ready,morph_targets(s),s.deck,cost,trade_policy,s.own_battle_protected,metalmorph_slots(s),pendant_links(s),attacker)):
+                    and not profitable_morph_sacrifice(s.own,s.opp,step,result,s.life,s.enemy_life,ready,morph_targets(s),s.deck,cost,trade_policy,s.own_battle_protected,metalmorph_slots(s),pendant_links(s),attacker,dynamic_battle_context(s))):
                 scores.append(-10000.0)
                 continue
             if trade_policy is not None and not equal_trade_worthwhile(attacker,target,s.own,s.opp,step,result,s.life,s.enemy_life,trade_policy):
