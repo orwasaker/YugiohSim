@@ -369,7 +369,7 @@ def card_destruction_value(v,choice):
     if v.exodia_possible and any(c.code in EXODIA for c in hand):
         return -10000
     from ai.predictive import EQUIPS, REBORN as REVIVAL, CONTROL
-    from ai.early_rules import offensive_control
+    from ai.early_rules import offensive_control, temporary_tribute
     valuable={POT,CHARITY,RAIGEKI,CHANGE,REBORN,MIRROR_FORCE,TRAP_HOLE,WABOKU,SWORDS,SPELLBINDING}|REVIVAL|CONTROL
     # Reconsider after playing useful resources; never discard these
     # merely to fish for an upgrade.
@@ -392,6 +392,20 @@ def card_destruction_value(v,choice):
             normal_monster(c,v) and 1<=c.level<=4 and c.code!=KURIBOH
             and not (v.exodia_possible and c.code in EXODIA) for c in hand):
         return -10000
+    # A worthwhile available tribute is development, not a dead card.
+    # This applies even when the attack-before-tribute policy deliberately
+    # delays the actual summon until MP2.
+    if v.normal_available:
+        for c in hand:
+            if c.level<=4 or not normal_monster(c,v) or is_flip(c,v):
+                continue
+            if v.exodia_possible and c.code in EXODIA:
+                continue
+            card=boosted(c,v)
+            for group in tribute_groups(c,v):
+                spent=sum(m.card.attack for m in group if m.card and not temporary_tribute(v,m))
+                if card.attack>=2000 and card.attack>spent:
+                    return -10000
     # Preserve a known useful low-level monster even after the current
     # Normal Summon was used. Next-turn reserves do not become dead cards
     # just because they cannot be deployed immediately. Guaranteed deck-out
