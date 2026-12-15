@@ -26,6 +26,25 @@ wrap_predicate("IsSetCard", function(c)
 end)
 
 
+-- Named material checks are made through IsSummonCode by the shared Fusion
+-- procedures. Scope substitution to actual Fusion material checks, not
+-- listed-material searches (sumtype=0), other summon types, or other players.
+local original_summon_code = Card.IsSummonCode
+if type(original_summon_code) == "function" then
+    Card.IsSummonCode = function(c, fc, sumtype, player, ...)
+        if generic_enabled and player == 0 and fc and fc:IsControler(0)
+            and fc:IsType(TYPE_FUSION) and type(sumtype) == "number"
+            and (sumtype & MATERIAL_FUSION) ~= 0
+            and c:IsControler(0) and c:IsType(TYPE_MONSTER) then
+            local level = c:GetLevel()
+            for _, code in ipairs({...}) do
+                if YugiohSimFusionLevels[code] == level then return true end
+            end
+        end
+        return original_summon_code(c, fc, sumtype, player, ...)
+    end
+end
+
 local function refresh_summon_limit()
     if normal_limit and not requested.normal_two then
         normal_limit:Reset()
