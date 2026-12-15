@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from random import Random
 import unittest
 
-from engine.wc2004_random import (generate_sections, parse_catalog, resolve_pool,
+from engine.wc2004_random import (generate_sections, load_catalog, resolve_pool,
                                   category, normal_name, ID_MAP, EXTRA_TYPES)
 
 
@@ -66,25 +66,30 @@ class RandomDeckTests(unittest.TestCase):
         self.assertEqual(extras, set(range(16)))
         self.assertTrue(rituals)
 
-    def test_parser_requires_all_numbered_entries(self):
-        html = "<table>" + "".join(
-            f"<tr><td>{i:04d}</td><td>{4006+i}</td><td><a>Card {i}</a></td><td>Monster</td></tr>"
-            for i in range(1, 1139)
-        ) + "</table>"
-        rows = parse_catalog(html)
-        self.assertEqual(len(rows), 1138)
-        self.assertEqual(rows[0], (1, 4007, "Card 1", "monster"))
-        with self.assertRaises(ValueError):
-            parse_catalog("<html>Unavailable</html>")
+    def test_bundled_catalog_is_complete(self):
+        ids = load_catalog()
+        self.assertEqual(len(ids), 1138)
+        self.assertEqual(len(set(ids)), 1138)
+        self.assertEqual(set(map(str, ids)), set(ID_MAP))
+        self.assertEqual(ids[0], 4007)
+        self.assertEqual(ids[-1], 5695)
+        self.assertEqual(ids[835], 4943)
+        self.assertTrue(all(ID_MAP[str(cid)] for cid in ids))
 
     def test_pool_excludes_non_wc_cards_and_deduplicates_artworks(self):
         canonical = Card(89631139, "Blue-Eyes White Dragon", 17, 8)
         alternate = Card(89631140, "Blue-Eyes White Dragon", 17, 8, 89631139)
         modern = Card(999, "Modern unrelated card", 17, 4)
         resources = Resources((canonical, alternate, modern))
-        rows = [(1, 4007, canonical.name, "monster"),
-                (2, 4007, canonical.name + " (alternate artwork)", "monster")]
-        pool, missing = resolve_pool(rows, resources)
+        pool, missing = resolve_pool((4007, 4007), resources)
         self.assertEqual(pool, (canonical,))
         self.assertEqual(missing, ())
         self.assertIn(89631140, ID_MAP["4007"])
+
+    def test_alternate_game_numbers_share_card_identity(self):
+        magician = Card(46986414, "Dark Magician", 17, 7)
+        poly = Card(24094653, "Polymerization", 2)
+        pool, missing = resolve_pool((4041, 5165, 4837, 4867),
+                                     Resources((magician, poly)))
+        self.assertEqual(set(pool), {magician, poly})
+        self.assertEqual(missing, ())
