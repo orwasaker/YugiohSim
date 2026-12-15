@@ -395,6 +395,12 @@ class PlayableDuel:
             if not self.self_play:
                 options = ", ".join(f"{key} = {str(value).lower()}" for key, value in self.house_rules.items())
                 script = f"YugiohSimHouseRules = {{{options}}}\n".encode("ascii")
+                # Original printed levels for named Fusion material checks.
+                levels = ",".join(f"[{code}]={card.level & 0xFF}"
+                                  for code, card in resources.cards.items()
+                                  if card.type & 1 and not card.type & (0x800000 | 0x4000000)
+                                  and 1 <= (card.level & 0xFF) <= 12)
+                script += f"local YugiohSimFusionLevels = {{{levels}}}\n".encode("ascii")
                 script += Path(__file__).with_name("duel_house_rules.lua").read_bytes()
                 if not self.core.load_script(self.duel.handle, script, len(script), b"duel_house_rules.lua"):
                     raise RuntimeError("Could not load duel house rules.")
