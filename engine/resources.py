@@ -154,15 +154,14 @@ class Resources:
         return path.read_bytes().removeprefix(b"\xef\xbb\xbf")
 
     def card_image(self, code):
+        if code == CUSTOM_CARD_CODE:
+            return self.default_card_image(code)
         selected = self.artwork.selected_path(code)
         if selected is not None:
             return str(selected)
         return self.default_card_image(code)
 
     def default_card_image(self, code):
-        imported = self.artwork.imported_path(code)
-        if imported is not None:
-            return str(imported)
         if code == CUSTOM_CARD_CODE:
             # Local custom art must not depend on the remote anime-card
             # catalogue. Accept the packaged image and the original
@@ -173,6 +172,9 @@ class Resources:
                     candidate = folder / name
                     if candidate.is_file() and candidate.resolve().is_relative_to(folder.resolve()):
                         return str(candidate.resolve())
+        imported = self.artwork.imported_path(code)
+        if imported is not None:
+            return str(imported)
         if code == 74677422:
             original = TCG_PICTURES / "red_eyes_original.png"
             if original.is_file():
