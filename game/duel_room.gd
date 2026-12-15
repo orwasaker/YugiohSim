@@ -3753,8 +3753,25 @@ func render_wc2004_menu() -> void:
 		var accent := Color.html(duelist.color)
 		var badge := panel(line, accent.darkened(0.78), accent.darkened(0.38), 6)
 		badge.custom_minimum_size.x = 42
-		var icon := label_item(badge, duelist.icon, 22, accent)
-		icon.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		var portrait_path := ProjectSettings.globalize_path("res://assets/wc2004_portraits/%s.png" % duelist.id)
+		var portrait := texture_at(portrait_path) if FileAccess.file_exists(portrait_path) else null
+		if portrait != null:
+			# The Duel Links files place the character to the right of a wide banner.
+			var face := AtlasTexture.new()
+			var side := minf(portrait.get_width(), portrait.get_height())
+			face.atlas = portrait
+			face.region = Rect2(portrait.get_width() - side, 0, side, side)
+			face.filter_clip = true
+			var icon := TextureRect.new()
+			icon.texture = face
+			icon.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+			icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			badge.add_child(icon)
+		else:
+			var icon := label_item(badge, duelist.icon, 22, accent)
+			icon.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		var selection := button_item(line, "%s  ·  %s" % [duelist.name, duelist.theme],
 			func(): wc2004_opponent = duelist.id)
 		selection.alignment = HORIZONTAL_ALIGNMENT_LEFT
