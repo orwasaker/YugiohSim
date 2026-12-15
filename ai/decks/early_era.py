@@ -408,6 +408,14 @@ def preparation_priority(item,outcomes,predictions,view,battle_score):
         return None
     if c.action=="activate" and item.score<=0:
         return None
+    # Preparation is an optional bonus, not a way to turn an ordinary
+    # defensive placement into a speculative attack financed by a wipe.
+    # Real lethal is handled separately by the terminal lethal policy.
+    if c.action=="set_monster":
+        return None
+    if c.action=="normal_summon" and c.card and (
+            c.card.defense>=c.card.attack+500 and c.card.attack<1500):
+        return None
     key=(c.action,c.card.code if c.card else c.source_code)
     now=outcomes.get(("battle_phase",0))
     later=outcomes.get(key)
@@ -429,7 +437,9 @@ def preparation_priority(item,outcomes,predictions,view,battle_score):
     extra_damage=now["remaining_lp"]-later["remaining_lp"]
     extra_risk=now["own_lp"]-later["own_lp"]
     battle_improvement=later.get("battle_value",0)-now.get("battle_value",0)
-    if extra_damage<=0 and battle_improvement<=.35:return None
+    # A marginal chip attack is not a reason to grant a large priority
+    # bonus to a multi-card sequence. A real board swing can still qualify.
+    if extra_damage<1000 and battle_improvement<.8:return None
     if extra_risk>0 and extra_damage<=extra_risk:return None
     # Prefer the better whole line while making a meaningful increase in
     # this turn's damage matter (the Judge Man / 3400 ATK Ox case).
