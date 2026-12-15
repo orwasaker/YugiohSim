@@ -36,6 +36,61 @@ def barrel_target_rank(v,target):
 def _code(choice):
     return choice.card.code if choice.card else choice.source_code
 
+
+def prefer_profitable_barrel_tribute(v,result,plan_intents=None):
+    """Value a legal Barrel tribute as a lasting attack/effect upgrade.
+
+    Do not sacrifice a ready winning attack, protected resources or bodies
+    that already have greater combined ATK merely to obtain Barrel.
+    """
+    from ai.early_rules import tribute_groups, boosted, temporary_tribute
+    from ai.predictive import initial, projected_battle, battle_restricted
+    if v.opponent_turn or v.battle_active or not v.normal_available or v.extra_tribute_slots:
+        return
+    if v.battle_available and not v.main_phase_2 and not battle_restricted(initial(v)):
+        if all(m.card is not None for m in v.opposing) and projected_battle(initial(v),rule_trades=True).enemy_life<=0:
+            return
+    for i,item in enumerate(result):
+        c=item.choice
+        if c.action!="normal_summon" or not c.card or c.card.code not in BARRELS or item.score<=-10000:
+            continue
+        groups=tribute_groups(c.card,v)
+        if not groups:
+            continue
+        group=groups[0]
+        if any(m.card is None for m in group):
+            continue
+        # The existing tribute rules cover dangerous materials and safe
+        # selection. Preserve unspent FLIPs rather than counting their
+        # printed ATK as their entire value.
+        from ai.early_rules import is_flip
+        if any(not m.face_up and is_flip(m.card,v) and not m.disabled
+               and not from_view(v).monster_negated and not temporary_tribute(v,m) for m in group):
+            continue
+        atk=boosted(c.card,v).attack
+        spent=sum(m.card.attack for m in group if not temporary_tribute(v,m))
+        if atk<=spent:
+            continue
+        # A live Barrel adds repeatable 50% removal, even when the
+        # opponent's current field is empty. A legal target increases
+        # immediate value; never model a guaranteed successful coin toss.
+        live=not from_view(v).monster_negated
+        immediate=live and any(barrel_target_rank(v,m)>0 for m in v.opposing)
+        if not live and atk-spent<500:
+            continue
+        if any(not source and not enemy and any(m.slot==slot for m in group)
+               for source,enemy,slot,_ in v.equip_links):
+            continue
+        searchers=sum(m.card.code in (26202165,78010363) and not temporary_tribute(v,m)
+                      and not m.disabled for m in group)
+        value=330+(atk-spent)/100+25*searchers+(50 if live else 0)+(75 if immediate else 0)
+        if value>item.score:
+            result[i]=ScoredChoice(c,{**item.contributions,
+                "barrel_tribute_attack_and_repeatable_removal":value-item.score})
+            if plan_intents is not None:
+                plan_intents[c.index]={"role":"tribute","slots":tuple(m.slot for m in group),"enemy_slots":()}
+
+
 def apply_mixed_monster_preferences(v,result):
     """Last shared scoring pass, before the existing safety veto."""
     # Resolve the actual native target prompt even when a plan supplied
