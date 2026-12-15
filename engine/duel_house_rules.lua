@@ -3,6 +3,28 @@
 local requested = YugiohSimHouseRules
 local normal_limit = nil
 local grave_enabled = requested.grave_tribute
+local generic_enabled = requested.generic
+
+-- Keep real card data intact. Only Lua eligibility predicates are relaxed.
+-- Install before card scripts load so Card.IsRace/IsAttribute/IsSetCard
+-- references captured by filters use the same duel-local wrappers.
+local function generic_monster(c)
+    return generic_enabled and c:IsControler(0) and c:IsType(TYPE_MONSTER)
+end
+local function wrap_predicate(name, eligible)
+    local original = Card[name]
+    if type(original) ~= "function" then return end
+    Card[name] = function(c, mask, ...)
+        if mask ~= nil and mask ~= 0 and eligible(c) then return true end
+        return original(c, mask, ...)
+    end
+end
+wrap_predicate("IsRace", generic_monster)
+wrap_predicate("IsAttribute", generic_monster)
+wrap_predicate("IsSetCard", function(c)
+    return generic_enabled and c:IsControler(0)
+end)
+
 
 local function refresh_summon_limit()
     if normal_limit and not requested.normal_two then
@@ -38,6 +60,7 @@ refresh:SetCondition(function() return Duel.GetTurnPlayer()==0 end)
 refresh:SetOperation(function()
     refresh_summon_limit()
     grave_enabled = requested.grave_tribute
+    generic_enabled = requested.generic
 end)
 Duel.RegisterEffect(refresh,0)
 
