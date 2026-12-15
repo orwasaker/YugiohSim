@@ -468,7 +468,9 @@ def _preserve_defensive_normal_monsters(v,result):
     from ai.observation import Monster
     from ai.predictive import initial, projected_battle, battle_restricted
     sets={x.choice.card.code for x in result if x.choice.action=="set_monster"
-          and x.choice.card and x.score>0}
+          and x.choice.card}
+    if not sets:
+        return
     state=initial(v)
     for i,item in enumerate(result):
         c=item.choice
@@ -485,6 +487,13 @@ def _preserve_defensive_normal_monsters(v,result):
                                                     normal_available=False)),rule_trades=True)
             if before.enemy_life>0 and after.life>0 and after.enemy_life<=0:
                 continue
+            # A larger defensive body can occasionally remove a known
+            # enemy without any extra spell. Preserve that real tactical
+            # exception, not the Prevent Rat + Raigeki speculative line.
+            if (card.attack>=1000 and after.life>=before.life and
+                    len(after.opp)<len(before.opp) and
+                    any(attacker==slot for attacker,_ in after.moves)):
+                continue
         result[i]=_with_score(item,min(item.score,-10000),"preserve_high_defense_normal_monster")
 
 
@@ -496,6 +505,10 @@ def _prefer_soul_exchange_to_wasteful_placement(v,result,plan_intents=None):
     if (v.opponent_turn or v.battle_active or v.main_phase_2 or not v.normal_available
             or v.own or len(v.opposing)!=1 or not v.opposing[0].face_up
             or not v.opposing[0].card):
+        return
+    if not any(x.choice.action=="activate" and
+               (x.choice.card.code if x.choice.card else x.choice.source_code)==SOUL
+               and x.score>0 for x in result):
         return
     target=v.opposing[0]
     if any(card.attack>=1500 and beats(card.attack,target) for card,_ in possible_normals(v)):
@@ -523,8 +536,11 @@ def _conserve_single_target_raigeki(v,result):
     for trivial damage. Preserve immediate lethal and real defensive outs."""
     from ai.decks.yugi_set1 import clear_lethal, raigeki_worth
     from ai.early_rules import projected_incoming, possible_normals, battle_out, removable
-    from ai.predictive import initial, projected_battle
     if v.opponent_turn or v.battle_active or v.main_phase_2 or len(v.opposing)!=1:
+        return
+    if not any(x.choice.action=="activate" and
+               (x.choice.card.code if x.choice.card else x.choice.source_code)==RAIGEKI
+               and x.score>0 for x in result):
         return
     target=v.opposing[0]
     if not removable(target,False):
@@ -560,6 +576,10 @@ def _conserve_boosts_against_live_wall(v,result):
     from ai.early_rules import WALL_OF_ILLUSION, battle_out
     from ai.predictive import EQUIPS, initial, projected_battle, equip_transition
     if v.opponent_turn or not v.opposing or from_view(v).monster_negated:
+        return
+    if not any(x.choice.action=="activate" and x.score>0 and
+               (x.choice.card.code if x.choice.card else x.choice.source_code) in EQUIPS
+               for x in result):
         return
     if not all(m.card and m.face_up and m.card.code==WALL_OF_ILLUSION
                and not m.disabled and battle_out(v,m,include_hand=False)
