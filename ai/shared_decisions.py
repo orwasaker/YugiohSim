@@ -317,6 +317,129 @@ def _defer_equal_lp_megamorph(v,result,plan_intents=None):
             result[i]=_with_score(item,-10000,"defer_megamorph_until_lp_cost_resolves")
 
 
+
+def _prefer_uncommitted_removal(v,result):
+    """At the actual target prompt avoid a monster already covered by
+    another uncontested chain link. Preserve an immediate Ring win and
+    never replace a legal required target with a cancellation."""
+    from ai.chain_defense import RINGS, MONSTER_REMOVALS, pending_links, destroys
+    from ai.early_rules import removable
+    if v.effect_code not in RINGS|MONSTER_REMOVALS|{TWO_PRONGED}:
+        return
+    covered=set()
+    for code,targets in pending_links(v):
+        covered.update(destroys(v,code,targets))
+    covered.update(v.pronged_reserved_enemy)
+    if not covered:
+        return
+    candidates=[]
+    for i,item in enumerate(result):
+        c=item.choice
+        if c.action not in ("effect_target","select_toggle","select_card","equip_target") or c.target_zone!=4 or not c.opposing_target:
+            continue
+        m=next((m for m in v.opposing if m.slot==c.slot),None)
+        if m is None or item.score<=-10000:
+            continue
+        if v.effect_code in RINGS and (not m.card or m.card.attack>=v.life):
+            continue
+        if v.effect_code in RINGS and item.score>=20000:
+            return  # Immediate safe lethal has priority.
+        if v.effect_code not in (7089711,93920745) and not removable(m):
+            continue
+        candidates.append((i,m))
+    fresh=[i for i,m in candidates if m.slot not in covered and result[i].score>0]
+    if not fresh:
+        return
+    ceiling=max(result[i].score for i in fresh)-.01
+    for i,m in candidates:
+        if m.slot in covered:
+            result[i]=_with_score(result[i],min(result[i].score,ceiling),
+                                  "prefer_uncommitted_monster_removal")
+
+
+def _prefer_viable_attacker_to_speculative_set(v,result):
+    """A strong ordinary attacker already in hand is preferable to a
+    set whose apparent battle payoff depends on additional resources.
+    Keep opening, weak-body, genuine defense and FLIP rules intact."""
+    if (v.opponent_turn or v.turn==1 or v.battle_active or v.main_phase_2
+            or not v.normal_available or not v.battle_available):
+        return
+    from ai.early_rules import projected_incoming, boosted
+    if projected_incoming(v)>=v.life:
+        return
+    for i,item in enumerate(tuple(result)):
+        c=item.choice
+        if c.action!="normal_summon" or not c.card or item.score<=0 or not 1<=c.card.level<=4:
+            continue
+        if not _ordinary(c.card,v) or (v.exodia_possible and c.card.code in EXODIA):
+            continue
+        card=boosted(c.card,v)
+        if card.attack<1500 or card.attack<=card.defense or card.attack<=enemy_threat(v):
+            continue
+        if v.opposing and not any(m.card and beats(card.attack,m) for m in v.opposing):
+            continue
+        sets=[x for x in result if x.choice.action=="set_monster" and x.choice.card
+              and x.choice.card.code==c.card.code and "prepare_superior_battle" in x.contributions
+              and 0<x.score<1000000]
+        if sets:
+            score=max(x.score for x in sets)+1
+            if score>item.score:
+                result[i]=_with_score(item,score,"prefer_viable_attacker_to_speculative_set")
+
+
+def _verified_control_lethal(v,result,plan_intents=None):
+    """Restore a verified one-step Snatch Steal win after specialist
+    scoring. Model existing equips changing controller/zone correctly.
+    The actual target prompt must agree with the activation choice."""
+    from ai.predictive import initial, projected_battle, battle_restricted
+    from ai.kaiba_blueeyes import snatch_rank
+    if (v.opponent_turn or v.battle_active or v.main_phase_2 or not v.battle_available
+            or len(v.own)>=5 or any(m.card is None for m in v.opposing)):
+        return
+    snatch=45986603
+    activations=[i for i,x in enumerate(result) if x.choice.action=="activate"
+                 and (x.choice.card.code if x.choice.card else x.choice.source_code)==snatch
+                 and x.score>0 and not card_activation_state(x.choice,v)]
+    target_prompt=v.effect_code==snatch
+    if not activations and not target_prompt:
+        return
+    state=initial(v)
+    if battle_restricted(state) or projected_battle(state,rule_trades=True).enemy_life<=0:
+        return
+    slot=next(i for i in range(5) if all(m.slot!=i for m in v.own))
+    winners={}
+    for m in v.opposing:
+        if not m.card or not m.face_up or m.effect_target_restricted or snatch_rank(m,v)<=0:
+            continue
+        links=tuple((source,False,slot,code) if enemy and target_slot==m.slot
+                    else (source,enemy,target_slot,code)
+                    for source,enemy,target_slot,code in v.equip_links)
+        future=replace(v,own=v.own+(replace(m,slot=slot,protected_against=()),),
+                       opposing=tuple(n for n in v.opposing if n!=m),
+                       equip_links=links+((False,False,slot,snatch),),
+                       equipped_control_slots=v.equipped_control_slots+(slot,))
+        after=projected_battle(initial(future),rule_trades=True)
+        if after.life>0 and after.enemy_life<=0:
+            winners[m.slot]=(after.life,-after.enemy_life,m.card.attack)
+    if not winners:
+        return
+    if target_prompt:
+        legal=[i for i,x in enumerate(result) if x.choice.action in ("effect_target","select_toggle","select_card","equip_target")
+               and x.choice.opposing_target and x.choice.target_zone==4
+               and x.choice.slot in winners and x.score>-10000000]
+        if legal:
+            i=max(legal,key=lambda j:winners[result[j].choice.slot])
+            result[i]=_with_score(result[i],max(x.score for x in result)+1,
+                                  "verified_control_lethal_target")
+        return
+    best=max(winners,key=winners.get)
+    for i in activations:
+        item=result[i]
+        result[i]=_with_score(item,max(item.score,1009500),"verified_one_step_control_lethal")
+        if plan_intents is not None:
+            plan_intents[item.choice.index]={"role":"control","slot":best,"opposing":True}
+
+
 def _price_known_bounce_equips(v,result):
     """Price the loss of attached cards when attacking a public live Wall."""
     from ai.early_rules import WALL_OF_ILLUSION
@@ -1311,6 +1434,9 @@ def apply_shared_preferences(v,ranked,profile=None,plan_intents=None):
     _complete_public_summon_lethal(v,result)
     _complete_public_position_lethal(v,result)
     _prefer_mask_recovery(v,result)
+    _prefer_uncommitted_removal(v,result)
+    _prefer_viable_attacker_to_speculative_set(v,result)
+    _verified_control_lethal(v,result,plan_intents)
     _defer_equal_lp_megamorph(v,result,plan_intents)
     _price_known_bounce_equips(v,result)
     _prefer_strongest_reborn(v,result)
