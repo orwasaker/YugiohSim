@@ -387,6 +387,25 @@ def _prefer_viable_attacker_to_speculative_set(v,result):
                 result[i]=_with_score(item,score,"prefer_viable_attacker_to_speculative_set")
 
 
+
+def _validate_immediate_battle_prediction(v,result):
+    """The Battle Phase itself has no pending preparation steps. Reject
+    a stale lethal bonus if the present public board cannot execute it."""
+    from ai.predictive import initial, projected_battle, battle_choice_values
+    options=[(i,x) for i,x in enumerate(result) if x.choice.action=="battle_phase"
+             and "predicted_lethal" in x.contributions and x.score>0]
+    if not options or v.opponent_turn or v.battle_active:
+        return
+    state=initial(v)
+    after=projected_battle(state,rule_trades=True)
+    if after.life>0 and after.enemy_life<=0 and after.moves:
+        return
+    values=battle_choice_values(v,tuple(x.choice for _,x in options),rule_trades=True)
+    for i,item in options:
+        result[i]=_with_score(item,values.get(item.choice.index,-.5),
+                              "reject_unexecutable_battle_lethal")
+
+
 def _verified_control_lethal(v,result,plan_intents=None):
     """Restore a verified one-step Snatch Steal win after specialist
     scoring. Model existing equips changing controller/zone correctly.
@@ -1436,6 +1455,7 @@ def apply_shared_preferences(v,ranked,profile=None,plan_intents=None):
     _prefer_mask_recovery(v,result)
     _prefer_uncommitted_removal(v,result)
     _prefer_viable_attacker_to_speculative_set(v,result)
+    _validate_immediate_battle_prediction(v,result)
     _verified_control_lethal(v,result,plan_intents)
     _defer_equal_lp_megamorph(v,result,plan_intents)
     _price_known_bounce_equips(v,result)
