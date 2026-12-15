@@ -4648,6 +4648,24 @@ func disarm_surrender() -> void:
 	sync_duel_cursor()
 
 
+# Native ignition offers from hidden Deck or public GY. Only offered
+# cards are shown; the rest of the Deck remains hidden.
+func pile_activation_choices(zone: int) -> Array:
+	return legal_actions().filter(func(choice):
+		var location = choice.get("location")
+		return choice.action == "activate" and location != null and int(location[0]) == 0 and int(location[1]) == zone and choice.get("card") != null)
+
+
+func show_pile_activations(offers: Array) -> void:
+	disarm_surrender()
+	open_deck_card_list(offers.map(func(choice): return choice.card), {
+		"locations": offers.map(func(choice): return choice.location),
+		"graveyard": int(offers[0].location[1]) == 16,
+		"flash_pick": true, "dismissible": true,
+		"complete": func(index: int):
+			act(offers[index])})
+
+
 func deck_summon_choices() -> Array:
 	return legal_actions().filter(func(choice):
 		var location = choice.get("location")
@@ -4699,7 +4717,29 @@ func click_player_deck() -> void:
 		return
 	if pending or playing_animation or is_instance_valid(deck_list) or is_instance_valid(pile_list) or is_instance_valid(prompt_window):
 		return
+	var activations := pile_activation_choices(1)
 	var summons := deck_summon_choices()
+	# Existing Deck summon and surrender controls remain accessible.
+	if not activations.is_empty() and (summons.is_empty() or deck_summon_mode >= 2) and not surrender_armed:
+		var dialog := AcceptDialog.new()
+		dialog.title = "Deck"
+		dialog.dialog_text = "Choose a Deck action."
+		dialog.ok_button_text = "Activate effect"
+		add_child(dialog)
+		dialog.add_button("Other Deck action", true, "other")
+		dialog.confirmed.connect(func():
+			dialog.queue_free()
+			show_pile_activations(activations))
+		dialog.custom_action.connect(func(_action):
+			dialog.queue_free()
+			if bool(snapshot.debug_mode):
+				act(find_action("debug_deck"))
+			else:
+				surrender_armed = true
+				sync_duel_cursor())
+		dialog.canceled.connect(dialog.queue_free)
+		dialog.popup_centered()
+		return
 	if not summons.is_empty() and deck_summon_mode < 2 and not surrender_armed:
 		var position := "summon_attack" if deck_summon_mode == 0 else "summon_defense"
 		var offers: Array = []
@@ -4745,6 +4785,24 @@ func show_grave(seat: int) -> void:
 		return
 	if grave_list_already_open(seat):
 		return
+	if seat == 0 and not pending and not playing_animation and not is_instance_valid(deck_list) and not is_instance_valid(prompt_window) and not is_instance_valid(pile_list):
+		var activations := pile_activation_choices(16)
+		if not activations.is_empty():
+			var dialog := AcceptDialog.new()
+			dialog.title = "Graveyard"
+			dialog.dialog_text = "Choose a Graveyard action."
+			dialog.ok_button_text = "Activate effect"
+			add_child(dialog)
+			dialog.add_button("Browse Graveyard", true, "browse")
+			dialog.confirmed.connect(func():
+				dialog.queue_free()
+				show_pile_activations(activations))
+			dialog.custom_action.connect(func(_action):
+				dialog.queue_free()
+				open_pile_list("grave", seat))
+			dialog.canceled.connect(dialog.queue_free)
+			dialog.popup_centered()
+			return
 	var debug_grave := find_action("debug_grave")
 	if (seat == 0 and not debug_grave.is_empty() and not pending and not playing_animation
 			and not is_instance_valid(deck_list) and not is_instance_valid(prompt_window) and not is_instance_valid(pile_list)):
