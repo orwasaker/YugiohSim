@@ -2704,7 +2704,7 @@ func reveal_hand_card(art: TextureRect, face: Texture2D, seat: int, flash_count 
 	var frame := Panel.new()
 	var border := StyleBoxFlat.new()
 	border.draw_center = false
-	border.border_color = Color("#f76ce8")
+	border.border_color = Color("#68d5ff") if seat == 0 else Color("#ff696e")
 	border.set_border_width_all(2)
 	frame.add_theme_stylebox_override("panel", border)
 	frame.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
