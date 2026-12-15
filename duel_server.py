@@ -11,7 +11,7 @@ import sqlite3
 from engine import wc2004
 from engine.core import Core
 from engine.playable import PlayableDuel, deck_menu, deck_view, construction_card, construction_owned_codes
-from engine.ydke_decks import load_library, import_deck
+from engine.ydke_decks import load_library, import_deck, overwrite_deck
 from engine.resources import ANIME_MANGA_FLAG, DEFAULT_INSTALL, UPDATE_PATH, Resources
 
 
@@ -103,6 +103,15 @@ def serve(stream, core, resources, token, test_seed):
                         response = menu_message(imported_id=key)
                     except (ValueError, OSError) as error:
                         response = {"type": "random_deck_error", "message": str(error)}
+                elif command == "save_deck" and duel is None:
+                    try:
+                        key = overwrite_deck(request.get("id"), request.get("ydke"), resources)
+                        owned_codes = None
+                        response = menu_message()
+                        if request.get("stay_editor") is True:
+                            response["editor"] = deck_view(resources, key)
+                    except (ValueError, OSError) as error:
+                        response = {"type": "save_deck_error", "message": str(error)}
                 elif command == "import_ydke" and duel is None:
                     try:
                         key = import_deck(request.get('name'), request.get('ydke'), resources)
