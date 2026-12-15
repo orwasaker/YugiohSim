@@ -229,7 +229,15 @@ def mirror_force_rank(v):
 
 def pending_removed(v,m):
     """Public chain commitments, never infer hidden targets."""
-    if m.slot in v.reserved_removal_slots+v.pronged_reserved_enemy:
+    # The per-chain target tracker works for every deck profile and
+    # excludes challenged/finished links. Legacy slot reservations are
+    # only a fallback when no chain-level observation is provided.
+    from ai.chain_defense import pending_links, destroys
+    if m.slot in v.pronged_reserved_enemy:
+        return True
+    if v.pending_defensive_links is None and m.slot in v.reserved_removal_slots:
+        return True
+    if any(m.slot in destroys(v,code,targets) for code,targets in pending_links(v)):
         return True
     if m.effect_protection:return False
     r=from_view(v)
