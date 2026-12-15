@@ -4,8 +4,8 @@ from dataclasses import replace
 from ai.observation import Card, Monster, Observation, Choice
 from ai.decks.beatdown import ScoredChoice
 from ai.shared_decisions import _conserve_low_value_revival, _price_known_bounce_equips
-from ai.kaiba_mixed import imperial_order_payment, OLD_IMPERIAL_ORDER
-from ai.decks.yugi_set1 import wall_revival_trade, wall_revival_rank
+from ai.kaiba_mixed import imperial_order_payment, OLD_IMPERIAL_ORDER, prefer_profitable_barrel_tribute
+from ai.decks.yugi_set1 import wall_revival_trade, wall_revival_rank, revive_rank
 
 REBORN=83764719
 PREMATURE=70828912
@@ -121,3 +121,68 @@ class BatchRegressionTests(unittest.TestCase):
         self.assertTrue(imperial_order_payment(v))
         self.assertFalse(imperial_order_payment(replace(v,opposing_hand_count=0)))
         self.assertFalse(imperial_order_payment(replace(v,life=2400)))
+
+
+    def test_face_up_magician_of_faith_not_worth_premature(self):
+        faith=Card(31560081,300,400,1)
+        v=view(own=(Monster(0,WITCH,True,True),Monster(1,faith,False,False)),
+               opposing=(Monster(0,WITCH,True,True),),own_grave=(faith,),
+               battle_available=True,life=8000,opposing_life=5800,
+               card_types=TYPES+((faith.code,0x200021),))
+        result=[scored(0,"activate",Card(PREMATURE,0,0,0),score=44.51),
+                scored(1,"battle_phase",score=-.5),scored(2,"end_phase")]
+        _conserve_low_value_revival(v,result)
+        self.assertLess(result[0].score,0)
+
+    def test_weak_flip_revival_can_finish_lethal(self):
+        faith=Card(31560081,300,400,1)
+        bug=Card(54652250,450,600,2)
+        sangan=Card(26202165,1000,600,3)
+        v=view(own=(Monster(0,faith,True,True),Monster(1,VORSE,True,True),
+                    Monster(2,sangan,True,True)),own_grave=(bug,),
+               battle_available=True,opposing_life=3400,
+               card_types=TYPES+((faith.code,0x200021),(bug.code,0x200021),(sangan.code,33)))
+        result=[scored(0,"activate",Card(PREMATURE,0,0,0),score=1000),
+                scored(1,"battle_phase",score=30)]
+        _conserve_low_value_revival(v,result)
+        self.assertEqual(result[0].score,1000)
+
+    def test_barrel_direct_tribute_beats_unneeded_giant_revival(self):
+        barrel=Card(81480460,2600,2200,7)
+        v=view(own=(Monster(0,WALL,True,True),Monster(1,WITCH,True,True)),
+               hand=(barrel,Card(PREMATURE,0,0,0)),own_grave=(GIANT,),
+               life=8000,opposing_life=7900,normal_available=True,battle_available=True,
+               card_types=TYPES+((barrel.code,33),))
+        result=[scored(0,"normal_summon",barrel,score=9.88),
+                scored(1,"activate",Card(PREMATURE,0,0,0),score=317.55),
+                scored(2,"battle_phase",score=19.83),scored(3,"end_phase")]
+        plans={}
+        prefer_profitable_barrel_tribute(v,result,plans)
+        _conserve_low_value_revival(v,result)
+        self.assertLess(result[1].score,0)
+        self.assertEqual(max(result,key=lambda x:x.score).choice.index,0)
+        self.assertEqual(set(plans[0]["slots"]),{0,1})
+
+    def test_barrel_does_not_replace_already_winning_battle(self):
+        barrel=Card(81480460,2600,2200,7)
+        v=view(own=(Monster(0,WALL,True,True),Monster(1,WITCH,True,True)),
+               hand=(barrel,),opposing_life=1900,normal_available=True,battle_available=True,
+               card_types=TYPES+((barrel.code,33),))
+        result=[scored(0,"normal_summon",barrel,score=9.88),scored(1,"battle_phase",score=1000)]
+        prefer_profitable_barrel_tribute(v,result)
+        self.assertEqual(result[0].score,9.88)
+
+    def test_witch_with_live_search_effect_is_not_rejected(self):
+        v=view(own=(Monster(0,VORSE,True,True),),opposing=(Monster(0,None,False,False),),
+               own_grave=(WITCH,),battle_available=True)
+        result=[scored(0,"activate",Card(PREMATURE,0,0,0),score=331.46),
+                scored(1,"battle_phase",score=19.89)]
+        _conserve_low_value_revival(v,result)
+        self.assertEqual(result[0].score,331.46)
+
+    def test_ancient_lamp_has_independent_live_effect(self):
+        lamp=Card(54912977,900,1400,3)
+        jinn=Card(97590747,1800,1000,4)
+        v=view(hand=(jinn,),own_grave=(lamp,),normal_available=False,
+               card_types=TYPES+((lamp.code,0x200021),(jinn.code,17)))
+        self.assertGreater(revive_rank(lamp,v),0)
