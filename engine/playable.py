@@ -224,6 +224,7 @@ def deck_view(resources, key):
         return result
 
     return {"type": "deck_view", "id": key, "name": name,
+            "can_overwrite": key in read_entries(),
             "main": section(main), "extra": section(extra),
             "side": section(IMPORTED[key].get("side", []) if key in IMPORTED else read_entries().get(key, {}).get("side", []))}
 
