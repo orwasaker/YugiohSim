@@ -104,7 +104,7 @@ PHASES = {
     64: ("battle", "Damage Step"), 128: ("battle", "Battle Phase"),
     256: ("main2", "Main Phase 2"), 512: ("end", "End Phase"),
 }
-HOUSE_RULES = ("draw_two", "normal_two", "grave_tribute")
+HOUSE_RULES = ("draw_two", "normal_two", "grave_tribute", "generic")
 GRAVE_TRIBUTE_PROCEDURE = 0x5953500000000001
 GRAVE_TRIBUTE_HINT = 0x5953500000000002
 
