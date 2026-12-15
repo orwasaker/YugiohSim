@@ -459,6 +459,140 @@ def _verified_control_lethal(v,result,plan_intents=None):
             plan_intents[item.choice.index]={"role":"control","slot":best,"opposing":True}
 
 
+
+def _preserve_defensive_normal_monsters(v,result):
+    """High-DEF, low-ATK Normal Monsters should be set, not exposed to
+    manufacture a reason to spend removal. Keep verified immediate lethal."""
+    if v.opponent_turn or v.battle_active or not v.normal_available:
+        return
+    from ai.observation import Monster
+    from ai.predictive import initial, projected_battle, battle_restricted
+    sets={x.choice.card.code for x in result if x.choice.action=="set_monster"
+          and x.choice.card and x.score>0}
+    state=initial(v)
+    for i,item in enumerate(result):
+        c=item.choice
+        if c.action!="normal_summon" or not c.card or c.card.code not in sets or not _ordinary(c.card,v):
+            continue
+        card=boosted(c.card,v)
+        if card.attack>=1500 or card.defense<card.attack+500:
+            continue
+        if (v.battle_available and not v.main_phase_2 and len(v.own)<5
+                and all(m.card is not None for m in v.opposing) and not battle_restricted(state)):
+            slot=next(j for j in range(5) if all(m.slot!=j for m in v.own))
+            before=projected_battle(state,rule_trades=True)
+            after=projected_battle(initial(replace(v,own=v.own+(Monster(slot,card,True,True),),
+                                                    normal_available=False)),rule_trades=True)
+            if before.enemy_life>0 and after.life>0 and after.enemy_life<=0:
+                continue
+        result[i]=_with_score(item,min(item.score,-10000),"preserve_high_defense_normal_monster")
+
+
+def _prefer_soul_exchange_to_wasteful_placement(v,result,plan_intents=None):
+    """Turn a lone opposing body into a real boss when the alternative
+    is merely a weak wall or spending our premium removal on that body."""
+    from ai.kaiba_blueeyes import SOUL, soul_options
+    from ai.early_rules import possible_normals
+    if (v.opponent_turn or v.battle_active or v.main_phase_2 or not v.normal_available
+            or v.own or len(v.opposing)!=1 or not v.opposing[0].face_up
+            or not v.opposing[0].card):
+        return
+    target=v.opposing[0]
+    if any(card.attack>=1500 and beats(card.attack,target) for card,_ in possible_normals(v)):
+        return
+    if any(x.score>=1000000 for x in result):
+        return  # Do not sacrifice a genuine winning line.
+    options=soul_options(v)
+    if not options:
+        return
+    _,victim,boss,group=options[0]
+    if group or boss.level not in (5,6) or boosted(boss,v).attack<max(2000,target.card.attack):
+        return
+    for i,item in enumerate(result):
+        c=item.choice
+        if (c.action=="activate" and (c.card.code if c.card else c.source_code)==SOUL
+                and item.score>0 and not card_activation_state(c,v)):
+            result[i]=_with_score(item,max(item.score,840+options[0][0]),
+                                  "prefer_soul_exchange_for_immediate_boss")
+            if plan_intents is not None:
+                plan_intents.pop(c.index,None)  # Native Soul options choose the actual victim.
+
+
+def _conserve_single_target_raigeki(v,result):
+    """Do not spend a mass wipe on a harmless lone body solely to poke
+    for trivial damage. Preserve immediate lethal and real defensive outs."""
+    from ai.decks.yugi_set1 import clear_lethal, raigeki_worth
+    from ai.early_rules import projected_incoming, possible_normals, battle_out, removable
+    from ai.predictive import initial, projected_battle
+    if v.opponent_turn or v.battle_active or v.main_phase_2 or len(v.opposing)!=1:
+        return
+    target=v.opposing[0]
+    if not removable(target,False):
+        return
+    # The existing lethal helper includes a currently available summon.
+    if clear_lethal(v,()) or projected_incoming(v)>=v.life:
+        return
+    current=sum(m.card.attack for m in v.own if m.card and m.face_up and m.in_attack
+                and not m.cannot_attack and not m.cannot_direct_attack)
+    extra=max((max(0,card.attack-sum(m.card.attack for m in group if m.card
+               and m.face_up and m.in_attack and not m.cannot_attack))
+               for card,group in possible_normals(v)),default=0)
+    # A single unrevealed set is not proof of an urgent threat. Do not
+    # exchange Raigeki for a low-damage direct attack just because the
+    # unknown set has a small positive estimated removal value.
+    if not target.face_up and target.card is None:
+        conserve=current+extra<2500
+    else:
+        conserve=(current+extra<1500 and target.card is not None
+                  and target.card.attack<=1500 and raigeki_worth(v)<=0)
+    if not conserve:
+        return
+    for i,item in enumerate(result):
+        c=item.choice
+        if c.action=="activate" and (c.card.code if c.card else c.source_code)==RAIGEKI:
+            result[i]=_with_score(item,min(item.score,-10000),"save_raigeki_from_trivial_single_target")
+
+
+def _conserve_boosts_against_live_wall(v,result):
+    """Already beatable live Walls do not justify an additional equip.
+    The attacking body returns to hand and its equip is lost. A genuine
+    game-ending battle remains a valid exception."""
+    from ai.early_rules import WALL_OF_ILLUSION, battle_out
+    from ai.predictive import EQUIPS, initial, projected_battle, equip_transition
+    if v.opponent_turn or not v.opposing or from_view(v).monster_negated:
+        return
+    if not all(m.card and m.face_up and m.card.code==WALL_OF_ILLUSION
+               and not m.disabled and battle_out(v,m,include_hand=False)
+               for m in v.opposing):
+        return
+    state=initial(v)
+    before=projected_battle(state,rule_trades=True)
+    for i,item in enumerate(result):
+        c=item.choice
+        code=c.card.code if c.card else c.source_code
+        if c.action!="activate" or code not in EQUIPS or item.score<=0:
+            continue
+        winners=[]
+        # A boost could enable lethal through another attack; never suppress
+        # that case. No additional unplayed cards are assumed.
+        if v.battle_available and not v.main_phase_2 and before.enemy_life>0:
+            for m in v.own:
+                if not m.card or not m.face_up or m.effect_target_restricted:
+                    continue
+                after=projected_battle(equip_transition(state,code,m),rule_trades=True)
+                if after.life>0 and after.enemy_life<=0:
+                    winners.append(m.slot)
+            # Megamorph can also be a deliberate weakening of an enemy.
+            if code==22046459 and v.life>v.opposing_life:
+                for m in v.opposing:
+                    if not m.effect_target_restricted:
+                        after=projected_battle(equip_transition(state,code,m,True),rule_trades=True)
+                        if after.life>0 and after.enemy_life<=0:
+                            winners.append(m.slot)
+        if not winners:
+            result[i]=_with_score(item,min(item.score,-10000),"avoid_unneeded_boost_against_live_wall")
+
+
 def _price_known_bounce_equips(v,result):
     """Price the loss of attached cards when attacking a public live Wall."""
     from ai.early_rules import WALL_OF_ILLUSION
@@ -1460,4 +1594,8 @@ def apply_shared_preferences(v,ranked,profile=None,plan_intents=None):
     _defer_equal_lp_megamorph(v,result,plan_intents)
     _price_known_bounce_equips(v,result)
     _prefer_strongest_reborn(v,result)
+    _preserve_defensive_normal_monsters(v,result)
+    _prefer_soul_exchange_to_wasteful_placement(v,result,plan_intents)
+    _conserve_single_target_raigeki(v,result)
+    _conserve_boosts_against_live_wall(v,result)
     return result
