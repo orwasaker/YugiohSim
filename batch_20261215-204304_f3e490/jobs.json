@@ -1,0 +1,1832 @@
+{
+  "schema": 1,
+  "seed": 6710382982134996935,
+  "fingerprint": "65295a90eabe484e62406ce25356d7a428b9905b0fafb5b903091b42de62c7a9",
+  "unique_duel_seeds": 100,
+  "jobs": [
+    {
+      "number": 1,
+      "seed": 2686927745713684194,
+      "decks": [
+        "ydke_wc2004_tea_gardner_maintain_lp",
+        "ydke_wc2004_tristan_taylor_high_atk"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        0,
+        1
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 2,
+      "seed": 7809866228709590785,
+      "decks": [
+        "ydke_wc2004_tristan_taylor_high_atk",
+        "ydke_wc2004_tea_gardner_maintain_lp"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        1,
+        0
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 3,
+      "seed": 11523727529349375916,
+      "decks": [
+        "ydke_wc2004_tea_gardner_maintain_lp",
+        "ydke_wc2004_tristan_taylor_high_atk"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        0,
+        1
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 4,
+      "seed": 13070457232801419818,
+      "decks": [
+        "ydke_wc2004_tristan_taylor_high_atk",
+        "ydke_wc2004_tea_gardner_maintain_lp"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        1,
+        0
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 5,
+      "seed": 12647640037564952539,
+      "decks": [
+        "ydke_wc2004_tea_gardner_maintain_lp",
+        "ydke_wc2004_tristan_taylor_high_atk"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        0,
+        1
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 6,
+      "seed": 11609354553053987251,
+      "decks": [
+        "ydke_wc2004_tristan_taylor_high_atk",
+        "ydke_wc2004_tea_gardner_maintain_lp"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        1,
+        0
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 7,
+      "seed": 8751332967568113914,
+      "decks": [
+        "ydke_wc2004_tea_gardner_maintain_lp",
+        "ydke_wc2004_tristan_taylor_high_atk"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        0,
+        1
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 8,
+      "seed": 13743775964327499067,
+      "decks": [
+        "ydke_wc2004_tristan_taylor_high_atk",
+        "ydke_wc2004_tea_gardner_maintain_lp"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        1,
+        0
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 9,
+      "seed": 17186374402207442144,
+      "decks": [
+        "ydke_wc2004_tea_gardner_maintain_lp",
+        "ydke_wc2004_tristan_taylor_high_atk"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        0,
+        1
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 10,
+      "seed": 11866352869704008140,
+      "decks": [
+        "ydke_wc2004_tristan_taylor_high_atk",
+        "ydke_wc2004_tea_gardner_maintain_lp"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        1,
+        0
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 11,
+      "seed": 12480435597084243255,
+      "decks": [
+        "ydke_wc2004_tea_gardner_maintain_lp",
+        "ydke_wc2004_tristan_taylor_high_atk"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        0,
+        1
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 12,
+      "seed": 5191130783801372206,
+      "decks": [
+        "ydke_wc2004_tristan_taylor_high_atk",
+        "ydke_wc2004_tea_gardner_maintain_lp"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        1,
+        0
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 13,
+      "seed": 5729844517716061705,
+      "decks": [
+        "ydke_wc2004_tea_gardner_maintain_lp",
+        "ydke_wc2004_tristan_taylor_high_atk"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        0,
+        1
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 14,
+      "seed": 4557496202128115681,
+      "decks": [
+        "ydke_wc2004_tristan_taylor_high_atk",
+        "ydke_wc2004_tea_gardner_maintain_lp"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        1,
+        0
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 15,
+      "seed": 9890445724748950641,
+      "decks": [
+        "ydke_wc2004_tea_gardner_maintain_lp",
+        "ydke_wc2004_tristan_taylor_high_atk"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        0,
+        1
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 16,
+      "seed": 14467134355093533879,
+      "decks": [
+        "ydke_wc2004_tristan_taylor_high_atk",
+        "ydke_wc2004_tea_gardner_maintain_lp"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        1,
+        0
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 17,
+      "seed": 10673092092307780250,
+      "decks": [
+        "ydke_wc2004_tea_gardner_maintain_lp",
+        "ydke_wc2004_tristan_taylor_high_atk"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        0,
+        1
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 18,
+      "seed": 4266310398164604657,
+      "decks": [
+        "ydke_wc2004_tristan_taylor_high_atk",
+        "ydke_wc2004_tea_gardner_maintain_lp"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        1,
+        0
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 19,
+      "seed": 12286063225197928413,
+      "decks": [
+        "ydke_wc2004_tea_gardner_maintain_lp",
+        "ydke_wc2004_tristan_taylor_high_atk"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        0,
+        1
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 20,
+      "seed": 16691572827740884676,
+      "decks": [
+        "ydke_wc2004_tristan_taylor_high_atk",
+        "ydke_wc2004_tea_gardner_maintain_lp"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        1,
+        0
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 21,
+      "seed": 13476319189095023240,
+      "decks": [
+        "ydke_wc2004_tea_gardner_maintain_lp",
+        "ydke_wc2004_tristan_taylor_high_atk"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        0,
+        1
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 22,
+      "seed": 13481446285709234179,
+      "decks": [
+        "ydke_wc2004_tristan_taylor_high_atk",
+        "ydke_wc2004_tea_gardner_maintain_lp"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        1,
+        0
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 23,
+      "seed": 3715867392052716482,
+      "decks": [
+        "ydke_wc2004_tea_gardner_maintain_lp",
+        "ydke_wc2004_tristan_taylor_high_atk"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        0,
+        1
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 24,
+      "seed": 16179524889941700835,
+      "decks": [
+        "ydke_wc2004_tristan_taylor_high_atk",
+        "ydke_wc2004_tea_gardner_maintain_lp"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        1,
+        0
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 25,
+      "seed": 5020359483328799526,
+      "decks": [
+        "ydke_wc2004_tea_gardner_maintain_lp",
+        "ydke_wc2004_tristan_taylor_high_atk"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        0,
+        1
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 26,
+      "seed": 14101695057969795063,
+      "decks": [
+        "ydke_wc2004_tristan_taylor_high_atk",
+        "ydke_wc2004_tea_gardner_maintain_lp"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        1,
+        0
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 27,
+      "seed": 14198572828937858208,
+      "decks": [
+        "ydke_wc2004_tea_gardner_maintain_lp",
+        "ydke_wc2004_tristan_taylor_high_atk"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        0,
+        1
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 28,
+      "seed": 13451719689931436600,
+      "decks": [
+        "ydke_wc2004_tristan_taylor_high_atk",
+        "ydke_wc2004_tea_gardner_maintain_lp"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        1,
+        0
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 29,
+      "seed": 13262501469501441543,
+      "decks": [
+        "ydke_wc2004_tea_gardner_maintain_lp",
+        "ydke_wc2004_tristan_taylor_high_atk"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        0,
+        1
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 30,
+      "seed": 9261967375473311101,
+      "decks": [
+        "ydke_wc2004_tristan_taylor_high_atk",
+        "ydke_wc2004_tea_gardner_maintain_lp"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        1,
+        0
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 31,
+      "seed": 11202059753722854162,
+      "decks": [
+        "ydke_wc2004_tea_gardner_maintain_lp",
+        "ydke_wc2004_tristan_taylor_high_atk"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        0,
+        1
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 32,
+      "seed": 6388938665132600407,
+      "decks": [
+        "ydke_wc2004_tristan_taylor_high_atk",
+        "ydke_wc2004_tea_gardner_maintain_lp"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        1,
+        0
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 33,
+      "seed": 8517798716481638,
+      "decks": [
+        "ydke_wc2004_tea_gardner_maintain_lp",
+        "ydke_wc2004_tristan_taylor_high_atk"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        0,
+        1
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 34,
+      "seed": 18071581411543620214,
+      "decks": [
+        "ydke_wc2004_tristan_taylor_high_atk",
+        "ydke_wc2004_tea_gardner_maintain_lp"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        1,
+        0
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 35,
+      "seed": 86778955162382574,
+      "decks": [
+        "ydke_wc2004_tea_gardner_maintain_lp",
+        "ydke_wc2004_tristan_taylor_high_atk"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        0,
+        1
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 36,
+      "seed": 7294957677934680628,
+      "decks": [
+        "ydke_wc2004_tristan_taylor_high_atk",
+        "ydke_wc2004_tea_gardner_maintain_lp"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        1,
+        0
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 37,
+      "seed": 1951560195473338264,
+      "decks": [
+        "ydke_wc2004_tea_gardner_maintain_lp",
+        "ydke_wc2004_tristan_taylor_high_atk"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        0,
+        1
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 38,
+      "seed": 12057929778805612118,
+      "decks": [
+        "ydke_wc2004_tristan_taylor_high_atk",
+        "ydke_wc2004_tea_gardner_maintain_lp"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        1,
+        0
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 39,
+      "seed": 4930762116196124301,
+      "decks": [
+        "ydke_wc2004_tea_gardner_maintain_lp",
+        "ydke_wc2004_tristan_taylor_high_atk"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        0,
+        1
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 40,
+      "seed": 14626329432335655447,
+      "decks": [
+        "ydke_wc2004_tristan_taylor_high_atk",
+        "ydke_wc2004_tea_gardner_maintain_lp"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        1,
+        0
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 41,
+      "seed": 9134558386459768580,
+      "decks": [
+        "ydke_wc2004_tea_gardner_maintain_lp",
+        "ydke_wc2004_tristan_taylor_high_atk"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        0,
+        1
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 42,
+      "seed": 15563411598753783530,
+      "decks": [
+        "ydke_wc2004_tristan_taylor_high_atk",
+        "ydke_wc2004_tea_gardner_maintain_lp"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        1,
+        0
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 43,
+      "seed": 7526534572592150782,
+      "decks": [
+        "ydke_wc2004_tea_gardner_maintain_lp",
+        "ydke_wc2004_tristan_taylor_high_atk"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        0,
+        1
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 44,
+      "seed": 17464744570206692184,
+      "decks": [
+        "ydke_wc2004_tristan_taylor_high_atk",
+        "ydke_wc2004_tea_gardner_maintain_lp"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        1,
+        0
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 45,
+      "seed": 18405119220120835988,
+      "decks": [
+        "ydke_wc2004_tea_gardner_maintain_lp",
+        "ydke_wc2004_tristan_taylor_high_atk"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        0,
+        1
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 46,
+      "seed": 3988359809179473643,
+      "decks": [
+        "ydke_wc2004_tristan_taylor_high_atk",
+        "ydke_wc2004_tea_gardner_maintain_lp"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        1,
+        0
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 47,
+      "seed": 1165663723795123277,
+      "decks": [
+        "ydke_wc2004_tea_gardner_maintain_lp",
+        "ydke_wc2004_tristan_taylor_high_atk"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        0,
+        1
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 48,
+      "seed": 4549577269684883128,
+      "decks": [
+        "ydke_wc2004_tristan_taylor_high_atk",
+        "ydke_wc2004_tea_gardner_maintain_lp"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        1,
+        0
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 49,
+      "seed": 3775723096969247686,
+      "decks": [
+        "ydke_wc2004_tea_gardner_maintain_lp",
+        "ydke_wc2004_tristan_taylor_high_atk"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        0,
+        1
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 50,
+      "seed": 11309940356862947651,
+      "decks": [
+        "ydke_wc2004_tristan_taylor_high_atk",
+        "ydke_wc2004_tea_gardner_maintain_lp"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        1,
+        0
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 51,
+      "seed": 17790383730012054097,
+      "decks": [
+        "ydke_wc2004_tea_gardner_maintain_lp",
+        "ydke_wc2004_tristan_taylor_high_atk"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        0,
+        1
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 52,
+      "seed": 13391864509878417472,
+      "decks": [
+        "ydke_wc2004_tristan_taylor_high_atk",
+        "ydke_wc2004_tea_gardner_maintain_lp"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        1,
+        0
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 53,
+      "seed": 10273546727771848123,
+      "decks": [
+        "ydke_wc2004_tea_gardner_maintain_lp",
+        "ydke_wc2004_tristan_taylor_high_atk"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        0,
+        1
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 54,
+      "seed": 11025488247654920336,
+      "decks": [
+        "ydke_wc2004_tristan_taylor_high_atk",
+        "ydke_wc2004_tea_gardner_maintain_lp"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        1,
+        0
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 55,
+      "seed": 12405446842366747844,
+      "decks": [
+        "ydke_wc2004_tea_gardner_maintain_lp",
+        "ydke_wc2004_tristan_taylor_high_atk"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        0,
+        1
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 56,
+      "seed": 10569503592055793115,
+      "decks": [
+        "ydke_wc2004_tristan_taylor_high_atk",
+        "ydke_wc2004_tea_gardner_maintain_lp"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        1,
+        0
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 57,
+      "seed": 15439940170412658945,
+      "decks": [
+        "ydke_wc2004_tea_gardner_maintain_lp",
+        "ydke_wc2004_tristan_taylor_high_atk"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        0,
+        1
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 58,
+      "seed": 7649618476318137161,
+      "decks": [
+        "ydke_wc2004_tristan_taylor_high_atk",
+        "ydke_wc2004_tea_gardner_maintain_lp"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        1,
+        0
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 59,
+      "seed": 10691287237672950787,
+      "decks": [
+        "ydke_wc2004_tea_gardner_maintain_lp",
+        "ydke_wc2004_tristan_taylor_high_atk"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        0,
+        1
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 60,
+      "seed": 16123925387143704248,
+      "decks": [
+        "ydke_wc2004_tristan_taylor_high_atk",
+        "ydke_wc2004_tea_gardner_maintain_lp"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        1,
+        0
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 61,
+      "seed": 11520452929640934608,
+      "decks": [
+        "ydke_wc2004_tea_gardner_maintain_lp",
+        "ydke_wc2004_tristan_taylor_high_atk"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        0,
+        1
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 62,
+      "seed": 13338608807961169103,
+      "decks": [
+        "ydke_wc2004_tristan_taylor_high_atk",
+        "ydke_wc2004_tea_gardner_maintain_lp"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        1,
+        0
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 63,
+      "seed": 15250502500800447466,
+      "decks": [
+        "ydke_wc2004_tea_gardner_maintain_lp",
+        "ydke_wc2004_tristan_taylor_high_atk"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        0,
+        1
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 64,
+      "seed": 15257687730149439921,
+      "decks": [
+        "ydke_wc2004_tristan_taylor_high_atk",
+        "ydke_wc2004_tea_gardner_maintain_lp"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        1,
+        0
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 65,
+      "seed": 18235796707691860534,
+      "decks": [
+        "ydke_wc2004_tea_gardner_maintain_lp",
+        "ydke_wc2004_tristan_taylor_high_atk"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        0,
+        1
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 66,
+      "seed": 2566279505934039837,
+      "decks": [
+        "ydke_wc2004_tristan_taylor_high_atk",
+        "ydke_wc2004_tea_gardner_maintain_lp"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        1,
+        0
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 67,
+      "seed": 487545498297619,
+      "decks": [
+        "ydke_wc2004_tea_gardner_maintain_lp",
+        "ydke_wc2004_tristan_taylor_high_atk"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        0,
+        1
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 68,
+      "seed": 3696071007218964398,
+      "decks": [
+        "ydke_wc2004_tristan_taylor_high_atk",
+        "ydke_wc2004_tea_gardner_maintain_lp"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        1,
+        0
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 69,
+      "seed": 17333851859523635637,
+      "decks": [
+        "ydke_wc2004_tea_gardner_maintain_lp",
+        "ydke_wc2004_tristan_taylor_high_atk"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        0,
+        1
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 70,
+      "seed": 10337609142306776305,
+      "decks": [
+        "ydke_wc2004_tristan_taylor_high_atk",
+        "ydke_wc2004_tea_gardner_maintain_lp"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        1,
+        0
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 71,
+      "seed": 18228515988579495403,
+      "decks": [
+        "ydke_wc2004_tea_gardner_maintain_lp",
+        "ydke_wc2004_tristan_taylor_high_atk"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        0,
+        1
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 72,
+      "seed": 11673047368767047751,
+      "decks": [
+        "ydke_wc2004_tristan_taylor_high_atk",
+        "ydke_wc2004_tea_gardner_maintain_lp"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        1,
+        0
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 73,
+      "seed": 8718866385649268169,
+      "decks": [
+        "ydke_wc2004_tea_gardner_maintain_lp",
+        "ydke_wc2004_tristan_taylor_high_atk"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        0,
+        1
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 74,
+      "seed": 13222167793163128482,
+      "decks": [
+        "ydke_wc2004_tristan_taylor_high_atk",
+        "ydke_wc2004_tea_gardner_maintain_lp"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        1,
+        0
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 75,
+      "seed": 12003544226344297964,
+      "decks": [
+        "ydke_wc2004_tea_gardner_maintain_lp",
+        "ydke_wc2004_tristan_taylor_high_atk"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        0,
+        1
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 76,
+      "seed": 6795820724682641593,
+      "decks": [
+        "ydke_wc2004_tristan_taylor_high_atk",
+        "ydke_wc2004_tea_gardner_maintain_lp"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        1,
+        0
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 77,
+      "seed": 4308439485656190096,
+      "decks": [
+        "ydke_wc2004_tea_gardner_maintain_lp",
+        "ydke_wc2004_tristan_taylor_high_atk"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        0,
+        1
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 78,
+      "seed": 12370853565396313696,
+      "decks": [
+        "ydke_wc2004_tristan_taylor_high_atk",
+        "ydke_wc2004_tea_gardner_maintain_lp"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        1,
+        0
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 79,
+      "seed": 17696889656832040258,
+      "decks": [
+        "ydke_wc2004_tea_gardner_maintain_lp",
+        "ydke_wc2004_tristan_taylor_high_atk"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        0,
+        1
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 80,
+      "seed": 5153839728343209399,
+      "decks": [
+        "ydke_wc2004_tristan_taylor_high_atk",
+        "ydke_wc2004_tea_gardner_maintain_lp"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        1,
+        0
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 81,
+      "seed": 6106001208500787848,
+      "decks": [
+        "ydke_wc2004_tea_gardner_maintain_lp",
+        "ydke_wc2004_tristan_taylor_high_atk"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        0,
+        1
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 82,
+      "seed": 3049358891754226656,
+      "decks": [
+        "ydke_wc2004_tristan_taylor_high_atk",
+        "ydke_wc2004_tea_gardner_maintain_lp"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        1,
+        0
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 83,
+      "seed": 14342329321060267081,
+      "decks": [
+        "ydke_wc2004_tea_gardner_maintain_lp",
+        "ydke_wc2004_tristan_taylor_high_atk"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        0,
+        1
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 84,
+      "seed": 3479960623566227921,
+      "decks": [
+        "ydke_wc2004_tristan_taylor_high_atk",
+        "ydke_wc2004_tea_gardner_maintain_lp"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        1,
+        0
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 85,
+      "seed": 17631040183674852023,
+      "decks": [
+        "ydke_wc2004_tea_gardner_maintain_lp",
+        "ydke_wc2004_tristan_taylor_high_atk"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        0,
+        1
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 86,
+      "seed": 9371432330349773600,
+      "decks": [
+        "ydke_wc2004_tristan_taylor_high_atk",
+        "ydke_wc2004_tea_gardner_maintain_lp"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        1,
+        0
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 87,
+      "seed": 8842230640109285693,
+      "decks": [
+        "ydke_wc2004_tea_gardner_maintain_lp",
+        "ydke_wc2004_tristan_taylor_high_atk"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        0,
+        1
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 88,
+      "seed": 9327183044461901519,
+      "decks": [
+        "ydke_wc2004_tristan_taylor_high_atk",
+        "ydke_wc2004_tea_gardner_maintain_lp"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        1,
+        0
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 89,
+      "seed": 1217160169830319821,
+      "decks": [
+        "ydke_wc2004_tea_gardner_maintain_lp",
+        "ydke_wc2004_tristan_taylor_high_atk"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        0,
+        1
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 90,
+      "seed": 16708491641025066049,
+      "decks": [
+        "ydke_wc2004_tristan_taylor_high_atk",
+        "ydke_wc2004_tea_gardner_maintain_lp"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        1,
+        0
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 91,
+      "seed": 13018866791411576522,
+      "decks": [
+        "ydke_wc2004_tea_gardner_maintain_lp",
+        "ydke_wc2004_tristan_taylor_high_atk"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        0,
+        1
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 92,
+      "seed": 4337288499579808591,
+      "decks": [
+        "ydke_wc2004_tristan_taylor_high_atk",
+        "ydke_wc2004_tea_gardner_maintain_lp"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        1,
+        0
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 93,
+      "seed": 13642279152922522816,
+      "decks": [
+        "ydke_wc2004_tea_gardner_maintain_lp",
+        "ydke_wc2004_tristan_taylor_high_atk"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        0,
+        1
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 94,
+      "seed": 5126883560455209166,
+      "decks": [
+        "ydke_wc2004_tristan_taylor_high_atk",
+        "ydke_wc2004_tea_gardner_maintain_lp"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        1,
+        0
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 95,
+      "seed": 11863779485710478226,
+      "decks": [
+        "ydke_wc2004_tea_gardner_maintain_lp",
+        "ydke_wc2004_tristan_taylor_high_atk"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        0,
+        1
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 96,
+      "seed": 11689441290951229260,
+      "decks": [
+        "ydke_wc2004_tristan_taylor_high_atk",
+        "ydke_wc2004_tea_gardner_maintain_lp"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        1,
+        0
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 97,
+      "seed": 13332154285563221558,
+      "decks": [
+        "ydke_wc2004_tea_gardner_maintain_lp",
+        "ydke_wc2004_tristan_taylor_high_atk"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        0,
+        1
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 98,
+      "seed": 7975682227001297462,
+      "decks": [
+        "ydke_wc2004_tristan_taylor_high_atk",
+        "ydke_wc2004_tea_gardner_maintain_lp"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        1,
+        0
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 99,
+      "seed": 9389285603924000678,
+      "decks": [
+        "ydke_wc2004_tea_gardner_maintain_lp",
+        "ydke_wc2004_tristan_taylor_high_atk"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        0,
+        1
+      ],
+      "classic_field_spells": true
+    },
+    {
+      "number": 100,
+      "seed": 617293156865273560,
+      "decks": [
+        "ydke_wc2004_tristan_taylor_high_atk",
+        "ydke_wc2004_tea_gardner_maintain_lp"
+      ],
+      "policies": [
+        "current",
+        "current"
+      ],
+      "sides": [
+        1,
+        0
+      ],
+      "classic_field_spells": true
+    }
+  ],
+  "imported": {
+    "ydke_wc2004_tristan_taylor_high_atk": {
+      "id": "ydke_wc2004_tristan_taylor_high_atk",
+      "name": "Tristan Taylor - High ATK",
+      "description": "World Championship Tournament 2004 — original opponent deck",
+      "kind": "imported",
+      "main": [
+        11714098,
+        89091579,
+        12146024,
+        47695416,
+        22026707,
+        29948642,
+        97973387,
+        64154377,
+        64511793,
+        52800428,
+        12883044,
+        22910685,
+        96851799,
+        46718686,
+        62397231,
+        32569498,
+        9430387,
+        4392470,
+        92731455,
+        77581312,
+        38277918,
+        33178416,
+        75356564,
+        34690519,
+        68171737,
+        3573512,
+        47922711,
+        60715406,
+        98898173,
+        37243151,
+        98582704,
+        17238333,
+        10598400,
+        78658564,
+        40619825,
+        65169794,
+        64047146,
+        83746708,
+        98495314,
+        56747793
+      ],
+      "extra": [],
+      "side": [],
+      "folder": [
+        "WC 2004"
+      ]
+    },
+    "ydke_wc2004_tea_gardner_maintain_lp": {
+      "id": "ydke_wc2004_tea_gardner_maintain_lp",
+      "name": "Tea Gardner - Maintain LP",
+      "description": "World Championship Tournament 2004 — original opponent deck",
+      "kind": "imported",
+      "main": [
+        75889523,
+        2830619,
+        84285623,
+        28546905,
+        63545455,
+        62793020,
+        7892180,
+        73081602,
+        92421852,
+        73051941,
+        40575313,
+        52121290,
+        68171737,
+        60715406,
+        46457856,
+        59053232,
+        55567161,
+        92409659,
+        64752646,
+        4266839,
+        4266839,
+        4266839,
+        57579381,
+        57579381,
+        22567609,
+        22567609,
+        22567609,
+        84080939,
+        84080939,
+        84080939,
+        26902560,
+        83746708,
+        24094653,
+        56747793,
+        96355986,
+        98299011,
+        2130625,
+        2130625,
+        2130625,
+        35346968
+      ],
+      "extra": [
+        21175632
+      ],
+      "side": [],
+      "folder": [
+        "WC 2004"
+      ]
+    }
+  },
+  "detailed": true,
+  "max_turns": 150,
+  "timeout": 180,
+  "test_settings": {
+    "player1": "ydke_wc2004_tea_gardner_maintain_lp",
+    "player2": "ydke_wc2004_tristan_taylor_high_atk",
+    "duels": 100,
+    "workers": 4,
+    "policy1": "current",
+    "policy2": "current",
+    "timeout": 180,
+    "max_turns": 150,
+    "modern_field_spells": false
+  }
+}
