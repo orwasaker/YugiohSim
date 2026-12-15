@@ -53,10 +53,14 @@ class CircleTests(unittest.TestCase):
         self.assertLess(critical_sweep_value(HEAVY_STORM,replace(v,opposing_life=1500),
                                            Choice(0,"activate",STORM,origin_zone=2)),0)
 
-    def test_no_friendly_losses_can_unlock(self):
+    def test_no_friendly_losses_still_requires_valuable_unlock(self):
         v=storm_view(own_backrow=(),backrow_slots=((True,0,CIRCLE,True),),
                      battle_available=True,main_phase_2=False)
-        self.assertGreater(critical_sweep_value(HEAVY_STORM,v,Choice(0,"activate",STORM,origin_zone=2)),0)
+        choice=Choice(0,"activate",STORM,origin_zone=2)
+        self.assertLess(critical_sweep_value(HEAVY_STORM,v,choice),0)
+        blue=Card(89631139,3000,2500,8)
+        v=replace(v,own=(Monster(0,blue,True,True,cannot_attack=True),))
+        self.assertGreater(critical_sweep_value(HEAVY_STORM,v,choice),0)
 
     def test_circle_with_other_backrow_does_not_force_bad_trade(self):
         v=storm_view(opposing_backrow=(CIRCLE,None),

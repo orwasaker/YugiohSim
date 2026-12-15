@@ -350,6 +350,8 @@ class PlayableDuel:
         self.ai_removal_targets = set()
         self.ai_backrow_commitments = {}
         self.ai_backrow_pending = None
+        self.ai_lock_commitments = {}
+        self.ai_lock_pending = None
         # Known pieces taken out of an AI's own hand by control/exchange.
         self.ai_exodia_transferred = (set(),set())
         self.chain_presented = False
@@ -867,6 +869,10 @@ class PlayableDuel:
             if pending is not None and pending[:2]==(player,code):
                 self.ai_backrow_commitments[chain_id]=pending[2]
                 self.ai_backrow_pending=None
+            pending_lock=self.ai_lock_pending
+            if pending_lock is not None and pending_lock[:2]==(player,code):
+                self.ai_lock_commitments[chain_id]=pending_lock[2]
+                self.ai_lock_pending=None
             if location==LOCATION_SZONE and (code in IMPERIAL_ORDER_PRINTS or code in (51452091,58921041,82732705)):
                 self.ai_pending_gate_links[chain_id]=(player,slot,code)
             if location == LOCATION_SZONE:
@@ -959,9 +965,11 @@ class PlayableDuel:
                 self.visual_events.append({"type": "chain_negate", **origin})
             self.negated_chains.add(body[0])
             self.ai_backrow_commitments.pop(body[0],None)
+            self.ai_lock_commitments.pop(body[0],None)
         elif kind == CHAIN_SOLVED:
             self.ai_pending_gate_links.pop(body[0],None)
             self.ai_backrow_commitments.pop(body[0],None)
+            self.ai_lock_commitments.pop(body[0],None)
             if body[0] not in self.negated_chains:
                 link=self.chain_visual_links.get(body[0],{})
                 seat,code=link.get("player"),link.get("code")
@@ -1017,6 +1025,8 @@ class PlayableDuel:
             self.ai_removal_targets.clear()
             self.ai_backrow_commitments.clear()
             self.ai_backrow_pending=None
+            self.ai_lock_commitments.clear()
+            self.ai_lock_pending=None
             self.crush_initial_links.clear()
             self.resolving_chain = False
             self.effect_resolution += 1
@@ -1177,6 +1187,10 @@ class PlayableDuel:
                     self.ai_stolen_slots.discard((old_player, slot))
                     self.ai_equipped_control_slots.discard((old_player, slot))
                     self.ai_removal_targets.discard((1-old_player, slot))
+                    for targets in self.ai_lock_commitments.values():
+                        targets.discard((old_player,slot))
+                    if self.ai_lock_pending is not None:
+                        self.ai_lock_pending[2].discard((old_player,slot))
                     self.revived_slots.discard((old_player, slot))
                     attacked = (old_player, slot) in self.attacked_slots
                     locked = (old_player, slot) in self.position_locks
@@ -2004,6 +2018,11 @@ class PlayableDuel:
                                exodia_possible=self.ai_profiles[player] == EXODIA_PROFILE and not bool(EXODIA & lost_pieces),
                                reserved_removal_slots=tuple(sorted(slot for seat,slot in self.ai_removal_targets if seat == player)),
                                end_phase=self.phase[0]=="end",
+                               pending_attack_lock_slots=tuple(sorted({slot for cid,targets in self.ai_lock_commitments.items()
+                                   if self.chain_visual_links.get(cid,{}).get("player")==player
+                                   and not any(later>cid and info.get("player")!=player
+                                               for later,info in self.chain_visual_links.items())
+                                   for seat,slot in targets if seat!=player})),
                                reserved_backrow_targets=tuple(sorted({(seat!=player,slot) for targets in self.ai_backrow_commitments.values()
                                    for seat,slot in targets})),
                                threatened_own_backrow_slots=tuple(sorted({slot for cid,targets in self.ai_backrow_commitments.items()
@@ -2602,7 +2621,16 @@ class PlayableDuel:
             self.coin_calls[player] = int(choice.action == "coin_heads")
         if choice.action in ("effect_target","select_toggle","select_card","select_group","effect_group") and not self.fusion_material_prompt:
             from ai.backrow_removal import SINGLE_DESTRUCTION
+            from ai.monster_value_policy import SINGLE_MONSTER_LOCKS
             source=self.activating_code or self.resolving_code
+            if source in SINGLE_MONSTER_LOCKS:
+                locs=raw.targets or ((raw.target,) if raw.target else ())
+                targets={(seat,slot) for seat,zone,slot in locs if zone==LOCATION_MZONE and seat!=player}
+                if targets:
+                    link=next((cid for cid,info in reversed(tuple(self.chain_visual_links.items()))
+                               if info.get("player")==player and info.get("code")==source),None)
+                    if link is not None:self.ai_lock_commitments.setdefault(link,set()).update(targets)
+                    else:self.ai_lock_pending=(player,source,targets)
             if source in SINGLE_DESTRUCTION:
                 if choice.action=="select_group":
                     selected=choice.slots if self.is_ai(player) else (slots or ())

@@ -8,6 +8,7 @@ from ai.early_rules import (KURIBOH, SPELLBINDING, SIMPLE_HEAL, SIMPLE_BURN, SWO
     POT, CHARITY, REBORN, RAIGEKI, CHANGE, TWO_PRONGED, MIRROR_FORCE, TRAP_HOLE,
     material_cost, removable, hand_card_value, doomed_pronged_slots, doomed_pronged_targets, spell_ready, DARK_HOLE)
 from itertools import combinations
+from ai.monster_value_policy import SINGLE_MONSTER_LOCKS, SHADOW_SPELL, valuable_monster
 
 # Only visible, active continuous conversion effects are considered.
 HEAL_REVERSAL_TRAP = 40633297  # Bad Reaction to Simochi
@@ -72,7 +73,7 @@ def circle_targetable(m,v):
 
 def circle_ready(v):
     r=from_view(v)
-    return not (r.trap_negated or r.trap_prohibited) and SPELLBINDING in v.ready_trap_codes
+    return not (r.trap_negated or r.trap_prohibited) and any(k in SINGLE_MONSTER_LOCKS for k in v.ready_trap_codes)
 
 
 def defensive_out(v,target,exclude=(),include_delayed=True):
@@ -116,7 +117,7 @@ def defensive_out(v,target,exclude=(),include_delayed=True):
                     if card.defense>card.attack and card.defense>=threat and (
                             c.level<=4 and len(v.own)<5 or c.level>4 and tribute_groups(c,v,defensive=True)):
                         return True
-    if SPELLBINDING not in exclude and circle_ready(v) and circle_targetable(target,v):
+    if not SINGLE_MONSTER_LOCKS.intersection(exclude) and circle_ready(v) and circle_rank(target,v)>0:
         # One set Circle cannot cover several independent threats.
         other=[m for m in v.opposing if m.slot!=target.slot and circle_targetable(m,v)
                and not has_out(v,m,include_delayed=include_delayed,exclude=exclude)]
@@ -127,16 +128,32 @@ def defensive_out(v,target,exclude=(),include_delayed=True):
     return False
 
 
-def circle_rank(m,v):
+def circle_rank(m,v,code=SPELLBINDING):
     if not circle_targetable(m,v):
         return -1
     attacker = m.slot==v.incoming_attacker_slot
     defender = next((n for n in v.own if n.slot==v.incoming_target_slot),None)
     if v.battle_active and v.opponent_turn and not attacker and m.slot in v.opposing_attacked_slots:
         return -1
-    if attacker:
-        if incoming_damage(v)>=v.life and not v.own_battle_protected:
-            return 1000+m.card.attack/100
+    if m.slot in v.pending_attack_lock_slots:
+        return -1
+    # Emergency first, even for a weak or naturally defensive monster.
+    if attacker and v.opponent_turn and v.battle_active and incoming_damage(v)>=v.life and not v.own_battle_protected:
+        return 1100+m.card.attack/100
+    if projected_incoming(v)>=v.life and projected_incoming(v,excluded=(m.slot,))<v.life:
+        return 1050+m.card.attack/100
+    if m.card.attack<1500 or m.card.defense>m.card.attack:
+        return -10000
+    # Shadow Spell's stat reduction can create a meaningful combat out.
+    bonus=0
+    if code==SHADOW_SPELL and m.in_attack:
+        from ai.early_rules import beats
+        weakened=replace(m,card=replace(m.card,attack=max(0,m.card.attack-700)))
+        if any(a.card and a.face_up and a.in_attack and not a.cannot_attack
+               and not beats(a.card.attack,m,a.slot) and beats(a.card.attack,weakened,a.slot)
+               for a in v.own):
+            bonus=100
+    if attacker and v.opponent_turn:
         if defender and defender.card:
             card = defender.card if defender.face_up else boosted(defender.card,v)
             stat=card.attack if defender.in_attack else card.defense
@@ -150,22 +167,64 @@ def circle_rank(m,v):
             destroyed=m.card.attack>=stat if defender.in_attack else m.card.attack>stat
             if destroyed and not defender.battle_protection and m.slot not in defender.protected_against:
                 if max(card.attack,card.defense)>=1800 or card.attack>=1500:
-                    return 700+m.card.attack/100
+                    return 700+m.card.attack/100+bonus
     if not m.in_attack and v.battle_active:
         return -1
-    if projected_incoming(v)>=v.life and projected_incoming(v,excluded=(m.slot,))<v.life:
-        return 950+m.card.attack/100
     if wall_holds(replace(v,opposing=(m,))):
         return -1
-    if not has_out(v,m,include_delayed=False,exclude=(SPELLBINDING,)) and m.card.attack>=1500:
-        return 500+m.card.attack/100
+    if bonus or (not has_out(v,m,include_delayed=False,exclude=tuple(SINGLE_MONSTER_LOCKS))
+                 and (m.in_attack or not v.battle_active)):
+        return 500+m.card.attack/100+bonus
     return -1
 
 
-def circle_worth(v):
-    if any(code==SPELLBINDING and not enemy for enemy,_,_,code in v.chain_sources):
+def circle_worth(v,code=SPELLBINDING):
+    if any(k in SINGLE_MONSTER_LOCKS and not enemy for enemy,_,_,k in v.chain_sources):
         return False
-    return max((circle_rank(m,v) for m in v.opposing),default=-1)>0
+    return max((circle_rank(m,v,code) for m in v.opposing),default=-1)>0
+
+
+def pending_attack_stop(v):
+    """Recognize specific pending effects, not arbitrary friendly links."""
+    if v.incoming_attacker_slot is None:
+        return False
+    r=from_view(v)
+    if r.trap_negated or r.trap_prohibited:
+        return False
+    if v.incoming_attacker_slot in v.pending_attack_lock_slots:
+        return True
+    attacker=next((m for m in v.opposing if m.slot==v.incoming_attacker_slot),None)
+    return any(not enemy and (k in (12607053,14315573)
+               or k==MIRROR_FORCE and attacker and attacker.face_up and attacker.in_attack
+               and not attacker.effect_protection)
+               for enemy,_,_,k in v.chain_sources)
+
+
+def mirror_force_rank(v):
+    """Single strong threat is sufficient, as is any preventable lethal hit."""
+    if not v.opponent_turn or not v.battle_active or v.incoming_attacker_slot is None:
+        return -10000
+    attacker=next((m for m in v.opposing if m.slot==v.incoming_attacker_slot),None)
+    if not attacker or not attacker.card or not attacker.face_up or not attacker.in_attack or attacker.effect_protection:
+        return -10000
+    if pending_attack_stop(v) or pending_removed(v,attacker):
+        return -10000
+    if incoming_damage(v)>=v.life and not v.own_battle_protected:
+        return 1200
+    # Do not require a second enemy monster to destroy a major threat.
+    if valuable_monster(attacker):
+        defender=next((m for m in v.own if m.slot==v.incoming_target_slot),None)
+        if defender and defender.card and not defender.in_attack:
+            card=defender.card if defender.face_up else boosted(defender.card,v)
+            if card.defense>=attacker.card.attack:
+                return -10000
+            if (not defender.disabled and not from_view(v).monster_negated and
+                    (defender.card.code==WALL_OF_ILLUSION or
+                     not defender.face_up and defender.card.code in FLIP_REMOVAL and
+                     flip_removable(defender.card.code,attacker,v))):
+                return -10000
+        return 1010+attacker.card.attack/100
+    return -10000
 
 
 def pending_removed(v,m):

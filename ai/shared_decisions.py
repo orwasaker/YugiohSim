@@ -928,24 +928,28 @@ def apply_shared_preferences(v,ranked,profile=None,plan_intents=None):
     from ai.kaiba_blueeyes import SOUL, soul_options, RINGS
     from ai.early_rules import VOLUNTARY
     optional=any(x.choice.action in VOLUNTARY for x in result)
-    from ai.early_defense import incoming_damage
+    from ai.early_defense import incoming_damage, mirror_force_rank, circle_rank, circle_worth
+    from ai.monster_value_policy import SINGLE_MONSTER_LOCKS
     from ai.kaiba_blueeyes import ring_target_rank, RING
     for i,item in enumerate(result):
         c=item.choice
         code=c.card.code if c.card else c.source_code
         if (code==44095762 and c.action in ("activate","chain")
-                and v.opponent_turn and v.battle_active
-                and v.incoming_attacker_slot is not None
-                and v.incoming_target_slot is None
-                and not v.own_battle_protected
-                and incoming_damage(v)>=v.life
-                and not card_activation_state(c,v)
-                and item.score>-100000000
-                and any(m.slot==v.incoming_attacker_slot and m.face_up
-                        and m.in_attack and not m.effect_protection for m in v.opposing)):
-            # One attacker is enough when its direct hit ends the duel.
-            # Still allow an immediately winning response to outrank this.
-            item=_with_score(item,max(item.score,1200),"mirror_force_prevent_lethal_direct")
+                and not card_activation_state(c,v) and item.score>-100000000):
+            value=mirror_force_rank(v)
+            if value>0:
+                item=_with_score(item,max(item.score,value),"mirror_force_major_threat_or_lethal")
+                result[i]=item
+        if code in SINGLE_MONSTER_LOCKS and c.action in ("activate","chain") and optional:
+            value=max((circle_rank(m,v,code) for m in v.opposing),default=-10000)
+            value=value if circle_worth(v,code) and not card_activation_state(c,v) else -10000
+            item=_with_score(item,value if value>0 else -10000,"single_monster_lock_threat")
+            result[i]=item
+        if (v.effect_code in SINGLE_MONSTER_LOCKS and c.target_zone==4
+                and c.action in ("effect_target","select_toggle","select_card")):
+            m=next((m for m in v.opposing if c.opposing_target and m.slot==c.slot),None)
+            value=circle_rank(m,v,v.effect_code) if m else -10000
+            item=_with_score(item,value if value>0 else -10000,"single_monster_lock_target")
             result[i]=item
         if (v.effect_code in (RING,511000825) and c.target_zone==4
                 and c.action in ("effect_target","select_toggle","select_card")):

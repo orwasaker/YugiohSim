@@ -166,8 +166,10 @@ def ring_draw_out(m,v,code):
         return False
     if from_view(v).trap_negated or from_view(v).trap_prohibited:
         return False
-    # The activation itself can already be present in chain_sources.
-    # An arbitrary friendly chain link is not proof of a lifesaving out.
+    from ai.early_defense import pending_attack_stop
+    if pending_attack_stop(v):
+        return False
+    # The Ring itself is not a pending defensive response.
     if any(c.code==KURIBOH for c in v.hand):
         return False
     return (m.card.attack>=max(v.life,v.opposing_life)

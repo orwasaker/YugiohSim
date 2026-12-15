@@ -131,6 +131,8 @@ class Observation:
     end_phase: bool = False
     reserved_backrow_targets: tuple[tuple[bool,int], ...] = ()
     threatened_own_backrow_slots: tuple[int, ...] = ()
+    # Confirmed opposing monster slots targeted by our pending lock traps.
+    pending_attack_lock_slots: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)

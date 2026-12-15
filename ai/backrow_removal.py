@@ -57,6 +57,10 @@ def target_value(removal,opposing,slot,code,face,v):
     if opposing and face and code==65169794 and v.life<=500:return -10000
     if removal in FACEUP_ONLY and not face:return -10000
     if face and spent_chain_card(code,opposing,slot,v):return -10000
+    if face and opposing and code in SINGLE_MONSTER_LOCKS:
+        if circle_unlock_value(v,slot,code)>0:
+            return circle_unlock_value(v,slot,code)
+        return -10000
     if face and opposing and code is not None:
         from ai.kaiba_destiny import enemy_board_priority
         destiny=enemy_board_priority(v,slot,code)
@@ -103,7 +107,7 @@ SNATCH=45986603
 PREMATURE=70828912
 HEAVY_STORM=19613556
 DUSTERS={18144506,18144507}
-SPELLBINDING_CIRCLES={18807108,18807109}
+from ai.monster_value_policy import SINGLE_MONSTER_LOCKS, SHADOW_SPELL, valuable_monster
 
 # Public continuous attack taxes and protection equips. A face-down
 # card's possible identity is never used to justify these exceptions.
@@ -213,6 +217,22 @@ def own_live_snatch(v):
     return any(not source and not target and k==SNATCH
                for source,target,_,k in v.equip_links)
 
+def circle_unlock_value(v,slot,code):
+    """Removing a one-monster lock is worthwhile only for a valuable body."""
+    if from_view(v).trap_negated or code in v.disabled_floodgates:
+        return 0
+    active=v.opposing_backrow if v.active_opposing_backrow is None else v.active_opposing_backrow
+    if code not in active:return 0
+    # A single targeted removal can unlock a known direct win.
+    if worthwhile_opposing_backrow(v)==1 and circle_sweep_lethal(v):
+        return 160
+    victims={target for enemy,i,target in v.attack_lock_sources if enemy and i==slot}
+    bodies=[m for m in v.own if m.slot in victims and m.card and m.face_up]
+    worth=[m for m in bodies if valuable_monster(m,m.card.attack+(700 if code==SHADOW_SPELL else 0))]
+    if not worth:return 0
+    return 100+min(30,max(m.card.attack+(700 if code==SHADOW_SPELL else 0) for m in worth)/200)
+
+
 def circle_sweep_lethal(v,choice=None):
     """Conservative immediate win unlocked by removing only enemy Circles.
 
@@ -232,30 +252,35 @@ def circle_sweep_lethal(v,choice=None):
            for enemy,slot,k,face in row):
         return False
     sources={(enemy,slot):k for enemy,slot,k,face in row if face}
-    if not any(enemy and k in SPELLBINDING_CIRCLES for (enemy,slot),k in sources.items()):
+    if not any(enemy and k in SINGLE_MONSTER_LOCKS for (enemy,slot),k in sources.items()):
         return False
     def freed(m):
         locks=[sources.get((enemy,slot)) if enemy else None
                for enemy,slot,target in v.attack_lock_sources if target==m.slot]
-        return bool(locks) and all(k in SPELLBINDING_CIRCLES for k in locks)
+        return bool(locks) and all(k in SINGLE_MONSTER_LOCKS for k in locks)
     attackers=[m for m in v.own if m.card and m.face_up and m.in_attack
                and not m.cannot_direct_attack]
     before=sum(m.card.attack for m in attackers if not m.cannot_attack)
-    after=sum(m.card.attack for m in attackers if not m.cannot_attack or freed(m))
+    after=sum(m.card.attack+700*sum(sources.get((enemy,slot))==SHADOW_SPELL
+                for enemy,slot,target in v.attack_lock_sources if enemy and target==m.slot)
+              for m in attackers if not m.cannot_attack or freed(m))
     return before<v.opposing_life<=after
 
 
 def circle_sweep_cost_veto(code,v,choice=None):
-    """Do not sacrifice a friendly backrow just to remove a single-body lock."""
-    if code!=HEAVY_STORM:
+    """Preserve removal when the only targets are low-value single-body locks."""
+    if code not in DUSTERS|{HEAVY_STORM}:
         return False
     own,enemy=sweep_counts(v,code,choice)
-    if not own or not enemy:
-        return False
-    opposing=[(k,face) for e,slot,k,face in records(v)
+    opposing=[(slot,k,face) for e,slot,k,face in records(v)
               if e and not (face and spent_chain_card(k,True,slot,v))]
-    return (bool(opposing) and all(face and k in SPELLBINDING_CIRCLES for k,face in opposing)
-            and enemy-own<2 and not circle_sweep_lethal(v,choice))
+    if not opposing or not all(face and k in SINGLE_MONSTER_LOCKS for _,k,face in opposing):
+        return False
+    if circle_sweep_lethal(v,choice):
+        return False
+    if code==HEAVY_STORM and own and enemy-own<2:
+        return True
+    return not any(circle_unlock_value(v,slot,k)>0 for slot,k,_ in opposing)
 
 
 def critical_sweep_value(code,v,choice=None):
@@ -280,7 +305,7 @@ def critical_sweep_value(code,v,choice=None):
     own,enemy=sweep_counts(v,code,choice)
     if not enemy:return -10000
     if circle_sweep_cost_veto(code,v,choice):return -10000
-    circle_lethal=storm and own and circle_sweep_lethal(v,choice)
+    circle_lethal=any(e and face and k in SINGLE_MONSTER_LOCKS for e,_,k,face in records(v)) and circle_sweep_lethal(v,choice)
     from ai.kaiba_destiny import own_board_progress, enemy_board_progress, board_present, combo_possible
     own_destiny=own_board_progress(v) or int(board_present(v) and combo_possible(v))
     enemy_destiny=enemy_board_progress(v)
@@ -337,13 +362,14 @@ def critical_sweep_value(code,v,choice=None):
              for e,k in public_locks(v))
     row={(e,i):k for e,i,k,face in records(v) if face}
     lock=lock or any(source and live(row.get((source,slot))) and
-                     (not (storm and own and row.get((source,slot)) in SPELLBINDING_CIRCLES)
-                      or circle_lethal) and
+                     row.get((source,slot)) not in SINGLE_MONSTER_LOCKS and
                      any(m.slot==target for m in attackers)
                      for source,slot,target in v.attack_lock_sources)
     # A single-monster Circle is not a blanket attack lock, and must not
     # supply the expensive Storm exception when other backrow is present.
-    lock=lock or circle_lethal
+    lock=lock or circle_lethal or ((not storm or not own) and any(
+        e and face and k in SINGLE_MONSTER_LOCKS and circle_unlock_value(v,slot,k)>0
+        for e,slot,k,face in records(v)))
     tax=bool(available_cards and any(live(k) for k in ATTACK_TAXES))
     # Preserve the single-Snatch/Premature removal correction. Enemy Snatch
     # returning a stronger body is a real improvement, even on a small row.
@@ -390,7 +416,8 @@ def critical_sweep_value(code,v,choice=None):
         if not currently and surviving>after:
             equip_break=True
             break
-    urgent=max((urgent_public_backrow(k,v,code,slot) for e,slot,k,face in records(v) if e and face),default=0)
+    urgent=max((urgent_public_backrow(k,v,code,slot) for e,slot,k,face in records(v)
+                if e and face and k not in SINGLE_MONSTER_LOCKS),default=0)
     tactical=lock or tax or equip_break or control_gain>own_control_loss or urgent>0
     if protected and not tactical:return -10000
     if tactical:return 1120+min(120,15*max(0,enemy-own if storm else enemy))+urgent/10
