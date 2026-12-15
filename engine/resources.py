@@ -163,6 +163,16 @@ class Resources:
         imported = self.artwork.imported_path(code)
         if imported is not None:
             return str(imported)
+        if code == CUSTOM_CARD_CODE:
+            # Local custom art must not depend on the remote anime-card
+            # catalogue. Accept the packaged image and the original
+            # user-supplied filename as well as a normal passcode scan.
+            for folder in (CUSTOM_CARD_ROOT, IMPORTED_PICTURES):
+                for name in ("90002004.png", "90002004.webp", "90002004.jpg",
+                             "All Encompassing Ritual.webp", "All Encompassing Ritual.png"):
+                    candidate = folder / name
+                    if candidate.is_file() and candidate.resolve().is_relative_to(folder.resolve()):
+                        return str(candidate.resolve())
         if code == 74677422:
             original = TCG_PICTURES / "red_eyes_original.png"
             if original.is_file():
