@@ -2142,7 +2142,7 @@ class PlayableDuel:
                                    and self.last_normal_summon[0] != player else None))
                 choices = tuple(self.yugi_choice(choice, actions[choice.index], player, view) for choice in choices)
                 profile = self.ai_profiles[player]
-                planning = kind == IDLE and profile not in RULE_PILOTS and (profile in YUGI_DECKS or profile in KAIBA_DECKS)
+                planning = kind == IDLE and profile not in RULE_PILOTS and (profile in YUGI_DECKS or profile in KAIBA_DECKS or profile in IMPORTED or profile.startswith("ydke_"))
                 predictions = {} if self.detailed_ai_logs else None
                 plan_intents = {}
                 if self.ai_policies[player] == "beatdown":
