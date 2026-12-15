@@ -4,6 +4,7 @@ local requested = YugiohSimHouseRules
 local normal_limit = nil
 local grave_enabled = requested.grave_tribute
 local generic_enabled = requested.generic
+local stat_fusion = requested.stat_fusion
 
 -- Keep real card data intact. Only Lua eligibility predicates are relaxed.
 -- Install before card scripts load so Card.IsRace/IsAttribute/IsSetCard
@@ -45,6 +46,55 @@ if type(original_summon_code) == "function" then
     end
 end
 
+-- Fixed-count standard Fusion procedures: retain native group selection
+-- and all material availability checks, but replace the individual filters.
+local function stat_material(c,fc)
+    return c:IsControler(0) and c:IsType(TYPE_MONSTER)
+end
+local function stat_goal(tp,sg,fc)
+    local atk,def=fc:GetBaseAttack(),fc:GetBaseDefense()
+    if atk<0 or def<0 then return false end
+    local a,d=0,0
+    for tc in aux.Next(sg) do
+        a=a+math.max(0,tc:GetAttack())
+        d=d+math.max(0,tc:GetDefense())
+    end
+    return a*2>=atk*3 and d*2>=def*3
+end
+local function wrap_fusion_builder(name)
+    local original=Fusion[name]
+    if type(original)~="function" then return end
+    Fusion[name]=function(insf,sub,...)
+        local standard=original(insf,sub,...)
+        local filters={}
+        for i=1,select("#",...) do filters[i]=stat_material end
+        local alternate=original(false,false,table.unpack(filters))
+        return function(e,...)
+            local fc=e:GetHandler()
+            if not stat_fusion or not fc:IsControler(0) or not fc:IsType(TYPE_FUSION)
+                or fc:GetBaseAttack()<0 or fc:GetBaseDefense()<0 then
+                return standard(e,...)
+            end
+            -- Do not alter listed-material queries or special contact procedures.
+            local chk=select(name=="ConditionMix" and 3 or 9,...)
+            if type(chk)~="number" or (chk & (FUSPROC_LISTEDMATS|FUSPROC_CONTACTFUS|FUSPROC_NOTFUSION))~=0 then
+                return standard(e,...)
+            end
+            local prior=Fusion.CheckAdditional
+            Fusion.CheckAdditional=function(tp,sg,fc,...)
+                return stat_goal(tp,sg,fc) and (not prior or prior(tp,sg,fc,...))
+            end
+            local result=table.pack(alternate(e,...))
+            Fusion.CheckAdditional=prior
+            return table.unpack(result,1,result.n)
+        end
+    end
+end
+if Fusion then
+    wrap_fusion_builder("ConditionMix")
+    wrap_fusion_builder("OperationMix")
+end
+
 local function refresh_summon_limit()
     if normal_limit and not requested.normal_two then
         normal_limit:Reset()
@@ -80,6 +130,7 @@ refresh:SetOperation(function()
     refresh_summon_limit()
     grave_enabled = requested.grave_tribute
     generic_enabled = requested.generic
+    stat_fusion = requested.stat_fusion
 end)
 Duel.RegisterEffect(refresh,0)
 
@@ -93,7 +144,13 @@ grant:SetOperation(function()
     local code = YugiohSimOutsideCard
     YugiohSimOutsideCard = nil
     if not code then return end
-    Duel.SendtoHand(Duel.CreateToken(0,code),0,REASON_RULE)
+    local c=Duel.CreateToken(0,code)
+    if c:IsType(TYPE_FUSION|TYPE_SYNCHRO|TYPE_XYZ|TYPE_LINK) then
+        Duel.SendtoDeck(c,0,SEQ_DECKTOP,REASON_RULE)
+    else
+        Duel.DisableShuffleCheck()
+        Duel.SendtoHand(c,0,REASON_RULE)
+    end
 end)
 Duel.RegisterEffect(grant,0)
 
