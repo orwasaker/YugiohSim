@@ -207,6 +207,8 @@ var direct_unhighlight_at := -1
 var preferred_summon_position := ""
 var deck_summon_mode := 0
 var deck_summon_hovered := false
+var grave_action_hovered := false
+var grave_action_mode := 0
 var duel_art := DuelArt.new()
 var effects := DuelEffects.new()
 var board_surface: TextureRect
@@ -533,8 +535,10 @@ func sync_duel_cursor() -> void:
 	var shape := field_cursor
 	if not active_badge.is_empty():
 		shape = active_badge
-	if deck_summon_hovered and deck_summon_mode < 2 and not deck_summon_choices().is_empty():
-		shape = "special-attack" if deck_summon_mode == 0 else "special-defense"
+	if deck_summon_hovered:
+		shape = deck_action_cursor()
+	elif grave_action_hovered and grave_action_mode == 0 and not pile_activation_choices(16).is_empty():
+		shape = "activate"
 	if surrender_armed:
 		shape = "surrender"
 	duel_cursor.set_context(shape)
@@ -4681,38 +4685,69 @@ func deck_summon_hover_allowed(point: Vector2) -> bool:
 	if pending or playing_animation or is_instance_valid(deck_list) or is_instance_valid(pile_list) or is_instance_valid(prompt_window):
 		return false
 	var pile := ui_buttons.get("deck:0") as Control
-	return is_instance_valid(pile) and pile.is_visible_in_tree() and pile.get_global_rect().has_point(point) and not deck_summon_choices().is_empty()
+	return is_instance_valid(pile) and pile.is_visible_in_tree() and pile.get_global_rect().has_point(point) and deck_action_modes().size() > 1
+
+
+func deck_action_modes() -> Array[String]:
+	var modes: Array[String] = []
+	if not pile_activation_choices(1).is_empty():
+		modes.append("activate")
+	if not deck_summon_choices().is_empty():
+		modes.append_array(["special-attack", "special-defense"])
+	modes.append("default" if bool(snapshot.get("debug_mode", false)) else "surrender")
+	return modes
+
+
+func deck_action_cursor() -> String:
+	var modes := deck_action_modes()
+	return modes[deck_summon_mode % modes.size()]
+
+
+func grave_action_hover_allowed(point: Vector2) -> bool:
+	if pending or playing_animation or is_instance_valid(deck_list) or is_instance_valid(pile_list) or is_instance_valid(prompt_window):
+		return false
+	var pile := ui_buttons.get("grave:0") as Control
+	return is_instance_valid(pile) and pile.is_visible_in_tree() and pile.get_global_rect().has_point(point) and not pile_activation_choices(16).is_empty()
 
 
 func update_deck_summon_hover() -> void:
 	var hovering := deck_summon_hover_allowed(get_viewport().get_mouse_position())
-	if hovering == deck_summon_hovered:
+	var grave_hovering := grave_action_hover_allowed(get_viewport().get_mouse_position())
+	if hovering == deck_summon_hovered and grave_hovering == grave_action_hovered:
 		return
 	deck_summon_hovered = hovering
+	grave_action_hovered = grave_hovering
 	if not hovering:
 		deck_summon_mode = 0
+	if not grave_hovering:
+		grave_action_mode = 0
 	refresh_deck_summon_badge()
 
 
 func refresh_deck_summon_badge() -> void:
-	var badge := "special-attack" if deck_summon_mode == 0 else "special-defense"
-	if deck_summon_hovered and deck_summon_mode < 2 and not surrender_armed:
+	var badge := deck_action_cursor() if deck_summon_hovered else ("activate" if grave_action_hovered and grave_action_mode == 0 else "")
+	if not badge.is_empty() and not surrender_armed:
 		action_badge.texture = badge_textures.get(badge)
 		action_badge.visible = not duel_cursor.textures.has(badge) and action_badge.texture != null
 		if action_badge.visible:
 			action_badge.size = (action_badge.texture.get_size() * ACTION_BADGE_SCALE).round()
 			position_card_badge(get_local_mouse_position())
-	elif hovered_tile == null or deck_summon_hovered:
+	elif hovered_tile == null or deck_summon_hovered or grave_action_hovered:
 		action_badge.hide()
 	sync_duel_cursor()
 
 
 func cycle_deck_summon(point: Vector2) -> bool:
+	if grave_action_hover_allowed(point):
+		grave_action_hovered = true
+		grave_action_mode = (grave_action_mode + 1) % 2
+		refresh_deck_summon_badge()
+		return true
 	if not deck_summon_hover_allowed(point):
 		return false
 	deck_summon_hovered = true
 	disarm_surrender()
-	deck_summon_mode = (deck_summon_mode + 1) % 3
+	deck_summon_mode = (deck_summon_mode + 1) % deck_action_modes().size()
 	refresh_deck_summon_badge()
 	return true
 
@@ -4724,29 +4759,12 @@ func click_player_deck() -> void:
 		return
 	var activations := pile_activation_choices(1)
 	var summons := deck_summon_choices()
-	# Existing Deck summon and surrender controls remain accessible.
-	if not activations.is_empty() and (summons.is_empty() or deck_summon_mode >= 2) and not surrender_armed:
-		var dialog := AcceptDialog.new()
-		dialog.title = "Deck"
-		dialog.dialog_text = "Choose a Deck action."
-		dialog.ok_button_text = "Activate effect"
-		add_child(dialog)
-		dialog.add_button("Other Deck action", true, "other")
-		dialog.confirmed.connect(func():
-			dialog.queue_free()
-			show_pile_activations(activations))
-		dialog.custom_action.connect(func(_action):
-			dialog.queue_free()
-			if bool(snapshot.debug_mode):
-				act(find_action("debug_deck"))
-			else:
-				surrender_armed = true
-				sync_duel_cursor())
-		dialog.canceled.connect(dialog.queue_free)
-		dialog.popup_centered()
+	var mode := deck_action_cursor()
+	if mode == "activate" and not activations.is_empty() and not surrender_armed:
+		show_pile_activations(activations)
 		return
-	if not summons.is_empty() and deck_summon_mode < 2 and not surrender_armed:
-		var position := "summon_attack" if deck_summon_mode == 0 else "summon_defense"
+	if not summons.is_empty() and mode in ["special-attack", "special-defense"] and not surrender_armed:
+		var position := "summon_attack" if mode == "special-attack" else "summon_defense"
 		var offers: Array = []
 		var seen := {}
 		for choice in summons:
@@ -4792,21 +4810,8 @@ func show_grave(seat: int) -> void:
 		return
 	if seat == 0 and not pending and not playing_animation and not is_instance_valid(deck_list) and not is_instance_valid(prompt_window) and not is_instance_valid(pile_list):
 		var activations := pile_activation_choices(16)
-		if not activations.is_empty():
-			var dialog := AcceptDialog.new()
-			dialog.title = "Graveyard"
-			dialog.dialog_text = "Choose a Graveyard action."
-			dialog.ok_button_text = "Activate effect"
-			add_child(dialog)
-			dialog.add_button("Browse Graveyard", true, "browse")
-			dialog.confirmed.connect(func():
-				dialog.queue_free()
-				show_pile_activations(activations))
-			dialog.custom_action.connect(func(_action):
-				dialog.queue_free()
-				open_pile_list("grave", seat))
-			dialog.canceled.connect(dialog.queue_free)
-			dialog.popup_centered()
+		if not activations.is_empty() and grave_action_mode == 0:
+			show_pile_activations(activations)
 			return
 	var debug_grave := find_action("debug_grave")
 	if (seat == 0 and not debug_grave.is_empty() and not pending and not playing_animation
