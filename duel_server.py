@@ -6,7 +6,9 @@ import logging
 from pathlib import Path
 import secrets
 import socket
+import sqlite3
 
+from engine import wc2004
 from engine.core import Core
 from engine.playable import PlayableDuel, deck_menu, deck_view, construction_card, construction_owned_codes
 from engine.ydke_decks import load_library, import_deck
@@ -34,16 +36,23 @@ def read(stream):
     return request
 
 
+def menu_message(**fields):
+    decks = deck_menu()
+    return {"type": "menu", "decks": decks, "wc2004": wc2004.catalog(decks), **fields}
+
+
 def serve(stream, core, resources, token, test_seed):
     first = read(stream)
     if not first or first.get("command") != "hello" or first.get("token") != token:
         return
     load_library(resources)
-    write(stream, {"type": "menu", "decks": deck_menu()})
+    write(stream, menu_message())
     duel = None
     previous_decks = None
     previous_classic_field_spells = True
     previous_house_rules = {}
+    wc2004_duelist = None
+    result_recorded = False
     catalog_orders = {}
     owned_codes = None
     starts = 0
@@ -52,9 +61,17 @@ def serve(stream, core, resources, token, test_seed):
             command = request.get("command")
             try:
                 if command in ("start", "rematch"):
-                    decks = previous_decks if command == "rematch" else (
-                        request.get("deck"), request.get("opponent"),
-                    )
+                    if command == "rematch":
+                        decks = previous_decks
+                        duelist = wc2004_duelist
+                    else:
+                        duelist = request.get("wc2004_duelist")
+                        opponent = request.get("opponent")
+                        if duelist is not None:
+                            if not isinstance(duelist, str) or duelist not in wc2004.ROSTER:
+                                raise ValueError("Unknown WC 2004 duelist.")
+                            opponent = wc2004.ROSTER[duelist]["deck"]
+                        decks = request.get("deck"), opponent
                     if not decks:
                         raise ValueError("Choose decks before starting the duel.")
                     seed = secrets.randbits(64) if test_seed is None else test_seed + starts
@@ -71,6 +88,8 @@ def serve(stream, core, resources, token, test_seed):
                         duel.close()
                     duel = fresh
                     previous_decks = decks
+                    wc2004_duelist = duelist
+                    result_recorded = False
                     previous_classic_field_spells = classic_field_spells
                     previous_house_rules = rules
                     starts += 1
@@ -79,7 +98,7 @@ def serve(stream, core, resources, token, test_seed):
                     try:
                         key = import_deck(request.get('name'), request.get('ydke'), resources)
                         owned_codes = None
-                        response = {'type': 'menu', 'decks': deck_menu(), 'imported_id': key}
+                        response = menu_message(imported_id=key)
                     except ValueError as error:
                         response = {'type': 'import_error', 'message': str(error)}
                 elif command == "construction_page" and duel is None:
@@ -143,7 +162,7 @@ def serve(stream, core, resources, token, test_seed):
                         duel = None
                     load_library(resources)
                     owned_codes = None
-                    response = {"type": "menu", "decks": deck_menu()}
+                    response = menu_message()
                 elif duel and command == "act":
                     response = duel.act(request.get("prompt"), request.get("action"), request.get("slots"))
                 elif duel and command == "set_house_rules":
@@ -166,6 +185,13 @@ def serve(stream, core, resources, token, test_seed):
                     duel = None
                 response = {"type": "error", "message": "The duel stopped. Return to the deck menu to try again.",
                             "fatal": True}
+            if wc2004_duelist and not result_recorded and response.get("result") is not None:
+                try:
+                    wc2004.record_result(wc2004_duelist, response["result"]["winner"])
+                    result_recorded = True
+                except (OSError, sqlite3.Error):
+                    logging.exception("Could not save WC 2004 duel result")
+                    response["wc2004_record_error"] = True
             write(stream, response)
     finally:
         if duel:

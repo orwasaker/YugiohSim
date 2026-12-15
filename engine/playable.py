@@ -187,8 +187,6 @@ def construction_card(resources, code):
                    "anime_manga": bool(getattr(card, "ot", 0) & ANIME_MANGA_FLAG),
                    "attribute": getattr(card, "attribute", 0), "race": card.race,
                    "type_flags": card.type, "type_line": card_type_line(card.type, card.race)}
-        if details["anime_manga"]:
-            details["printed_artwork"] = resources.printed_artwork(card)
     return details
 
 
@@ -2802,8 +2800,6 @@ class PlayableDuel:
                    "original_attack": record.attack, "original_defense": record.defense,
                    "spell": bool(record.type & 0x2), "trap": bool(record.type & 0x4), "type_flags": record.type,
                    "type_line": card_type_line(record.type, record.race)}
-        if details["anime_manga"]:
-            details["printed_artwork"] = self.resources.printed_artwork(record)
         self.descriptions[card.code] = details
         return details
 

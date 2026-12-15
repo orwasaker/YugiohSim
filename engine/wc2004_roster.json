@@ -1,0 +1,7 @@
+[
+  {"id": "tea", "name": "Téa Gardner", "theme": "Maintain LP", "deck": "ydke_wc2004_tea_gardner_maintain_lp", "icon": "+", "color": "#f0a2be"},
+  {"id": "tristan", "name": "Tristan Taylor", "theme": "High ATK", "deck": "ydke_wc2004_tristan_taylor_high_atk", "icon": "▲", "color": "#f3af7f"},
+  {"id": "bakura", "name": "Ryou Bakura", "theme": "Basic", "deck": "ydke_wc2004_ryou_bakura_basic", "icon": "◇", "color": "#c5b6fb"},
+  {"id": "trusdale", "name": "Trusdale", "theme": "Exodia", "deck": "ydke_wc2004_trusdale_exodia", "icon": "✦", "color": "#e9c174"},
+  {"id": "yugi", "name": "Yugi Muto", "theme": "Basic", "deck": "ydke_wc2004_yugi_muto_basic", "icon": "♛", "color": "#84d9dc"}
+]

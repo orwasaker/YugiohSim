@@ -92,7 +92,6 @@ var menu_header: VBoxContainer
 var deck_view_id := ""
 const DeckConstruction = preload("res://deck_construction.gd")
 const CardImageFetcher = preload("res://card_image_fetcher.gd")
-const AnimeCardFallback = preload("res://anime_card_fallback.gd")
 var construction: DeckConstruction
 var menu_row: HBoxContainer
 var screen_frame: VBoxContainer
@@ -145,6 +144,9 @@ var instructions: Label
 var overlay: Control
 var snapshot: Dictionary = {}
 var deck_options: Array = []
+var wc2004_roster: Array = []
+var wc2004_open := false
+var wc2004_opponent := ""
 var artwork_dialog: Window
 var artwork_entries: Array = []
 var artwork_list: ItemList
@@ -168,7 +170,6 @@ var frame_number := 0
 var notice := ""
 var images := {}
 var card_image_fetcher := CardImageFetcher.new()
-var anime_card_fallback := AnimeCardFallback.new()
 var card_back: Texture2D
 var duel_cursor := DuelCursor.new()
 var active_badge := ""
@@ -253,7 +254,6 @@ var smoke_mode := false
 func _ready() -> void:
 	smoke_mode = "--smoke" in OS.get_cmdline_user_args()
 	add_child(card_image_fetcher)
-	add_child(anime_card_fallback)
 	if smoke_mode:
 		card_image_fetcher.online = false
 	if smoke_mode:
@@ -827,6 +827,7 @@ func receive(message: Dictionary) -> void:
 				var old_index: int = deck_indices[seat_index]
 				selected_deck_ids.append(str(deck_options[old_index].id) if old_index >= 0 and old_index < deck_options.size() else "")
 			deck_options = message.decks
+			wc2004_roster = message.get("wc2004", [])
 			for seat_index in range(2):
 				deck_indices[seat_index] = clampi(deck_indices[seat_index], 0, maxi(0, deck_options.size()-1))
 				for item_index in range(deck_options.size()):
@@ -3685,6 +3686,9 @@ func render_menu() -> void:
 	reset_body()
 	back_button.hide()
 	instructions.text = ""
+	if wc2004_open:
+		render_wc2004_menu()
+		return
 	var center := CenterContainer.new()
 	center.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	body.add_child(center)
@@ -3706,6 +3710,9 @@ func render_menu() -> void:
 	button_item(footer, "Import Deck (YDKE)", show_ydke_import)
 	button_item(footer, "Refresh Decks", func(): send({"command": "menu"}))
 	button_item(footer, "Card Artwork", show_artwork_menu)
+	button_item(footer, "WC 2004", func():
+		wc2004_open = true
+		render_menu())
 	spacer(footer)
 	var launch := button_item(footer, "Start Duel", func():
 		selected_card = null
@@ -3713,6 +3720,73 @@ func render_menu() -> void:
 		send({"command": "start", "deck": deck_options[deck_indices[0]].id,
 			"opponent": deck_options[deck_indices[1]].id, "classic_field_spells": classic_field_spells, "house_rules": house_rules}), true)
 	launch.custom_minimum_size = Vector2(172, 48)
+	ui_buttons["start"] = launch
+
+
+func render_wc2004_menu() -> void:
+	var center := CenterContainer.new()
+	center.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	body.add_child(center)
+	var card := panel(center, PANEL, Color("#776142"), 14)
+	var content := padded_column(card, 28, 22, 14)
+	title(content, "World Championship Tournament 2004", 36)
+	content.add_child(rule())
+
+	var split := row(content, 16)
+	var roster_panel := panel(split, DEEP, BORDER, 8)
+	roster_panel.custom_minimum_size.x = 462
+	var roster := padded_column(roster_panel, 14, 14, 7)
+	var header := row(roster, 8)
+	label_item(header, "DUELIST", 13, GOLD)
+	spacer(header)
+	label_item(header, "W  /  L  /  D", 13, GOLD).custom_minimum_size.x = 92
+
+	if not wc2004_roster.any(func(duelist): return duelist.id == wc2004_opponent and duelist.available):
+		wc2004_opponent = ""
+		for duelist: Dictionary in wc2004_roster:
+			if duelist.available:
+				wc2004_opponent = duelist.id
+				break
+	var opponents := ButtonGroup.new()
+	for duelist: Dictionary in wc2004_roster:
+		var line := row(roster, 8)
+		var accent := Color.html(duelist.color)
+		var badge := panel(line, accent.darkened(0.78), accent.darkened(0.38), 6)
+		badge.custom_minimum_size.x = 42
+		var icon := label_item(badge, duelist.icon, 22, accent)
+		icon.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		var selection := button_item(line, "%s  ·  %s" % [duelist.name, duelist.theme],
+			func(): wc2004_opponent = duelist.id)
+		selection.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		selection.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		selection.custom_minimum_size.y = 42
+		selection.toggle_mode = true
+		selection.button_group = opponents
+		selection.button_pressed = duelist.id == wc2004_opponent
+		selection.disabled = not duelist.available
+		if selection.disabled:
+			selection.tooltip_text = "Opponent deck is unavailable."
+		label_item(line, "%d  /  %d  /  %d" % duelist.record, 15, IVORY).custom_minimum_size.x = 92
+
+	var player_panel := panel(split, DEEP, BORDER, 8)
+	player_panel.custom_minimum_size.x = 355
+	var player := padded_column(player_panel, 18, 14, 12)
+	label_item(player, "YOUR DECK", 13, GOLD)
+	add_menu_deck_selectors(player, 0)
+
+	var footer := row(content, 12)
+	button_item(footer, "Back to Main Menu", func():
+		wc2004_open = false
+		render_menu())
+	spacer(footer)
+	var launch := button_item(footer, "Start Duel", func():
+		selected_card = null
+		selected_location = []
+		send({"command": "start", "deck": deck_options[deck_indices[0]].id,
+			"wc2004_duelist": wc2004_opponent, "classic_field_spells": classic_field_spells,
+			"house_rules": house_rules}), true)
+	launch.disabled = wc2004_opponent.is_empty()
+	launch.custom_minimum_size = Vector2(172, 44)
 	ui_buttons["start"] = launch
 
 
@@ -5967,12 +6041,15 @@ func show_result() -> void:
 	var content := padded_column(card, 26, 24, 14)
 	title(content, headline, 42)
 	label_item(content, message, 17, MUTED)
+	if snapshot.get("wc2004_record_error", false):
+		label_item(content, "The WC 2004 record could not be saved.", 15, GOLD)
 	var buttons := row(content, 10)
 	ui_buttons["rematch"] = button_item(buttons, "Rematch", func():
 		selected_card = null
 		selected_location = []
 		send({"command": "rematch", "classic_field_spells": classic_field_spells, "house_rules": house_rules}), true)
-	ui_buttons["result_menu"] = button_item(buttons, "Deck Menu", func(): send({"command": "menu"}))
+	ui_buttons["result_menu"] = button_item(buttons, "WC 2004" if wc2004_open else "Deck Menu",
+		func(): send({"command": "menu"}))
 
 
 func result_layer() -> CenterContainer:
@@ -6319,12 +6396,11 @@ func card_texture(card: Dictionary, fetch_upgrade := true) -> Texture2D:
 	if bool(card.get("artwork_selected", false)):
 		return frame
 	if anime_manga and fetch_upgrade and card_image_fetcher.is_rejected(card):
-		return anime_card_fallback.render(card)
+		return card_image_fetcher.blank_face
 	if code != 70781052:
 		if fetch_upgrade and (path.is_empty() or path.get_file().get_basename() == str(code)):
 			if anime_manga:
-				var fallback := func(display: ImageTexture): return anime_card_fallback.render(card, display)
-				return card_image_fetcher.artwork(code, frame, card_back, str(card.name), fallback)
+				return card_image_fetcher.artwork(code, frame, card_back, str(card.name))
 			return card_image_fetcher.artwork(code, frame, card_back)
 		return frame
 	const key := "summoned-skull-original"

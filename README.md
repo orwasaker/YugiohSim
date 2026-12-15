@@ -139,7 +139,7 @@ The optional `beatdown` policy is the existing simple scorer, not an archived re
 
 ### Card Artwork
 
-Anime and manga cards use [Yugipedia](https://yugipedia.com/wiki/Yugipedia:Image_policy) for automatic artwork. The simulator looks for the matching variant and prefers its English card face, with Japanese as a fallback. The editor continues to display the installed English effect text. If no matching face is available, the simulator keeps the local artwork or its card-back placeholder.
+Anime and manga cards use [Yugipedia](https://yugipedia.com/wiki/Yugipedia:Image_policy) for automatic artwork. The simulator looks for the matching variant and prefers its English card face, with Japanese as a fallback. The editor continues to display the installed English effect text. If no matching face or local artwork is available, the artwork area is blank. Right-click a card in the editor and select **Reject Artwork** to blank an unwanted import or **Restore Artwork** to show it again.
 
 When a card is viewed, the simulator checks for a locally cached full-size image. If the current image is missing or smaller than 600 × 850, it can fetch a larger image by passcode from [YGOPRODeck](https://ygoprodeck.com/api-guide/). Downloads run in the background and are stored in the simulator's user data. The local image stays visible while waiting, and custom artwork selections take precedence. Duel play works offline.
 

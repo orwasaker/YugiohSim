@@ -2,7 +2,6 @@
 
 from contextlib import closing
 from dataclasses import dataclass, replace
-from functools import cached_property
 from pathlib import Path
 import re
 import sqlite3
@@ -157,19 +156,6 @@ class Resources:
                     if candidate.is_file() and candidate.resolve().is_relative_to(root):
                         return str(candidate)
         return ""
-
-    @cached_property
-    def printed_cards_by_name(self):
-        return {card.name.casefold(): card for card in self.cards.values() if card.ot & 3 and not card.alias}
-
-    def printed_artwork(self, card):
-        name = re.sub(r"\s+\((?:anime|manga)\)$", "", card.name, flags=re.IGNORECASE).casefold()
-        printed = self.cards.get(card.alias)
-        if printed is None or not printed.ot & 3 or printed.name.casefold() != name:
-            printed = self.printed_cards_by_name.get(name)
-        if printed is None:
-            return {}
-        return {"image": self.card_image(printed.code), "pendulum": bool(printed.type & TYPE_PENDULUM)}
 
     def field_asset_card(self, code):
         return {"id": code, "name": self.cards[code].name, "image": self.card_image(code)}

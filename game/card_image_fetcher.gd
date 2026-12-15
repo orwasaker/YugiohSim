@@ -20,6 +20,7 @@ var active := 0
 var next_request_at := 0
 var online := true
 var rejections := ConfigFile.new()
+var blank_face: ImageTexture
 
 
 func _ready() -> void:
@@ -31,6 +32,9 @@ func _ready() -> void:
 	http.request_completed.connect(finish)
 	online = DirAccess.make_dir_recursive_absolute(DIRECTORY) == OK
 	rejections.load(REJECTIONS)
+	var blank := Image.create_empty(48, 70, false, Image.FORMAT_RGBA8)
+	blank.fill(Color("#16191f"))
+	blank_face = ImageTexture.create_from_image(blank)
 
 
 func is_rejected(card: Dictionary) -> bool:
@@ -55,12 +59,14 @@ func toggle_rejection(card: Dictionary) -> bool:
 	return true
 
 
-func artwork(code: int, local: Texture2D, back: Texture2D, anime_name := "",
-		make_fallback := Callable()) -> Texture2D:
+func artwork(code: int, local: Texture2D, back: Texture2D, anime_name := "") -> Texture2D:
 	var size := Vector2i(local.get_size()) if local != null else Vector2i.ZERO
 	var unofficial := not anime_name.is_empty()
+	var fallback := local
+	if unofficial and fallback == null:
+		fallback = blank_face
 	if not online or code <= 0 or (not unofficial and (code > 99999999 or is_hd(size))):
-		return make_fallback.call(null) if local == null and make_fallback.is_valid() else local
+		return fallback
 	var saved: WeakRef = textures.get(code)
 	var existing := saved.get_ref() as Texture2D if saved != null else null
 	if existing != null:
@@ -73,21 +79,22 @@ func artwork(code: int, local: Texture2D, back: Texture2D, anime_name := "",
 			remember(code, texture)
 			return texture
 	if unavailable.has(code):
-		return make_fallback.call(null) if local == null and make_fallback.is_valid() else local
+		return fallback
 	if not pending.has(code) and pending.size() >= MAX_PENDING:
-		return local
+		return fallback
 	var query := anime_images.lookup(anime_name) if unofficial else {}
 	if unofficial and query.is_empty():
-		return make_fallback.call(null) if local == null and make_fallback.is_valid() else local
-	var fallback := local if local != null else back
+		return fallback
 	if fallback == null:
-		return null
+		fallback = back
+		if fallback == null:
+			return null
 	# Each pending card owns its texture so a download cannot alter another card
 	# that shares the same fallback art, including a face-down card.
 	var display := ImageTexture.create_from_image(fallback.get_image())
 	remember(code, display)
 	if not pending.has(code):
-		pending[code] = {"size": size, "query": query, "urls": [], "fallback": make_fallback}
+		pending[code] = {"size": size, "query": query, "urls": []}
 	set_process(true)
 	return display
 
@@ -140,7 +147,7 @@ func finish(result: int, status: int, _headers: PackedStringArray, body: PackedB
 			entry.urls = anime_images.candidates(JSON.parse_string(body.get_string_from_utf8()), entry.query)
 			if not entry.urls.is_empty():
 				return
-		finish_request(code, true)
+		finish_request(code)
 		return
 	if status == 403:
 		next_request_at = Time.get_ticks_msec() + NETWORK_RETRY_MS
@@ -158,7 +165,7 @@ func finish(result: int, status: int, _headers: PackedStringArray, body: PackedB
 			entry.urls.pop_front()
 			if not entry.urls.is_empty():
 				return
-		finish_request(code, true)
+		finish_request(code)
 		return
 	finish_request(code)
 	var path := cache_path(code, unofficial)
@@ -175,15 +182,9 @@ func finish(result: int, status: int, _headers: PackedStringArray, body: PackedB
 		display.set_image(picture)
 
 
-func finish_request(code: int, missing := false) -> void:
-	var entry: Dictionary = pending[code]
+func finish_request(code: int) -> void:
 	pending.erase(code)
 	unavailable[code] = true
-	if missing and entry.size == Vector2i.ZERO and entry.fallback.is_valid():
-		var target: WeakRef = textures.get(code)
-		var display := target.get_ref() as ImageTexture if target != null else null
-		if display != null:
-			entry.fallback.call(display)
 
 
 static func cache_path(code: int, unofficial := false) -> String:
