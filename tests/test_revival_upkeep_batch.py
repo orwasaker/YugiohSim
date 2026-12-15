@@ -7,7 +7,11 @@ from ai.shared_decisions import (_conserve_low_value_revival, _price_known_bounc
     _prefer_actual_premature_target, _complete_public_summon_lethal, _defer_equal_lp_megamorph,
     _complete_public_position_lethal, _prefer_mask_recovery,
     _prefer_uncommitted_removal, _prefer_viable_attacker_to_speculative_set,
-    _verified_control_lethal, _validate_immediate_battle_prediction)
+    _verified_control_lethal, _validate_immediate_battle_prediction,
+    _preserve_defensive_normal_monsters, _prefer_soul_exchange_to_wasteful_placement,
+    _conserve_single_target_raigeki, _conserve_boosts_against_live_wall)
+from ai.kaiba_blueeyes import negate_counter_worth
+from ai.decks.early_era import preparation_priority
 from ai.chain_defense import TRACKED_TARGETS, coordinate
 from ai.early_defense import pending_removed, pronged_exchange
 from ai.predictive import initial, projected_battle
@@ -434,3 +438,122 @@ class BatchRegressionTests(unittest.TestCase):
         _verified_control_lethal(v,result,plans)
         self.assertEqual(max(result,key=lambda x:x.score).choice.index,1)
         self.assertEqual(plans[1]["slot"],1)
+
+
+    def test_preparation_does_not_promote_prevent_rat_or_speculative_set(self):
+        rat=Card(549481,500,2000,4)
+        v=view(normal_available=True,battle_available=True,hand=(rat,))
+        before={"lethal":False,"remaining_lp":8000,"own_lp":8000,
+                "gain":0,"battle_value":0}
+        after={"lethal":False,"remaining_lp":7500,"own_lp":8000,
+               "gain":3.55,"battle_value":2,"battle_attacks":((0,None),)}
+        for action in ("normal_summon","set_monster"):
+            c=scored(0,action,rat,score=20)
+            outcomes={("battle_phase",0):before,(action,rat.code):after}
+            self.assertIsNone(preparation_priority(c,outcomes,{},v,-.5))
+
+    def test_soul_exchange_judge_man_before_prevent_rat(self):
+        rat=Card(549481,500,2000,4)
+        sangan=Card(26202165,1000,600,3)
+        judge=Card(30113682,2200,1500,6)
+        soul=Card(68005187,0,0,0)
+        raigeki=Card(12580477,0,0,0)
+        v=view(opposing=(Monster(0,sangan,True,True),),
+               hand=(rat,judge,soul,raigeki),life=7000,opposing_life=8000,
+               battle_available=True,normal_available=True,
+               card_types=TYPES+((rat.code,17),(sangan.code,33),(judge.code,17),
+                                 (soul.code,2),(raigeki.code,2)))
+        result=[scored(0,"normal_summon",rat,score=363.38),
+                scored(1,"set_monster",rat,score=94.85),
+                scored(2,"activate",soul,score=23.99),
+                scored(3,"activate",raigeki,score=64.01)]
+        _preserve_defensive_normal_monsters(v,result)
+        _prefer_soul_exchange_to_wasteful_placement(v,result)
+        self.assertLess(result[0].score,0)
+        self.assertEqual(max(result,key=lambda x:x.score).choice.index,2)
+
+    def test_blackland_fire_dragon_before_prevent_rat_in_attack(self):
+        rat=Card(549481,500,2000,4)
+        dragon=Card(87564352,1500,800,4)
+        v=view(opposing=(Monster(0,None,False,False),),
+               hand=(rat,dragon),normal_available=True,battle_available=True,
+               life=8000,opposing_life=8000,turn=2,
+               card_types=TYPES+((rat.code,17),(dragon.code,17)))
+        result=[scored(0,"normal_summon",rat,score=325.89),
+                scored(1,"normal_summon",dragon,score=68.92),
+                scored(2,"set_monster",rat,score=53.82)]
+        _preserve_defensive_normal_monsters(v,result)
+        self.assertEqual(max(result,key=lambda x:x.score).choice.index,1)
+
+    def test_prevent_rat_normal_summon_still_allowed_for_verified_lethal(self):
+        rat=Card(549481,500,2000,4)
+        v=view(own=(Monster(0,VORSE,True,True),),hand=(rat,),
+               normal_available=True,battle_available=True,opposing_life=2300,
+               card_types=TYPES+((rat.code,17),))
+        result=[scored(0,"normal_summon",rat,score=1001000),
+                scored(1,"set_monster",rat,score=50)]
+        _preserve_defensive_normal_monsters(v,result)
+        self.assertEqual(result[0].score,1001000)
+
+    def test_raigeki_not_spent_for_faith_chip_damage_but_lethal_allowed(self):
+        faith=Card(31560081,300,400,1)
+        raigeki=Card(12580477,0,0,0)
+        v=view(own=(Monster(0,faith,True,True),),
+               opposing=(Monster(0,None,False,False),),hand=(raigeki,),
+               normal_available=True,battle_available=True,life=8000,opposing_life=8000,
+               card_types=TYPES+((faith.code,0x200021),(raigeki.code,2)))
+        result=[scored(0,"activate",raigeki,score=308.19),scored(1,"end_phase")]
+        _conserve_single_target_raigeki(v,result)
+        self.assertLess(result[0].score,0)
+        result=[scored(0,"activate",raigeki,score=1001000),scored(1,"end_phase")]
+        _conserve_single_target_raigeki(replace(v,opposing_life=300),result)
+        self.assertEqual(result[0].score,1001000)
+
+    def test_seven_tools_not_paid_for_faith_direct_attack(self):
+        faith=Card(31560081,300,400,1)
+        v=view(own=(Monster(0,faith,True,True),),life=8000,opposing_life=8000,
+               battle_active=True,battle_ready_slots=(),own_attacker_slot=0,
+               chain_code=14315573,chain_sources=((True,8,1,14315573),))
+        self.assertFalse(negate_counter_worth(v))
+
+    def test_seven_tools_not_paid_to_destroy_witch_for_700_damage(self):
+        jinn=Card(97590747,1800,1000,4)
+        v=view(own=(Monster(0,jinn,True,True),),
+               opposing=(Monster(0,WITCH,True,True),),life=2100,opposing_life=6100,
+               battle_active=True,battle_ready_slots=(),own_attacker_slot=0,
+               own_attack_target_slot=0,chain_code=14315573)
+        self.assertFalse(negate_counter_worth(v))
+
+    def test_seven_tools_can_protect_immediate_lethal(self):
+        v=view(own=(Monster(0,VORSE,True,True),),life=4000,opposing_life=1800,
+               battle_active=True,battle_ready_slots=(),own_attacker_slot=0,
+               chain_code=14315573)
+        self.assertTrue(negate_counter_worth(v))
+
+    def test_no_boost_for_already_beatable_live_wall(self):
+        mega=Card(22046459,0,0,0)
+        axe=Card(40619825,0,0,0)
+        v=view(own=(Monster(0,VORSE,True,True),),
+               opposing=(Monster(0,WALL,True,True),),hand=(mega,axe),
+               life=7000,opposing_life=8000,battle_available=True,
+               original_attacks=((VORSE.code,1900),),card_types=TYPES+
+                   ((mega.code,262146),(axe.code,262146)))
+        result=[scored(0,"activate",mega,score=510),scored(1,"activate",axe,score=650),
+                scored(2,"battle_phase",score=21.87)]
+        _conserve_boosts_against_live_wall(v,result)
+        self.assertLess(result[0].score,0)
+        self.assertLess(result[1].score,0)
+        v=replace(v,opposing=(Monster(0,WALL,True,False),))
+        result=[scored(0,"activate",mega,score=510),scored(1,"battle_phase",score=20)]
+        _conserve_boosts_against_live_wall(v,result)
+        self.assertLess(result[0].score,0)
+
+    def test_boost_against_wall_allowed_only_for_concrete_lethal(self):
+        mega=Card(22046459,0,0,0)
+        v=view(own=(Monster(0,VORSE,True,True),),
+               opposing=(Monster(0,WALL,True,True),),hand=(mega,),
+               life=1500,opposing_life=2500,battle_available=True,
+               original_attacks=((VORSE.code,1900),),card_types=TYPES+((mega.code,262146),))
+        result=[scored(0,"activate",mega,score=1060),scored(1,"battle_phase",score=20)]
+        _conserve_boosts_against_live_wall(v,result)
+        self.assertEqual(result[0].score,1060)
