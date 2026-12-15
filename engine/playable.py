@@ -469,12 +469,6 @@ class PlayableDuel:
                                                  (old_location == LOCATION_GRAVE and was_material))
             if old_location == LOCATION_GRAVE and (player, location, new_slot) != (old_player, old_location, slot):
                 grave_departure = self.record_grave_rise(old_player, code, slot)
-                # Inherent summon procedures do not necessarily emit BECOME_TARGET.
-                # Flash each grave material after it rises, before its banish animation.
-                if (grave_departure is not None and self.special_summon_pending
-                        and location == LOCATION_REMOVED):
-                    self.visual_events.append({"type": "effect_targets", "player": old_player,
-                                               "locations": [(old_player, LOCATION_GRAVE, slot)]})
         if kind == MOVE and self.resolving_chain_id in self.crush_initial_links and reason & REASON_DESTROY:
             self.record_crush_field_checks(self.resolving_origin[0])
         previous_lp = tuple(state.life) if kind == LPUPDATE else None
@@ -1566,8 +1560,7 @@ class PlayableDuel:
     def record_effect_selection(self,player,locations):
         # The selected grave card is displayed on top before the target
         # flash. This is purely visual: native grave indices are unchanged.
-        # Inherent summon grave materials are highlighted individually on MOVE,
-        # when each selected card is actually featured on top of the pile.
+        # Inherent summon grave materials rise on MOVE without a target flash.
         if self.special_summon_pending:
             locations = [target for target in locations if target[1] != LOCATION_GRAVE]
         for seat,zone,slot in locations:
