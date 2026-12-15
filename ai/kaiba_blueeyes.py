@@ -166,8 +166,8 @@ def ring_draw_out(m,v,code):
         return False
     if from_view(v).trap_negated or from_view(v).trap_prohibited:
         return False
-    if any(not enemy for enemy,_,_,_ in v.chain_sources):
-        return False
+    # The activation itself can already be present in chain_sources.
+    # An arbitrary friendly chain link is not proof of a lifesaving out.
     if any(c.code==KURIBOH for c in v.hand):
         return False
     return (m.card.attack>=max(v.life,v.opposing_life)
@@ -191,9 +191,45 @@ def ring_rank(m,v,code):
     from ai.consequences import unsafe_materials
     if unsafe_materials(v,enemy_slots=(m.slot,)):return -10000
     if pending_removed(v,m):return -10000
+    if (v.opponent_turn and v.battle_active and m.slot==v.incoming_attacker_slot
+            and incoming_damage(v)>=v.life and not v.own_battle_protected):
+        return 1200+atk/100
     if atk<1600 or defensive_out_for_ring(v,m):
         return -10000
     return 850+atk/100 if m.in_attack and atk>max(1500,v.life/5) else -10000
+
+def ring_target_rank(m,v,code,opposing):
+    """Rank actual legal historical Ring targets by simultaneous LP outcome.
+
+    Once activated, do not repeat optional activation gates. A draw must
+    outrank a loss, even if a stale observation no longer describes the
+    attack. Prefer opposing monsters within the same outcome category.
+    """
+    if code not in (RING,511000825):
+        return ring_rank(m,v,code) if opposing else -10000
+    if not m or not m.card or not m.face_up or not removable(m):
+        return -10000000
+    atk=m.card.attack
+    enemy_bonus=10 if opposing else 0
+    strength=atk/10000
+    if atk>=v.opposing_life and atk<v.life:
+        return 20000+enemy_bonus+strength
+    if atk>=v.life and atk<v.opposing_life:
+        return -1000000+enemy_bonus+strength
+    if atk>=v.life and atk>=v.opposing_life:
+        return 100+enemy_bonus+strength
+    from ai.consequences import unsafe_materials
+    if unsafe_materials(v,() if opposing else (m.slot,),
+                        (m.slot,) if opposing else ()):
+        return -1000000+enemy_bonus
+    lethal_hit=(v.opponent_turn and v.battle_active and
+                v.incoming_attacker_slot is not None and
+                not v.own_battle_protected and incoming_damage(v)>=v.life)
+    if lethal_hit and not (opposing and m.slot==v.incoming_attacker_slot):
+        # Spending Ring on an unrelated body does not stop the lethal hit.
+        return -100+enemy_bonus+strength
+    return 1000+enemy_bonus+strength
+
 
 def defensive_out_for_ring(v,m):
     from ai.early_defense import defensive_out

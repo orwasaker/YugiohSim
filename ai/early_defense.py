@@ -326,17 +326,17 @@ def card_destruction_value(v,choice):
             if offensive_control(v) else None)
         if future is not None and soul_options(future):
             return -10000
-    # A hand refresh is not a substitute for using a known playable
-    # defensive FLIP, recruiter/searcher, or normal monster. The old
-    # average diluted these resources with otherwise weak cards.
-    if v.normal_available and len(v.own)<5:
-        for c in hand:
-            if not normal_monster(c,v) or not 1<=c.level<=4:
-                continue
-            body=boosted(c,v)
-            if (is_flip(c,v) or c.code in (26202165,78010363,95178994,83011278)
-                    or body.attack>=1500 or body.defense>=1800):
-                return -10000
+    # Preserve a known useful low-level monster even after the current
+    # Normal Summon was used. Next-turn reserves do not become dead cards
+    # just because they cannot be deployed immediately. Guaranteed deck-out
+    # remains the explicit exception above.
+    for c in hand:
+        if not normal_monster(c,v) or not 1<=c.level<=4:
+            continue
+        body=boosted(c,v)
+        if (is_flip(c,v) or c.code in (26202165,78010363,95178994,83011278)
+                or body.attack>=1500 or body.defense>=1800):
+            return -10000
     values=[]
     revive=any(spell_ready(code,v) for code in REVIVAL)
     # A hand of equipment without any prospect of a monster to equip

@@ -54,8 +54,13 @@ def target_is_unsafe(v,choice):
     if choice.target_zone!=4 or choice.slot is None:return False
     if code not in MONSTER_REMOVALS and v.selection_hint not in (502,505,507):return False
     if code in RINGS and choice.opposing_target:
-        from ai.kaiba_blueeyes import ring_rank
+        from ai.kaiba_blueeyes import ring_rank, ring_target_rank, RING
         m=next((m for m in v.opposing if m.slot==choice.slot),None)
-        if ring_rank(m,v,code)>=1300:return False
+        if code in (RING,511000825):
+            # Simultaneous game-ending damage resolves before a later
+            # Graveyard trigger; do not veto a winning or drawing target.
+            if m and m.card and m.card.attack>=v.opposing_life and ring_target_rank(m,v,code,True)>0:
+                return False
+        elif ring_rank(m,v,code)>=1300:return False
     return unsafe_materials(v,() if choice.opposing_target else (choice.slot,),
                             (choice.slot,) if choice.opposing_target else ())
