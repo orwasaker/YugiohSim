@@ -181,6 +181,10 @@ def serve(stream, core, resources, token, test_seed):
                     load_library(resources)
                     owned_codes = None
                     response = menu_message()
+                elif duel and command == "outside_catalog":
+                    response = duel.outside_catalog()
+                elif duel and command == "add_outside_card":
+                    response = duel.add_outside_card(request.get("code"))
                 elif duel and command == "act":
                     response = duel.act(request.get("prompt"), request.get("action"), request.get("slots"))
                 elif duel and command == "set_house_rules":
