@@ -57,7 +57,7 @@ def lp_support_value(c,v):
     if code==GIFT:
         return 1300 if len(v.own)+len(v.opposing)>=3 else -10000
     attacker=next((m for m in v.opposing if m.slot==v.incoming_attacker_slot and m.card),None)
-    if not attacker or not v.opponent_turn or v.own_battle_protected:
+    if not attacker or not v.opponent_turn:
         return -10000
     damage=incoming_damage(v)
     lethal=damage>=v.life
@@ -76,6 +76,8 @@ def apply_lp_support(v,result):
     if not optional:
         return
     for i,item in enumerate(result):
+        if item.score<=-100000000:
+            continue
         value=lp_support_value(item.choice,v)
         if value is not None:
             result[i]=ScoredChoice(item.choice,{"recovery_and_fusion_search_policy":value})
