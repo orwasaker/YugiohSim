@@ -95,6 +95,42 @@ if Fusion then
     wrap_fusion_builder("OperationMix")
 end
 
+-- Ordinary Ritual Spells use paired target/operation builders. Keep both
+-- branches native so activation, material selection and resolution agree.
+-- The alternate branch removes only the target filter and fixed Level.
+local function wrap_ritual_builder(name)
+    local original=Ritual[name]
+    if type(original)~="function" then return end
+    Ritual[name]=function(...)
+        local standard=original(...)
+        local args=table.pack(...)
+        -- Named-argument tables and specialized procedures are not converted
+        -- here. Preserve custom material metrics and self-summon procedures.
+        if type(args[1])=="table" or type(args[2])~="number" then return standard end
+        local operation=name=="Operation"
+        local requirement=operation and 12 or 11
+        local selfarg=operation and 14 or 14
+        if args[requirement]~=nil or args[selfarg] or (operation and args[10]~=nil) then
+            return standard
+        end
+        args[1]=nil
+        args[3]=nil
+        local alternate=original(table.unpack(args,1,args.n))
+        return function(e,tp,...)
+            local handler=e:GetHandler()
+            if generic_enabled and tp==0 and handler:IsType(TYPE_SPELL)
+                and handler:IsType(TYPE_RITUAL) then
+                return alternate(e,tp,...)
+            end
+            return standard(e,tp,...)
+        end
+    end
+end
+if Ritual then
+    wrap_ritual_builder("Target")
+    wrap_ritual_builder("Operation")
+end
+
 local function refresh_summon_limit()
     if normal_limit and not requested.normal_two then
         normal_limit:Reset()
