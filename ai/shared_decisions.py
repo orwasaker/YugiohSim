@@ -43,7 +43,7 @@ def _reorder(result, indices, key, reason):
 
 
 
-def _conserve_low_value_revival(v,result):
+def _conserve_low_value_revival(v,result,plan_intents=None):
     """Require a concrete payoff for ordinary weak bodies and face-up FLIPs.
 
     Apply after predictive bonuses. Preserve actual non-FLIP effects (e.g.
@@ -77,15 +77,93 @@ def _conserve_low_value_revival(v,result):
             continue
         strongest=max(t.attack for t in pool)
         candidates=tuple(t for t in pool if t.attack==strongest) if code in MONSTER_REBORN else pool
-        # Do not change the activation policy for live non-FLIP effects
-        # or strong ordinary attackers in this patch.
+        # A proposed revival must justify its actual target, not some
+        # unrelated monster with a live effect in the same Graveyard.
+        intent=(plan_intents or {}).get(c.index,{})
+        if intent.get("role")=="revive":
+            planned=tuple(t for t in candidates if t.code==intent.get("code"))
+            if planned:
+                candidates=planned
+        paid=replace(v,life=v.life-800) if code==premature else v
         if any(not needs_payoff(t) for t in candidates):
             continue
-        paid=replace(v,life=v.life-800) if code==premature else v
-        if max((revive_rank(t,paid) for t in candidates),default=-1)<=0:
+        if max((revive_rank(t,paid,attack_only=code==premature) for t in candidates),default=-1)<=0:
             reason=("wall_revival_without_meaningful_trade" if all(t.code==WALL_OF_ILLUSION for t in candidates)
                     else "conserve_premium_revival_without_payoff")
             result[i]=_with_score(item,-10000,reason)
+
+
+
+def _prefer_actual_premature_target(v,result):
+    """Do not let a stale plan choose a weak body with no real payoff."""
+    if v.effect_code!=70828912:
+        return
+    from ai.decks.yugi_set1 import revive_rank
+    candidates=[(i,x,revive_rank(x.choice.card,v,attack_only=True))
+                for i,x in enumerate(result) if x.choice.action=="grave_target" and x.choice.card]
+    useful=[(i,x,rank) for i,x,rank in candidates if rank>0]
+    if not useful:
+        return  # Already paid: choose a native legal target, never stall.
+    best=max(useful,key=lambda t:(t[2],t[1].score))
+    if any(x.score>=best[1].score and rank<=0 for i,x,rank in candidates):
+        result[best[0]]=_with_score(best[1],max(x.score for x in result)+1,
+                                   "prefer_actual_revival_payoff")
+
+
+def _complete_public_summon_lethal(v,result):
+    """Ordinary DEF/FLIP preferences cannot veto an actual winning summon.
+
+    Recompute on the current board rather than trusting a previous plan;
+    require an offered native summon, known opposing monsters and legal BP.
+    """
+    from ai.observation import Monster
+    from ai.predictive import initial, projected_battle, battle_restricted
+    if (v.opponent_turn or v.battle_active or v.main_phase_2 or not v.normal_available
+            or not v.battle_available or any(m.card is None for m in v.opposing)
+            or len(v.own)>=5 or v.extra_tribute_slots):
+        return
+    if not any(x.choice.action=="battle_phase" for x in result):
+        return
+    state=initial(v)
+    if battle_restricted(state):
+        return
+    before=projected_battle(state,rule_trades=True)
+    if before.enemy_life<=0:
+        return
+    slot=next(i for i in range(5) if all(m.slot!=i for m in v.own))
+    for i,item in enumerate(result):
+        c=item.choice
+        if c.action!="normal_summon" or not c.card or not 1<=c.card.level<=4:
+            continue
+        if c.card.attack<=0 or not normal_monster(c.card,v):
+            continue
+        if "avoid_known_lethal_consequence" in item.contributions:
+            continue
+        future=replace(v,own=v.own+(Monster(slot,boosted(c.card,v),True,True),),
+                       normal_available=False)
+        after=projected_battle(initial(future),rule_trades=True)
+        if after.life>0 and after.enemy_life<=0:
+            result[i]=_with_score(item,max(item.score,1000000+1000),
+                                  "complete_public_lethal_normal_summon")
+
+
+def _defer_equal_lp_megamorph(v,result):
+    """Pay actual costs first, then re-evaluate Megamorph at unequal LP.
+
+    Keep the already established deliberate combat/LP-change exceptions
+    when supported by a current legal attack, rather than a future spell.
+    """
+    if v.life!=v.opposing_life or v.opponent_turn or v.battle_active:
+        return
+    for i,item in enumerate(result):
+        c=item.choice
+        if c.action!="activate" or (c.card.code if c.card else c.source_code)!=22046459 or item.score<=0:
+            continue
+        # A confirmed battle sequence may need Megamorph before an LP
+        # change during combat. A future revival/payment is not that case.
+        if any(x.choice.action=="activate" and (x.choice.card.code if x.choice.card else x.choice.source_code)
+               in (70828912,17375316,44763025,87910978) for x in result):
+            result[i]=_with_score(item,-10000,"defer_megamorph_until_lp_cost_resolves")
 
 
 def _price_known_bounce_equips(v,result):
@@ -119,7 +197,7 @@ def _price_known_bounce_equips(v,result):
             continue
         # Immediate lethal and high-value multi-attack sequences retain
         # priority; a modest positive battle score must pay for lost cards.
-        cost=sum(80 if code==70828912 else 50 for code in equips)
+        cost=sum(100 if code in (70828912,22046459,45986603) else 70 for code in equips)
         result[i]=_with_score(item,item.score-cost,"price_equips_lost_to_known_bounce")
 
 
@@ -1077,7 +1155,10 @@ def apply_shared_preferences(v,ranked,profile=None,plan_intents=None):
     from ai.chain_defense import coordinate
     for i,(score,reason) in coordinate(v,result).items():
         result[i]=_with_score(result[i],score,reason)
-    _conserve_low_value_revival(v,result)
+    _conserve_low_value_revival(v,result,plan_intents)
+    _prefer_actual_premature_target(v,result)
+    _complete_public_summon_lethal(v,result)
+    _defer_equal_lp_megamorph(v,result)
     _price_known_bounce_equips(v,result)
     _prefer_strongest_reborn(v,result)
     return result
