@@ -143,6 +143,21 @@ def revive_rank(c, v, *, attack_only=False):
         direct=110 if followup else -1
         if can_attack_now(v) and not clear_lethal(v,v.opposing) and clear_lethal(board,v.opposing):
             direct=900+card.attack/100
+    elif c.code==54912977:
+        # Ancient Lamp's attack-redirection effect requires it to have
+        # been face-down when attacked. A face-up revival cannot supply
+        # that effect. Demand a concrete same-turn use, not a cheap wall
+        # or a hypothetical La Jinn draw next turn.
+        direct=110+card.attack/100 if followup else -1
+        if can_attack_now(v) and not clear_lethal(v,v.opposing) and clear_lethal(board,v.opposing):
+            direct=max(direct,900+card.attack/100)
+        if len(v.own)<=3 and not from_view(v).monster_negated and any(h.code==97590747 for h in v.hand):
+            direct=max(direct,240)
+        if projected_incoming(v)>=v.life:
+            defense=replace(v,own=v.own+(Monster(slot,card,True,False),))
+            if (projected_incoming(board) if attack_only else min(
+                    projected_incoming(board),projected_incoming(defense)))<v.life:
+                direct=max(direct,100+card.defense/100)
     else:
         # Reviving a FLIP monster face-up does not trigger its FLIP effect.
         # Evaluate its actual body just like a Normal Monster. A separate
@@ -152,9 +167,6 @@ def revive_rank(c, v, *, attack_only=False):
         direct=revival_body_rank(card,v,board,similar=similar,attack_only=attack_only)
         if followup and direct<300:
             direct=max(direct,110+card.attack/100)
-        if c.code==54912977 and len(v.own)<=3 and not from_view(v).monster_negated and any(
-                h.code==97590747 for h in v.hand):
-            direct=max(direct,240)
         if direct<=0 and projected_incoming(v)>=v.life:
             # Even a weak body can be worth a revival to avoid a concrete
             # otherwise lethal attack. Monster Reborn can use either position.
