@@ -879,9 +879,9 @@ func receive(message: Dictionary) -> void:
 			show_effect_prompt()
 			if snapshot.prompt == null and snapshot.result == null:
 				schedule_duel_step()
-		"import_error":
+		"import_error", "random_deck_error":
 			var alert := AcceptDialog.new()
-			alert.title = "Deck import failed"
+			alert.title = "Random deck generation failed" if message.type == "random_deck_error" else "Deck import failed"
 			alert.dialog_text = str(message.message)
 			add_child(alert)
 			alert.confirmed.connect(alert.queue_free)
@@ -3790,6 +3790,9 @@ func render_wc2004_menu() -> void:
 	var player := padded_column(player_panel, 18, 14, 12)
 	label_item(player, "YOUR DECK", 13, GOLD)
 	add_menu_deck_selectors(player, 0)
+	var random_deck := button_item(player, "Generate Random Deck", func():
+		send({"command": "wc2004_random_deck"}))
+	random_deck.tooltip_text = "45–50 Main Deck cards, balanced Monsters / Spells / Traps; 0–15 Extra Deck cards. Replaces the previous random deck."
 
 	var footer := row(content, 12)
 	button_item(footer, "Back to Main Menu", func():
