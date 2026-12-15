@@ -461,40 +461,39 @@ def _verified_control_lethal(v,result,plan_intents=None):
 
 
 def _preserve_defensive_normal_monsters(v,result):
-    """High-DEF, low-ATK Normal Monsters should be set, not exposed to
-    manufacture a reason to spend removal. Keep verified immediate lethal."""
-    if v.opponent_turn or v.battle_active or not v.normal_available:
+    """Match the predictive defensive-first rule, including Wall."""
+    if v.opponent_turn or v.battle_active:
         return
     from ai.observation import Monster
-    from ai.predictive import initial, projected_battle, battle_restricted
-    sets={x.choice.card.code for x in result if x.choice.action=="set_monster"
-          and x.choice.card}
-    if not sets:
-        return
+    from ai.predictive import initial, defensive_first, defensive_attack_allowed, WALL_OF_ILLUSION
     state=initial(v)
+    types=dict(v.card_types)
+    sets={x.choice.card.code for x in result if x.choice.action=="set_monster" and x.choice.card}
     for i,item in enumerate(result):
         c=item.choice
-        if c.action!="normal_summon" or not c.card or c.card.code not in sets or not _ordinary(c.card,v):
+        if not c.card:
             continue
-        card=boosted(c.card,v)
-        if card.attack>=1500 or card.defense<card.attack+500:
-            continue
-        if (v.battle_available and not v.main_phase_2 and len(v.own)<5
-                and all(m.card is not None for m in v.opposing) and not battle_restricted(state)):
+        if c.action=="normal_summon" and v.normal_available and c.card.code in sets:
+            card=boosted(c.card,v)
+            if not defensive_first(card,types) or len(v.own)>=5:
+                continue
             slot=next(j for j in range(5) if all(m.slot!=j for m in v.own))
-            before=projected_battle(state,rule_trades=True)
-            after=projected_battle(initial(replace(v,own=v.own+(Monster(slot,card,True,True),),
-                                                    normal_available=False)),rule_trades=True)
-            if before.enemy_life>0 and after.life>0 and after.enemy_life<=0:
+            child=replace(state,own=state.own+(Monster(slot,card,True,True),),normal=False)
+        elif c.action=="reposition" and c.card.code==WALL_OF_ILLUSION:
+            m=next((m for m in v.own if m.slot==c.slot and not m.in_attack),None)
+            if m is None:
                 continue
-            # A larger defensive body can occasionally remove a known
-            # enemy without any extra spell. Preserve that real tactical
-            # exception, not the Prevent Rat + Raigeki speculative line.
-            if (card.attack>=1000 and after.life>=before.life and
-                    len(after.opp)<len(before.opp) and
-                    any(attacker==slot for attacker,_ in after.moves)):
-                continue
-        result[i]=_with_score(item,min(item.score,-10000),"preserve_high_defense_normal_monster")
+            slot=m.slot
+            card=m.card if m.face_up else boosted(m.card,v)
+            child=replace(state,own=tuple(replace(n,card=card,face_up=True,in_attack=True)
+                                        if n.slot==slot else n for n in state.own))
+        else:
+            continue
+        if not v.main_phase_2 and defensive_attack_allowed(state,child,card,slot):
+            continue
+        result[i]=_with_score(item,min(item.score,-10000),
+                              "preserve_wall_defensive_role" if card.code==WALL_OF_ILLUSION
+                              else "preserve_high_defense_normal_monster")
 
 
 def _prefer_soul_exchange_to_wasteful_placement(v,result,plan_intents=None):
@@ -535,7 +534,9 @@ def _conserve_single_target_raigeki(v,result):
     """Do not spend a mass wipe on a harmless lone body solely to poke
     for trivial damage. Preserve immediate lethal and real defensive outs."""
     from ai.decks.yugi_set1 import clear_lethal, raigeki_worth
-    from ai.early_rules import projected_incoming, possible_normals, battle_out, removable
+    from ai.early_rules import projected_incoming, possible_normals, removable, DANGEROUS, FLIP_REMOVAL
+    from ai.predictive import defensive_first
+    from ai.observation import Monster
     if v.opponent_turn or v.battle_active or v.main_phase_2 or len(v.opposing)!=1:
         return
     if not any(x.choice.action=="activate" and
@@ -552,7 +553,26 @@ def _conserve_single_target_raigeki(v,result):
                 and not m.cannot_attack and not m.cannot_direct_attack)
     extra=max((max(0,card.attack-sum(m.card.attack for m in group if m.card
                and m.face_up and m.in_attack and not m.cannot_attack))
-               for card,group in possible_normals(v)),default=0)
+               for card,group in possible_normals(v)
+               if not defensive_first(card,dict(v.card_types))),default=0)
+    # An available native defensive set can hold a lone ordinary attacker
+    # without consuming Raigeki. Do not count an illegal hypothetical ATK
+    # placement as the wipe's payoff.
+    safe_set=False
+    if (v.normal_available and len(v.own)<5 and target.face_up and target.card
+            and target.card.code not in DANGEROUS|FLIP_REMOVAL):
+        slot=next(i for i in range(5) if all(m.slot!=i for m in v.own))
+        for item in result:
+            c=item.choice
+            if c.action!="set_monster" or not c.card or not 1<=c.card.level<=4:
+                continue
+            card=boosted(c.card,v)
+            if not defensive_first(card,dict(v.card_types)) or card.defense<target.card.attack:
+                continue
+            child=replace(v,own=v.own+(Monster(slot,card,False,False),),normal_available=False)
+            if projected_incoming(child)==0:
+                safe_set=True
+                break
     # A single unrevealed set is not proof of an urgent threat. Do not
     # exchange Raigeki for a low-damage direct attack just because the
     # unknown set has a small positive estimated removal value.
@@ -561,12 +581,52 @@ def _conserve_single_target_raigeki(v,result):
     else:
         conserve=(current+extra<1500 and target.card is not None
                   and target.card.attack<=1500 and raigeki_worth(v)<=0)
+    if safe_set and current+extra<1500:
+        conserve=True
     if not conserve:
         return
     for i,item in enumerate(result):
         c=item.choice
         if c.action=="activate" and (c.card.code if c.card else c.source_code)==RAIGEKI:
             result[i]=_with_score(item,min(item.score,-10000),"save_raigeki_from_trivial_single_target")
+
+
+def _prefer_ready_removal_before_boost(v,result):
+    """Resolve a ready, free monster removal before buying an equip to
+    overcome its only target. Re-evaluate the equip on the resulting board."""
+    from ai.early_rules import flip_removable
+    from ai.predictive import EQUIPS, initial, projected_battle, equip_transition
+    if v.opponent_turn or v.battle_active or v.main_phase_2 or len(v.opposing)!=1 or from_view(v).monster_negated:
+        return
+    target=v.opposing[0]
+    if target.card is None or not target.face_up:
+        return
+    ready=[]
+    for i,item in enumerate(result):
+        c=item.choice
+        if c.action!="reposition" or not c.card or c.card.code not in (BUG,HANE_HANE) or item.score<=0:
+            continue
+        m=next((m for m in v.own if m.slot==c.slot and not m.face_up and not m.disabled),None)
+        if m and flip_removable(c.card.code,target,v):
+            ready.append(i)
+    if not ready:
+        return
+    state=initial(v)
+    for i,item in enumerate(result):
+        c=item.choice
+        code=c.card.code if c.card else c.source_code
+        if c.action!="activate" or code not in EQUIPS or item.score<=0:
+            continue
+        # A verified immediate game-ending attack is still a valid line.
+        if v.battle_available and any(
+                projected_battle(equip_transition(state,code,m,enemy),rule_trades=True).enemy_life<=0
+                and projected_battle(equip_transition(state,code,m,enemy),rule_trades=True).life>0
+                for enemy,row in ((False,v.own),(True,v.opposing)) for m in row
+                if m.card and m.face_up and not m.effect_target_restricted
+                and (not enemy or code==22046459 and v.life>v.opposing_life)):
+            continue
+        result[i]=_with_score(item,min(item.score,max(result[j].score for j in ready)-1),
+                              "resolve_free_removal_before_equip")
 
 
 def _conserve_boosts_against_live_wall(v,result):
@@ -1130,6 +1190,7 @@ def _offensive_development(v,result,profile=None):
     prevent setting useful protection behind a strong attack force.
     """
     from ai.early_rules import offensive_control, tribute_groups, temporary_tribute, projected_incoming, REAPER
+    from ai.predictive import defensive_first
     from ai.predictive import initial, projected_battle, battle_restricted
     if v.opponent_turn or v.battle_active or not offensive_control(v):
         return
@@ -1156,6 +1217,8 @@ def _offensive_development(v,result,profile=None):
                 v.exodia_possible and c.card.code in EXODIA):
             continue
         card=boosted(c.card,v)
+        if defensive_first(card,dict(v.card_types)):
+            continue
         if card.attack<1000 or card.attack<remaining_threat:
             continue
         # Preserve dedicated combo/utility scores and normal lethal
@@ -1617,5 +1680,6 @@ def apply_shared_preferences(v,ranked,profile=None,plan_intents=None):
     _preserve_defensive_normal_monsters(v,result)
     _prefer_soul_exchange_to_wasteful_placement(v,result,plan_intents)
     _conserve_single_target_raigeki(v,result)
+    _prefer_ready_removal_before_boost(v,result)
     _conserve_boosts_against_live_wall(v,result)
     return result
