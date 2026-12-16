@@ -1463,7 +1463,7 @@ def _keep_defensive_walls(v,result):
                               "keep_defensive_wall_without_2000_attacker")
 
 
-def _avoid_outmatched_tribute(v,result):
+def _avoid_outmatched_tribute(v,result,plan_intents=None):
     """Do not sacrifice a body simply to deploy another outmatched attacker."""
     if v.opponent_turn:
         return
@@ -1482,9 +1482,19 @@ def _avoid_outmatched_tribute(v,result):
         # tribute opportunities; this rule targets wasteful normal bodies.
         if not normal_monster(c.card,v):
             continue
-        groups=tribute_groups(c.card,v)
-        if not groups or any(all(m.slot in v.stolen_slots for m in g) for g in groups):
+        intent=(plan_intents or {}).get(c.index,{})
+        if intent.get("verified_lethal"):
             continue
+        strong_slots={m.slot for m in v.opposing if m.face_up and m.in_attack
+                      and m.card and not m.cannot_attack
+                      and m.card.attack>boosted(c.card,v).attack}
+        if strong_slots and strong_slots.issubset(intent.get("cleared_threat_slots",())):
+            continue
+        groups=tribute_groups(c.card,v)
+        if any(all(m.slot in v.stolen_slots for m in g) for g in groups):
+            continue
+        # The native summon can be legal even if the tactical tribute
+        # evaluator returns no acceptable groups. That is not an exemption.
         result[i]=_with_score(item,min(item.score,-10000),
                               "avoid_outmatched_normal_tribute")
 
@@ -1884,6 +1894,6 @@ def apply_shared_preferences(v,ranked,profile=None,plan_intents=None):
     apply_lp_support(v,result)
     _strict_high_attack_defense(v,result)
     _keep_defensive_walls(v,result)
-    _avoid_outmatched_tribute(v,result)
+    _avoid_outmatched_tribute(v,result,plan_intents)
     _reinforce_outmatched_board(v,result)
     return result
