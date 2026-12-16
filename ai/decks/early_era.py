@@ -218,6 +218,9 @@ def tactical(c,v,profile,mandatory):
     from ai.lp_support import lp_support_value
     support=lp_support_value(c,v)
     if support is not None:return support
+    from ai.water_field_policy import value as water_field_value
+    water_value=water_field_value(c,v)
+    if water_value is not None:return water_value
     threat=strongest_attack(v.opposing); strength=strongest_attack(v.own)
     if a=="set_spell_trap":
         deferred=delayed_spell_value(card,v)
