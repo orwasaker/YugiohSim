@@ -36,6 +36,7 @@ var filter_dock := VBoxContainer.new()
 var filter_buttons: Array[Button] = []
 var show_anime := true
 var owned_only := false
+var trunk_editor := false
 var name_query := ""
 var text_query := ""
 var shelving := Control.new()
@@ -84,6 +85,7 @@ var context_index := -1
 
 func setup(data: Dictionary, graphics: Art, cover: Texture2D, lookup: Callable) -> void:
 	deck = data.duplicate(true)
+	trunk_editor = bool(deck.get("wc2004_trunk", false))
 	art = graphics
 	back = cover
 	face_for = lookup
@@ -146,7 +148,7 @@ func add_catalogue_controls(style: Callable) -> void:
 	style.call(save)
 	save.text = "Save Changes"
 	save.disabled = not bool(deck.get("can_overwrite", false))
-	save.tooltip_text = "Update the original deck file." if not save.disabled else "Generated training deck: use Save As Copy."
+	save.tooltip_text = "Update the original deck file." if not save.disabled else "Use Save As Copy to name and save this deck."
 	save.pressed.connect(func(): overwrite_requested.emit(str(deck.id), ydke(), true))
 	filter_dock.add_child(save)
 	var copy := Button.new()
@@ -183,6 +185,11 @@ func update_catalogue_controls() -> void:
 	filter_buttons[0].text = "Anime/Manga: " + ("On" if show_anime else "Off")
 	filter_buttons[1].text = "Owned Cards" if owned_only else "All Cards"
 	filter_buttons[1].tooltip_text = "Owned cards appear in a saved deck or a bundled Training deck."
+	if trunk_editor:
+		filter_buttons[0].hide()
+		filter_buttons[1].text = "WC 2004 Trunk"
+		filter_buttons[1].tooltip_text = "Available copies from your WC 2004 booster collection."
+		filter_buttons[1].disabled = true
 	filter_buttons[2].text = "Search Name" if name_query.is_empty() else "Search Name (On)"
 	filter_buttons[3].text = "Search Textbox" if text_query.is_empty() else "Search Textbox (On)"
 	filter_buttons[2].tooltip_text = name_query
@@ -390,7 +397,7 @@ func wire_card(tile: Control, face: TextureRect, card: Dictionary, section: Stri
 						wheel_catalogue(event.button_index)
 				MOUSE_BUTTON_LEFT:
 					if catalogue_motion == null or not catalogue_motion.is_running():
-						if section != "catalog" or used(int(card.id)) < 3:
+						if section != "catalog" or available_copies(card) > 0:
 							drag_card = card
 							drag_section = section
 							drag_index = index
@@ -415,7 +422,8 @@ func build_browser() -> void:
 		var card: Dictionary = cards[i]
 		var y := 39 + i*56
 		var face := image(browser, thumbnail(card), Rect2(9,y,33,49))
-		if used(int(card.id)) >= 3:
+		var copies := available_copies(card)
+		if copies == 0:
 			face.self_modulate = Color(0.39,0.39,0.42)
 		var flags := int(card.type_flags)
 		var is_link := bool(flags & TYPE_LINK)
@@ -445,7 +453,7 @@ func build_browser() -> void:
 				draw_stat_line(stat(card.defense),Vector2(53,y+(15 if is_pendulum else 25)))
 				if is_pendulum:
 					draw_pendulum_scale(card, Vector2(47,y+29))
-		var remaining := label(browser,str(maxi(0,3-used(int(card.id)))),Rect2(29,y+31,13,18),12,Color.WHITE)
+		var remaining := label(browser,str(copies),Rect2(29,y+31,13,18),12,Color.WHITE)
 		remaining.add_theme_constant_override("outline_size",3)
 		var hit := Control.new()
 		hit.position = Vector2(7,y)
@@ -710,7 +718,8 @@ func request_page() -> void:
 	page_requested.emit({
 		"command": "construction_page", "serial": serial, "category": FILTERS[category],
 		"order": ORDERS[ordering], "offset": requested_offset, "show_anime": show_anime,
-		"owned_only": owned_only, "name_query": name_query, "text_query": text_query,
+		"owned_only": owned_only, "wc2004_trunk": trunk_editor,
+		"name_query": name_query, "text_query": text_query,
 	})
 
 func receive_page(data: Dictionary) -> void:
@@ -733,11 +742,16 @@ func used(code: int) -> int:
 				count += 1
 	return count
 
+
+func available_copies(card: Dictionary) -> int:
+	var limit := mini(3, int(card.get("owned_copies", 0))) if trunk_editor else 3
+	return maxi(0, limit - used(int(card.id)))
+
 func home_section(card: Dictionary) -> String:
 	return "extra" if int(card.type_flags) & EXTRA else "main"
 
 func add_card(card: Dictionary, section: String) -> void:
-	if used(int(card.id)) < 3 and deck[section].size() < (60 if section=="main" else 15):
+	if available_copies(card) > 0 and deck[section].size() < (60 if section=="main" else 15):
 		deck[section].append(card)
 		changed()
 
@@ -828,7 +842,7 @@ func finish_drag(point: Vector2) -> void:
 	var section := "main" if point.y < 392 else "side" if point.y < 497 else "extra"
 	if section != "side" and section != home_section(card):
 		return
-	if drag_section == "catalog" and used(int(card.id)) >= 3:
+	if drag_section == "catalog" and available_copies(card) == 0:
 		return
 	if section != drag_section and deck[section].size() >= (60 if section == "main" else 15):
 		return
@@ -864,10 +878,10 @@ func show_context(card: Dictionary, section: String,index: int) -> void:
 	context.clear()
 	if section == "catalog":
 		context.add_item("Add to Side Deck",0)
-		context.set_item_disabled(0,used(int(card.id))>=3 or deck.side.size()>=15)
+		context.set_item_disabled(0,available_copies(card)==0 or deck.side.size()>=15)
 		var home := home_section(card)
 		context.add_item("Add to "+home.capitalize()+" Deck",3)
-		context.set_item_disabled(1,used(int(card.id))>=3 or deck[home].size()>=(60 if home=="main" else 15))
+		context.set_item_disabled(1,available_copies(card)==0 or deck[home].size()>=(60 if home=="main" else 15))
 	else:
 		var target := home_section(card) if section=="side" else "side"
 		context.add_item("Move to "+target.capitalize()+" Deck",1)

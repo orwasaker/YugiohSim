@@ -73,14 +73,14 @@ def load_library(resources):
     migrate_legacy_library()
     IMPORTED.clear()
     for key,entry in read_entries(DECK_ROOT).items():
-        if entry["kind"]!="imported":continue
+        if entry["kind"] not in ("imported", "wc2004"):continue
         try:
             validate_deck([entry[k] for k in ("main","extra","side")],resources)
             IMPORTED[key]=entry
         except (ValueError,KeyError,TypeError) as exc:
             logging.warning("Skipping imported deck %s: %s",key,exc)
 
-def import_deck(name, link, resources):
+def import_deck(name, link, resources, *, wc2004=False):
     if not isinstance(name, str) or not isinstance(link, str):
         raise ValueError("Enter a deck name and YDKE link.")
     name = name.strip()
@@ -88,12 +88,19 @@ def import_deck(name, link, resources):
         raise ValueError("Enter a deck name of 1–64 characters.")
     sections = decode_ydke(link)
     validate_deck(sections, resources)
-    key = "ydke_" + uuid.uuid4().hex
+    if wc2004:
+        from .wc2004 import validate_trunk_deck
+        validate_trunk_deck(sections, resources)
+    prefix = "wc2004_" if wc2004 else "ydke_"
+    key = prefix + uuid.uuid4().hex
     entry = dict(zip(("main", "extra", "side"), sections))
-    entry.update(name=name,id=key,kind="imported")
+    entry.update(name=name,id=key,kind="wc2004" if wc2004 else "imported")
+    if wc2004:
+        entry["description"] = "WC 2004 Trunk deck"
     safe=re.sub(r'[^\w .-]+','_',name).strip(" .")[:60] or "deck"
+    folder = DECK_ROOT / "WC 2004" / "Trunk Decks" if wc2004 else DECK_ROOT
     try:
-        save_entry(DECK_ROOT/f"ydke_{safe}_{key[5:]}.json",entry)
+        save_entry(folder / f"{prefix}{safe}_{key[len(prefix):]}.json", entry)
     except OSError as error:
         raise ValueError(f"Unable to save imported deck: {error}") from None
     load_library(resources)
@@ -111,6 +118,9 @@ def overwrite_deck(key, link, resources):
     sections = decode_ydke(link)
     validate_deck(sections, resources)
     entry = dict(entries[key])
+    if entry["kind"] == "wc2004":
+        from .wc2004 import validate_trunk_deck
+        validate_trunk_deck(sections, resources)
     entry.update(zip(("main", "extra", "side"), sections))
     try:
         save_entry(paths[key], entry)

@@ -156,6 +156,7 @@ var wc2004_boosters: Array = []
 var wc2004_rewards := 0
 var wc2004_trunk_size := 0
 var wc2004_open := false
+var wc2004_deck_library_open := false
 var wc2004_opponent := ""
 var artwork_dialog: Window
 var artwork_entries: Array = []
@@ -947,7 +948,7 @@ func receive(message: Dictionary) -> void:
 			else:
 				render_menu()
 			if message.has("wc2004_prizes"):
-				show_wc2004_dialog("Cards added to your Trunk", "\n".join(message.wc2004_prizes))
+				show_wc2004_prizes(message.wc2004_prizes)
 		"duel":
 			if not bool(message.get("in_damage_step", false)):
 				hidden_battle_caption = Vector3i(-1, -1, -1)
@@ -3776,6 +3777,9 @@ func render_menu() -> void:
 	reset_body()
 	back_button.hide()
 	instructions.text = ""
+	if wc2004_deck_library_open:
+		render_wc2004_deck_library()
+		return
 	if wc2004_open:
 		render_wc2004_menu()
 		return
@@ -3884,6 +3888,9 @@ func render_wc2004_menu() -> void:
 	var player := padded_column(player_panel, 18, 14, 12)
 	label_item(player, "YOUR DECK", 13, GOLD)
 	add_menu_deck_selectors(player, 0)
+	button_item(player, "Game Specific Deck Editor", func():
+		wc2004_deck_library_open = true
+		render_menu())
 	var random_deck := button_item(player, "Generate Random Deck", func():
 		send({"command": "wc2004_random_deck"}))
 	random_deck.tooltip_text = "45–50 Main Deck cards, balanced Monsters / Spells / Traps; 0–15 Extra Deck cards. Replaces the previous random deck."
@@ -3935,6 +3942,75 @@ func show_wc2004_dialog(heading: String, message: String) -> void:
 	dialog.popup_centered()
 
 
+func render_wc2004_deck_library() -> void:
+	var center := CenterContainer.new()
+	center.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	body.add_child(center)
+	var card := panel(center, PANEL, Color("#776142"), 14)
+	var content := padded_column(card, 28, 22, 14)
+	title(content, "WC 2004 Decks", 36)
+	label_item(content, "%d different cards in your Trunk" % wc2004_trunk_size, 15, MUTED)
+	content.add_child(rule())
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(570, 290)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.follow_focus = true
+	content.add_child(scroll)
+	var decks := column(scroll, 8)
+	decks.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	for index in range(deck_options.size()):
+		var deck: Dictionary = deck_options[index]
+		if not deck.get("wc2004_trunk", false):
+			continue
+		var line := row(decks, 12)
+		var deck_label := label_item(line, str(deck.name), 15, IVORY)
+		deck_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		deck_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		label_item(line, deck_count_text(deck), 14, MUTED)
+		button_item(line, "Edit", request_deck_view.bind(str(deck.id)))
+		button_item(line, "Use Deck", func():
+			deck_indices[0] = index
+			deck_folders[0] = deck_folder(deck)
+			wc2004_deck_library_open = false
+			save_settings()
+			render_menu())
+	if decks.get_child_count() == 0:
+		label_item(decks, "No saved Trunk decks yet.", 16, MUTED)
+	var footer := row(content, 12)
+	button_item(footer, "Back to WC 2004", func():
+		wc2004_deck_library_open = false
+		render_menu())
+	spacer(footer)
+	button_item(footer, "New Deck", request_deck_view.bind(""), true)
+
+
+func show_wc2004_prizes(cards: Array) -> void:
+	var dialog := AcceptDialog.new()
+	dialog.title = "Cards added to your Trunk"
+	add_child(dialog)
+	var gallery := HBoxContainer.new()
+	gallery.add_theme_constant_override("separation", 12)
+	dialog.add_child(gallery)
+	for card: Dictionary in cards:
+		var tile := column(gallery, 6)
+		var face := TextureRect.new()
+		face.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		face.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		face.custom_minimum_size = Vector2(124, 180)
+		var art := card_texture(card)
+		face.texture = art if art != null else card_back
+		face.tooltip_text = str(card.name)
+		tile.add_child(face)
+		var caption := label_item(tile, str(card.name), 14, IVORY)
+		caption.custom_minimum_size = Vector2(124, 0)
+		caption.size.x = 124
+		caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		caption.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	dialog.confirmed.connect(dialog.queue_free)
+	dialog.canceled.connect(dialog.queue_free)
+	dialog.popup_centered()
+
+
 func show_wc2004_boosters() -> void:
 	var dialog := AcceptDialog.new()
 	dialog.title = "WC 2004 Booster Packs"
@@ -3964,6 +4040,8 @@ func add_menu_deck_selectors(section: VBoxContainer, seat: int) -> void:
 	for index in range(deck_options.size()):
 		var deck: Dictionary = deck_options[index]
 		if seat == 1 and not bool(deck.opponent_allowed):
+			continue
+		if deck.get("wc2004_trunk", false) and not wc2004_open:
 			continue
 		var folder := deck_folder(deck)
 		if not groups.has(folder):
@@ -4049,7 +4127,7 @@ func construction_face(card: Dictionary) -> Texture2D:
 
 func render_deck_view(data: Dictionary) -> void:
 	reset_body()
-	deck_view_id = str(data.id)
+	deck_view_id = str(data.id) if not str(data.id).is_empty() else "new_trunk_deck"
 	duel_cursor.set_active(true)
 	menu_header.hide()
 	padding(screen_margins, 0, 0)
@@ -4059,12 +4137,15 @@ func render_deck_view(data: Dictionary) -> void:
 	construction.toggle_artwork = card_image_fetcher.toggle_rejection
 	construction.setup(data, duel_art, card_back, construction_face)
 	construction.add_catalogue_controls(func(button: Button): style_button(button, false, true))
-	fill_deck_popup(construction.deck_picker.get_popup(), range(deck_options.size()), 0, func(index):
+	var trunk_editor := bool(data.get("wc2004_trunk", false))
+	var editable_decks := range(deck_options.size()).filter(func(index):
+		return bool(deck_options[index].get("wc2004_trunk", false)) == trunk_editor)
+	fill_deck_popup(construction.deck_picker.get_popup(), editable_decks, 0, func(index):
 		construction.confirm_replacement(request_deck_view.bind(str(deck_options[index].id))))
 	construction.closed.connect(render_menu)
-	construction.import_requested.connect(show_ydke_import)
+	construction.import_requested.connect(show_ydke_import.bind(trunk_editor))
 	construction.save_requested.connect(func(deck_name, link):
-		send({"command": "import_ydke", "name": deck_name, "ydke": link}))
+		send({"command": "import_ydke", "name": deck_name, "ydke": link, "wc2004_trunk": trunk_editor}))
 	construction.overwrite_requested.connect(func(deck_id, link, stay_editor):
 		send({"command": "save_deck", "id": deck_id, "ydke": link, "stay_editor": stay_editor}))
 	construction.page_requested.connect(connection.send)
@@ -4281,7 +4362,7 @@ func save_artwork_choice() -> void:
 	send({"command": "artwork_select", "key": entry.key, "variant": option.id})
 
 
-func show_ydke_import() -> void:
+func show_ydke_import(trunk_editor := false) -> void:
 	if pending:
 		return
 	var dialog := ConfirmationDialog.new()
@@ -4302,7 +4383,7 @@ func show_ydke_import() -> void:
 	fields.add_child(code)
 	add_child(dialog)
 	dialog.confirmed.connect(func():
-		send({"command": "import_ydke", "name": deck_name.text, "ydke": code.text})
+		send({"command": "import_ydke", "name": deck_name.text, "ydke": code.text, "wc2004_trunk": trunk_editor})
 		dialog.queue_free())
 	dialog.canceled.connect(dialog.queue_free)
 	dialog.popup_centered(Vector2i(660, 300))

@@ -139,7 +139,7 @@ def refresh_builtin_catalog():
 
 refresh_builtin_catalog()
 
-def deck_menu():
+def deck_menu(*, include_trunk_decks=False):
     entries=refresh_builtin_catalog()
     return [{"id":key,"name":name,"description":description,"opponent_allowed":True,
              "folder":entries[key]["folder"] if key in entries else ["Training"],
@@ -148,9 +148,10 @@ def deck_menu():
             for key,(name,description) in DECK_INFO.items()]+[
                 {"id":key,"name":entry["name"],
                  "description":entry.get("description") or f"Imported YDKE · {len(entry['main'])} Main / {len(entry['extra'])} Extra / {len(entry['side'])} Side",
-                 "opponent_allowed":True,"folder":entry.get("folder",[]),"main_count":len(entry["main"]),
+                 "opponent_allowed":entry["kind"] != "wc2004","wc2004_trunk":entry["kind"] == "wc2004",
+                 "folder":entry.get("folder",[]),"main_count":len(entry["main"]),
                  "extra_count":len(entry["extra"])}
-                for key,entry in IMPORTED.items()]
+                for key,entry in IMPORTED.items() if include_trunk_decks or entry["kind"] != "wc2004"]
 
 
 def outside_spell_trap_pool(resources):
@@ -166,7 +167,7 @@ def outside_spell_trap_pool(resources):
 def construction_owned_codes(resources):
     """Use the local deck library as the ownership source."""
     entries = read_entries()
-    codes = {code for entry in entries.values()
+    codes = {code for entry in entries.values() if entry["kind"] != "wc2004"
              for section in ("main", "extra", "side") for code in entry[section]}
     mains, extras, _ = make_decks(tuple(TRAINING_DECK_INFO), resources, Random(0))
     codes.update(code for deck in (*mains, *extras) for code in deck)
@@ -214,6 +215,9 @@ def deck_contents(resources, key):
 
 def deck_view(resources, key):
     """Read-only deck contents, using the same artwork catalog as the duel."""
+    if key == "":
+        return {"type": "deck_view", "id": "", "name": "New Trunk Deck",
+                "can_overwrite": False, "main": [], "extra": [], "side": [], "wc2004_trunk": True}
     name, main, extra = deck_contents(resources, key)
 
     def section(codes):
@@ -230,6 +234,7 @@ def deck_view(resources, key):
         return result
 
     return {"type": "deck_view", "id": key, "name": name,
+            "wc2004_trunk": IMPORTED.get(key, {}).get("kind") == "wc2004",
             "can_overwrite": key in read_entries(),
             "main": section(main), "extra": section(extra),
             "side": section(IMPORTED[key].get("side", []) if key in IMPORTED else read_entries().get(key, {}).get("side", []))}

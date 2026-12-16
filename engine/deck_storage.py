@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 
 DECK_ROOT=Path(os.environ.get("YUGIOH_DECKS_DIR",str(Path(__file__).resolve().parent.parent/"decks")))
-KINDS={"kaiba","yugi","imported"}
+KINDS={"kaiba","yugi","imported","wc2004"}
 
 def read_entries(root=None, *, paths=None):
     root=Path(root) if root is not None else DECK_ROOT

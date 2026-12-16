@@ -43,11 +43,11 @@ class WC2004ProgressionTests(unittest.TestCase):
         self.assertEqual(self.progress().trunk, progress.trunk)
         self.assertEqual(progress.rewards, 1)
         with self.assertRaisesRegex(ValueError, "unavailable"):
-            wc2004.open_booster("jinzo", self.resources)
-        self.assertEqual(len(wc2004.open_booster("blue_eyes", self.resources)), 5)
+            wc2004.open_booster("jinzo")
+        self.assertEqual(len(wc2004.open_booster("blue_eyes")), 5)
         self.assertEqual(self.progress().rewards, 0)
         with self.assertRaisesRegex(ValueError, "unavailable"):
-            wc2004.open_booster("blue_eyes", self.resources)
+            wc2004.open_booster("blue_eyes")
 
     def test_pack_thresholds_are_distinct_and_require_all_level_one_wins(self):
         self.wins(wc2004.LEVELS[1], 3)

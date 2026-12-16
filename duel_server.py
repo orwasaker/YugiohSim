@@ -11,7 +11,7 @@ import sqlite3
 from engine import wc2004
 from engine.core import Core
 from engine.playable import PlayableDuel, deck_contents, deck_menu, deck_view, construction_card, construction_owned_codes, HOUSE_RULES
-from engine.ydke_decks import load_library, import_deck, overwrite_deck
+from engine.ydke_decks import IMPORTED, load_library, import_deck, overwrite_deck
 from engine.resources import ANIME_MANGA_FLAG, DEFAULT_INSTALL, UPDATE_PATH, Resources
 
 
@@ -37,7 +37,7 @@ def read(stream):
 
 
 def menu_message(resources, **fields):
-    decks = deck_menu()
+    decks = deck_menu(include_trunk_decks=True)
     def player_cards(key):
         _, main, extra = deck_contents(resources, key)
         return (*main, *extra)
@@ -59,6 +59,7 @@ def serve(stream, core, resources, token, test_seed):
     result_recorded = False
     catalog_orders = {}
     owned_codes = None
+    trunk_copies = None
     starts = 0
     try:
         while (request := read(stream)) is not None:
@@ -70,9 +71,17 @@ def serve(stream, core, resources, token, test_seed):
                     if not decks:
                         raise ValueError("Choose decks before starting the duel.")
                     challenge = wc2004_challenge if rematch else request.get("wc2004_duelist")
+                    trunk_deck = IMPORTED.get(decks[0], {})
+                    if IMPORTED.get(decks[1], {}).get("kind") == "wc2004" or (
+                            trunk_deck.get("kind") == "wc2004" and challenge is None):
+                        write(stream, {"type": "wc2004_error", "message": "Trunk decks are only available as your deck in WC 2004."})
+                        continue
                     duelist = None
                     if challenge is not None:
                         try:
+                            if trunk_deck.get("kind") == "wc2004":
+                                wc2004.validate_trunk_deck(
+                                    (trunk_deck[key] for key in ("main", "extra", "side")), resources)
                             _, main, extra = deck_contents(resources, decks[0])
                             duelist = wc2004.choose_opponent(challenge, (*main, *extra), resources)
                             decks = (decks[0], wc2004.ROSTER[duelist]["deck"])
@@ -102,7 +111,16 @@ def serve(stream, core, resources, token, test_seed):
                     response = duel.snapshot()
                 elif command == "wc2004_open_booster" and duel is None:
                     try:
-                        cards = wc2004.open_booster(request.get("pack"), resources)
+                        prizes = wc2004.open_booster(request.get("pack"))
+                        trunk_copies = None
+                        cards = []
+                        for card_id in prizes:
+                            code = wc2004.trunk_card_code(card_id, resources)
+                            if code is None:
+                                code = next((code for code in wc2004.ID_MAP[str(card_id)]
+                                             if code in resources.cards), None)
+                            cards.append(construction_card(resources, code) if code is not None else {
+                                "id": 0, "name": f"Card #{card_id}", "image": ""})
                         response = menu_message(resources, wc2004_prizes=cards)
                     except ValueError as error:
                         response = {"type": "wc2004_error", "message": str(error)}
@@ -126,7 +144,8 @@ def serve(stream, core, resources, token, test_seed):
                         response = {"type": "save_deck_error", "message": str(error)}
                 elif command == "import_ydke" and duel is None:
                     try:
-                        key = import_deck(request.get('name'), request.get('ydke'), resources)
+                        key = import_deck(request.get("name"), request.get("ydke"), resources,
+                                          wc2004=request.get("wc2004_trunk") is True)
                         owned_codes = None
                         response = menu_message(resources, imported_id=key)
                     except ValueError as error:
@@ -152,21 +171,27 @@ def serve(stream, core, resources, token, test_seed):
                         catalog_orders[category, order] = [c.code for c in sorted(cards, key=sort_key)]
                     show_anime = request.get("show_anime", True)
                     owned_only = request.get("owned_only", False)
+                    trunk_only = request.get("wc2004_trunk") is True
                     name_query = " ".join(str(request.get("name_query", "")).casefold().split())
                     text_query = " ".join(str(request.get("text_query", "")).casefold().split())
-                    if owned_only and owned_codes is None:
+                    if trunk_only and trunk_copies is None:
+                        trunk_copies = wc2004.trunk_copies(resources)
+                    if not trunk_only and owned_only and owned_codes is None:
                         owned_codes = construction_owned_codes(resources)
                     codes = [
                         code for code in catalog_orders[category, order]
-                        if (not owned_only or code in owned_codes)
+                        if (code in trunk_copies if trunk_only else not owned_only or code in owned_codes)
                         and (show_anime or not resources.cards[code].ot & ANIME_MANGA_FLAG)
                         and (not name_query or name_query in " ".join(resources.cards[code].name.casefold().split()))
                         and (not text_query or text_query in " ".join(resources.cards[code].description.casefold().split()))
                     ]
                     start = max(0, min(int(request.get("offset", 0)), len(codes) - 10))
+                    cards = [construction_card(resources, code) for code in codes[start:start + 10]]
+                    if trunk_only:
+                        for card in cards:
+                            card["owned_copies"] = trunk_copies[card["id"]]
                     response = {"type": "construction_page", "serial": request.get("serial"), "offset": start,
-                                "total": len(codes), "cards": [construction_card(resources, code)
-                                                              for code in codes[start:start + 10]]}
+                                "total": len(codes), "cards": cards}
                 elif command == "deck_view" and duel is None:
                     try:
                         response = deck_view(resources, request.get("id"))
@@ -192,6 +217,7 @@ def serve(stream, core, resources, token, test_seed):
                         duel = None
                     load_library(resources)
                     owned_codes = None
+                    trunk_copies = None
                     response = menu_message(resources)
                 elif duel and command == "outside_catalog":
                     response = duel.outside_catalog()

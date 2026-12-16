@@ -1,13 +1,14 @@
 """WC 2004 opponent progression, records and booster collection."""
 
 from contextlib import closing, contextmanager
+from collections import Counter
 import json
 import os
 from pathlib import Path
 from random import SystemRandom
 import sqlite3
 
-from .wc2004_random import ID_MAP
+from .wc2004_random import ID_MAP, resolve_pool
 
 
 ROSTER = {
@@ -221,7 +222,31 @@ def record_result(duelist, winner):
             db.execute("INSERT OR IGNORE INTO milestones VALUES ('marik')")
 
 
-def open_booster(key, resources):
+def trunk_card_code(card_id, resources):
+    cards, _ = resolve_pool((card_id,), resources)
+    return cards[0].code if cards else None
+
+
+def trunk_copies(resources):
+    with database() as db:
+        rows = db.execute("SELECT card_id, COUNT(*) FROM trunk GROUP BY card_id").fetchall()
+    copies = Counter()
+    for card_id, count in rows:
+        code = trunk_card_code(card_id, resources)
+        if code is not None:
+            copies[code] += count
+    return copies
+
+
+def validate_trunk_deck(sections, resources):
+    copies = trunk_copies(resources)
+    for code, count in Counter(code for section in sections for code in section).items():
+        if count > min(3, copies[code]):
+            raise ValueError(f"{resources.cards[code].name}: this deck can use up to "
+                             f"{min(3, copies[code])} copies from your WC 2004 Trunk.")
+
+
+def open_booster(key):
     if not isinstance(key, str) or key not in PACKS:
         raise ValueError("Choose an available WC 2004 booster pack.")
     pack = PACKS[key]
@@ -237,5 +262,4 @@ def open_booster(key, resources):
             prizes.append(RNG.choice(unseen if unseen and RNG.random() < 0.75 else rare))
         db.executemany("INSERT INTO trunk VALUES (?)", ((card,) for card in prizes))
         db.execute("INSERT INTO pack_claims VALUES (?)", (key,))
-    return [next((resources.cards[code].name for code in ID_MAP.get(str(card), ())
-                 if code in resources.cards), f"Card #{card}") for card in prizes]
+    return prizes
