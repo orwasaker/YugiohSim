@@ -450,7 +450,7 @@ func _input(event: InputEvent) -> void:
 	if not duel_cursor.active:
 		return
 	if not deck_view_id.is_empty():
-		if event is InputEventMouseButton and event.pressed and event.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]:
+		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 			var editor_point: Vector2 = duel_cursor.get_global_transform_with_canvas().affine_inverse() * event.position
 			duel_cursor.click(editor_point)
 		return
@@ -2308,8 +2308,7 @@ func animate_equip(event: Dictionary, immediate := false) -> void:
 	var spell := effect_target_art([event.player, 8, event.slot])
 	var monster := effect_target_art([event.target_player, 4, event.target_slot])
 	if spell != null and monster != null:
-		await effects.show_equip(spell, monster, monster_card_angle(int(event.target_player), true),
-			bool(event.get("after_revival", false)), immediate)
+		await effects.show_equip(spell, monster, bool(event.get("after_revival", false)), immediate)
 
 
 func animate_self_equip_preview(event: Dictionary) -> void:

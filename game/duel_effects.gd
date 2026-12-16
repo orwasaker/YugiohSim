@@ -1427,8 +1427,7 @@ func show_random_hand_selection(cards: Array[TextureRect], picked: Array[Texture
 			entry.corners.visible = false
 
 
-func show_equip(source: TextureRect, target: TextureRect, portrait_angle: float,
-		after_revival := false, immediate := false) -> void:
+func show_equip(source: TextureRect, target: TextureRect, after_revival := false, immediate := false) -> void:
 	if source.texture == null:
 		return
 	if not immediate:
@@ -1448,7 +1447,6 @@ func show_equip(source: TextureRect, target: TextureRect, portrait_angle: float,
 		copy.position = origin.lerp(destination, travel) - copy.pivot_offset
 		var grown := lerpf(1.0, 1.65, growth)
 		copy.scale = (Vector2.ONE * grown).lerp(target.size / copy.size, travel)
-		copy.rotation = lerp_angle(source.rotation, portrait_angle, travel)
 		copy.modulate.a = lerpf(0.40, 0.30, travel))
 	copy.hide()
 	copy.queue_free()

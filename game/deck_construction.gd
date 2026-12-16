@@ -26,6 +26,10 @@ const FILTERS := ["all", "nor", "mag", "eff", "tra", "fus", "rit", "sync", "xyz"
 const TITLES := ["ALL", "NORMAL", "SPELL", "EFFECT", "TRAP", "FUSION", "RITUAL", "SYNCHRO", "XYZ", "PENDULUM", "LINK"]
 const ORDERS := ["name", "attack", "defense", "level", "attribute", "type"]
 const PREFIX := "../deck_c/kabegami/"
+const SORT_ART := "../deck_c/filter_small_e/"
+const SORT_WINDOW := Rect2(151, 230, 406, 144)
+const SORT_DURATION := 0.27
+const SORT_REORDER_DURATION := 0.33
 
 var panel_material := ShaderMaterial.new()
 var rank_icon: Texture2D
@@ -83,6 +87,9 @@ var context := PopupMenu.new()
 var context_card: Dictionary
 var context_section: String
 var context_index := -1
+var sort_menu: Control
+var sort_motion: Tween
+var sort_closing := false
 
 func setup(data: Dictionary, graphics: Art, cover: Texture2D, lookup: Callable) -> void:
 	deck = data.duplicate(true)
@@ -414,7 +421,8 @@ func wire_card(tile: Control, face: TextureRect, card: Dictionary, section: Stri
 							drag_start = stage_point(tile.get_global_transform_with_canvas() * event.position)
 							drag_face = face
 				MOUSE_BUTTON_RIGHT:
-					show_context(card,section,index)
+					if event.shift_pressed:
+						show_context(card,section,index)
 			tile.accept_event())
 
 
@@ -716,6 +724,94 @@ func change_filter(index: int) -> void:
 	build_browser()
 	request_page()
 
+
+func open_deck_sort() -> void:
+	sort_menu = image(stage, art.bitmap(SORT_ART + "w_filter_small"), SORT_WINDOW)
+	sort_menu.name = "DeckSortMenu"
+	sort_menu.z_index = 4
+	sort_menu.mouse_filter = MOUSE_FILTER_STOP
+	sort_menu.pivot_offset = SORT_WINDOW.size * 0.5
+	sort_menu.scale = Vector2.ONE * 1.10
+	sort_menu.modulate.a = 0.0
+	var columns := [["name", "atk", "def"], ["type", "attribute", "level"]]
+	for column_index in range(columns.size()):
+		for row_index in range(columns[column_index].size()):
+			var key: String = columns[column_index][row_index]
+			var sprite := art.bitmap(SORT_ART + key + "_1")
+			if sprite == null:
+				continue
+			var button := TextureButton.new()
+			button.accessibility_name = "Sort deck by " + key.capitalize()
+			button.texture_hover = sprite
+			button.texture_pressed = art.bitmap(SORT_ART + key + "_2")
+			button.ignore_texture_size = true
+			button.stretch_mode = TextureButton.STRETCH_SCALE
+			button.position = Vector2(34 if column_index == 0 else 212, 30 + row_index * 33)
+			button.size = sprite.get_size()
+			button.pressed.connect(close_deck_sort.bind(key))
+			sort_menu.add_child(button)
+	sort_motion = create_tween().set_parallel()
+	sort_motion.tween_property(sort_menu, "scale", Vector2.ONE, SORT_DURATION)
+	sort_motion.tween_property(sort_menu, "modulate:a", 1.0, SORT_DURATION)
+
+
+func close_deck_sort(key := "") -> void:
+	if sort_closing:
+		return
+	sort_closing = true
+	sort_motion.kill()
+	sort_motion = create_tween().set_parallel()
+	sort_motion.tween_property(sort_menu, "scale", Vector2.ONE * 0.91, SORT_DURATION)
+	sort_motion.tween_property(sort_menu, "modulate:a", 0.0, SORT_DURATION)
+	if not key.is_empty():
+		sort_motion.chain().tween_interval(0.05)
+	sort_motion.finished.connect(func():
+		sort_menu.queue_free()
+		sort_menu = null
+		sort_closing = false
+		if not key.is_empty():
+			sort_deck(key))
+
+
+func sort_deck(key: String) -> void:
+	var field: String = {"atk": "attack", "def": "defense", "type": "type_flags"}.get(key, key)
+	var old_positions := {}
+	var width := browser.position.x - 217.0
+	for section in ["main", "side", "extra"]:
+		var entries: Array = deck[section]
+		var sorted := entries.duplicate()
+		sorted.sort_custom(func(a: Dictionary, b: Dictionary):
+			var a_group := int(a.type_flags) & 7
+			var b_group := int(b.type_flags) & 7
+			if a_group != b_group:
+				return a_group < b_group
+			if field != "name" and int(a.get(field, 0)) != int(b.get(field, 0)):
+				return int(a.get(field, 0)) > int(b.get(field, 0))
+			var names := str(a.name).naturalnocasecmp_to(str(b.name))
+			return names < 0 if names != 0 else int(a.id) < int(b.id))
+		if entries != sorted:
+			var positions := {}
+			for index in range(entries.size()):
+				var id := int(entries[index].id)
+				if not positions.has(id):
+					positions[id] = []
+				positions[id].append(shelf_slot(section, index, width).position)
+			old_positions[section] = positions
+			deck[section] = sorted
+	if old_positions.is_empty():
+		return
+	changed()
+	for tile in shelf_tiles:
+		var section: String = tile.get_meta("section")
+		if not old_positions.has(section):
+			continue
+		var index: int = tile.get_meta("index")
+		var id := int(deck[section][index].id)
+		var destination := tile.position
+		tile.position = old_positions[section][id].pop_front()
+		if tile.position != destination:
+			tile.create_tween().tween_property(tile, "position", destination, SORT_REORDER_DURATION)
+
 func scroll_to(value: int) -> void:
 	requested_offset = clampi(value,0,maxi(0,total-10))
 	track.set_value_no_signal(requested_offset)
@@ -774,6 +870,21 @@ func stage_point(viewport_point: Vector2) -> Vector2:
 
 
 func _input(event: InputEvent) -> void:
+	if is_instance_valid(sort_menu):
+		var escape: bool = event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE
+		var outside_click: bool = event is InputEventMouseButton and event.pressed and (
+			event.button_index == MOUSE_BUTTON_RIGHT or (event.button_index == MOUSE_BUTTON_LEFT
+				and not sort_menu.get_global_rect().has_point(event.position)))
+		if escape or outside_click:
+			close_deck_sort()
+			get_viewport().set_input_as_handled()
+		return
+	if (drag_card.is_empty() and not context.visible and event is InputEventMouseButton
+			and event.pressed and event.button_index == MOUSE_BUTTON_RIGHT
+			and not event.shift_pressed and Rect2(Vector2.ZERO, BASE).has_point(stage_point(event.position))):
+		open_deck_sort()
+		get_viewport().set_input_as_handled()
+		return
 	if drag_card.is_empty() and event is InputEventMouseButton and event.pressed:
 		if event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN] and scroll_description_wheel(event):
 			get_viewport().set_input_as_handled()
