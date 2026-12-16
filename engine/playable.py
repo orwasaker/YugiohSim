@@ -1776,6 +1776,22 @@ class PlayableDuel:
                     if any(action.response == preferred for action in actions):
                         self.core.respond(self.duel.handle, preferred, len(preferred))
                         continue
+            if self.is_ai(player) and self.attack_cost_source is not None and self.attack_cost_source[0]==player and kind not in (IDLE,BATTLE):
+                # An attack already chosen must pay its mandatory release cost.
+                # Restrict to Panther Warrior and native own-monster candidates.
+                source_slot=self.attack_cost_source[1]
+                source=self.state.monsters[player].get(source_slot)
+                if source and source.card and source.card.code==42035044:
+                    offers=[a for a in actions if a.target and a.target[:2]==(player,LOCATION_MZONE)
+                            and a.target[2]!=source_slot and a.label in ("select_card","select_toggle")]
+                    if offers and any(a.label=="cancel_selection" for a in actions):
+                        def sacrifice(a):
+                            m=self.state.monsters[player].get(a.target[2])
+                            return (0 if (player,a.target[2]) in self.ai_stolen_slots else 1,
+                                    max(m.card.attack,m.card.defense) if m and m.card else 0)
+                        chosen=min(offers,key=sacrifice)
+                        self.core.respond(self.duel.handle,chosen.response,len(chosen.response))
+                        continue
             if kind == BATTLE:
                 self.visual_events.extend(self.pending_attack_costs)
                 self.pending_attack_costs = []
