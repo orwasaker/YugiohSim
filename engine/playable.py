@@ -2184,7 +2184,7 @@ class PlayableDuel:
                                opposing_normal_summon_slot=(self.last_normal_summon[1] if self.last_normal_summon is not None
                                    and self.last_normal_summon[0] != player else None))
                 choices = tuple(self.yugi_choice(choice, actions[choice.index], player, view) for choice in choices)
-                if kind==SELECT_OPTION and (self.resolving_code or self.activating_code)==86198326:
+                if any(c.action=='select_option' for c in choices) and (self.resolving_code or self.activating_code)==86198326:
                     # The script requests ATK (option zero) or DEF (option one)
                     # after selecting the equipped Machine.
                     targets=[slot for seat,zone,slot in self.confirmed_targets if seat==player and zone==LOCATION_MZONE]
