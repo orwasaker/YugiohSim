@@ -1981,6 +1981,14 @@ def apply_shared_preferences(v,ranked,profile=None,plan_intents=None):
     _reinforce_outmatched_board(v,result)
     _conserve_swords_behind_wall(v,result)
     _prefer_restricted_attack_order(v,result)
+    # Egotist is the dedicated initial summon route for Harpie Lady Sisters.
+    # Override generic search rankings on both individual hand and deck prompts.
+    if v.effect_code==90219263:
+        for i,item in enumerate(result):
+            c=item.choice
+            if c.action in ("search_card","effect_summon_target","select_card","effect_target","select_toggle") and c.card and not c.opposing_target:
+                if c.card.code in (76812113,12206212):
+                    result[i]=_with_score(item,10000000+(100000 if c.card.code==12206212 else 0)+(100 if c.target_zone==1 else 0),"egotist_sisters_first")
     # Absolute field priority: never replace an active Ocean with Umi.
     # Apply last so predictive and tactical bonuses cannot override it.
     from ai.early_rules import field_codes
