@@ -1922,4 +1922,13 @@ def apply_shared_preferences(v,ranked,profile=None,plan_intents=None):
     _avoid_outmatched_tribute(v,result,plan_intents)
     _reinforce_outmatched_board(v,result)
     _conserve_swords_behind_wall(v,result)
+    # Absolute field priority: never replace an active Ocean with Umi.
+    # Apply last so predictive and tactical bonuses cannot override it.
+    from ai.early_rules import field_codes
+    own_fields, enemy_fields = field_codes(v)
+    if 295517 in own_fields or (v.classic_field_spells and 295517 in enemy_fields):
+        for i,item in enumerate(result):
+            c=item.choice
+            if c.action in ("activate","chain") and (c.card.code if c.card else c.source_code)==22702055:
+                result[i]=_with_score(item,min(item.score,-1000000000),"never_replace_ocean_with_umi")
     return result
