@@ -74,8 +74,14 @@ def apply(v,result):
             score(i,-10000000,"simon_no_head_recruitment")
         if source==TOMATO and c.action=="no" and tomato_targets(v)=={HEAD}:
             score(i,10000000,"simon_decline_head_recruitment")
+        if v.effect_code==TOMATO and c.target_zone==1 and not c.opposing_target and c.card:
+            score(i,deck_rank(c.card,v,TOMATO,item.score),"simon_recruiter_target")
         if not live:
             continue
+        if v.effect_code in SEARCHERS and c.target_zone==1 and not c.opposing_target and c.card:
+            score(i,deck_rank(c.card,v,v.effect_code,item.score),"simon_search_piece")
+        if v.effect_code==BACKUP and c.target_zone==16 and not c.opposing_target and code in EXODIA-{HEAD}:
+            score(i,max(item.score,100000),"simon_recover_piece")
         if code in EXODIA and c.action in ("normal_summon","set_monster","summon_attack","summon_defense"):
             if not emergency or c.action in ("normal_summon","summon_attack"):
                 score(i,-10000000,"simon_preserve_piece")
