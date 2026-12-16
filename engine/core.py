@@ -316,6 +316,21 @@ class Duel:
                 return unpack_from("<I", result, 6)[0]
         return None
 
+    def card_level(self, player, location, slot):
+        query_level=0x10
+        result=self.card_query(player,location,slot,query_level)
+        offset=0
+        while offset+6<=len(result):
+            size,flag=unpack_from("<HI",result,offset)
+            end=offset+2+size
+            if size<4 or end>len(result):
+                break
+            if flag==query_level and size==8:
+                level,=unpack_from("<I",result,offset+6)
+                return level if 1<=level<=12 else None
+            offset=end
+        return None
+
     def monster_stats(self, player, slot):
         result = self.card_query(player, LOCATION_MZONE, slot, QUERY_ATTACK | QUERY_DEFENSE)
         if not result:
