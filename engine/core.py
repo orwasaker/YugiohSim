@@ -149,6 +149,8 @@ def generic_early_equip_script(data):
     if not re.fullmatch(attack + b"(?:" + defense + b")end", tail) and not re.fullmatch(attack + clone + b"end", tail):
         return data
     replacement = b"SetValue(function(e,c) if YugiohSimEarlyEquipBonus then return YugiohSimEarlyEquipBonus(e,c," + race.group(1) + b") end return 300 end)"
+    target_filter = b"function(c,e,tp) if YugiohSimEarlyEquipFilter then return YugiohSimEarlyEquipFilter(c,e,tp," + race.group(1) + b") end return c:IsRace(" + race.group(1) + b") end"
+    data = re.sub(rb"aux\.FilterBoolFunction\(Card\.IsRace,\s*" + race.group(1) + rb"\)", lambda _: target_filter, data, count=1)
     return data.replace(b"SetValue(300)", replacement)
 
 
