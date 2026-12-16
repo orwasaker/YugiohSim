@@ -336,9 +336,12 @@ local function add_special_rule(c,rule)
         return aux.SelectUnselectGroup(special_pool(sc,0,rule),e,0,n,n,special_check(rule),0)
     end)
     proc:SetTarget(function(e,tp,eg,ep,ev,re,r,rp,sc)
+        -- The native procedure callback can supply numeric summon metadata
+        -- in the trailing arguments. The effect handler is the summon card.
+        local summon_card=e:GetHandler()
         local n=special_count(rule)
         local check=special_check(rule)
-        local g=aux.SelectUnselectGroup(special_pool(sc,tp,rule),e,tp,n,n,check,1,tp,HINTMSG_RELEASE,check,nil,true)
+        local g=aux.SelectUnselectGroup(special_pool(summon_card,tp,rule),e,tp,n,n,check,1,tp,HINTMSG_RELEASE,check,nil,true)
         if #g~=n or not check(g,e,tp) then return false end
         g:KeepAlive()
         e:SetLabelObject(g)
