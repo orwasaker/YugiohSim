@@ -42,6 +42,53 @@ wrap_predicate("IsSetCard", function(c)
 end)
 
 
+-- Retain the relaxed eligibility of a completed equip relationship when
+-- Generic Mode is disabled. Never grant this exception to a new target.
+local retained_equips={}
+local function remember_equips()
+    for c in Duel.GetMatchingGroup(function(tc)
+        return tc:GetEquipTarget()~=nil
+    end,0,LOCATION_ONFIELD,0,nil):Iter() do
+        local target=c:GetEquipTarget()
+        retained_equips[c]={target=target,equip_id=c:GetFieldID(),target_id=target:GetFieldID()}
+    end
+end
+local function retained_equip(c,target)
+    local link=retained_equips[c]
+    return link and target and link.target==target and c:GetEquipTarget()==target
+        and c:GetFieldID()==link.equip_id and target:GetFieldID()==link.target_id
+end
+local original_register_effect=Card.RegisterEffect
+Card.RegisterEffect=function(c,e,...)
+    if e:GetCode()==EFFECT_EQUIP_LIMIT then
+        local value=e:GetValue()
+        if type(value)=="function" then
+            e:SetValue(function(effect,target,...)
+                if generic_enabled or not retained_equip(effect:GetHandler(),target) then
+                    return value(effect,target,...)
+                end
+                -- Re-run the original limit with only the Generic predicates
+                -- relaxed. Other conditions (face-up, etc.) still apply.
+                generic_enabled=true
+                local ok,result=pcall(value,effect,target,...)
+                generic_enabled=false
+                if not ok then error(result) end
+                return result
+            end)
+        end
+    end
+    return original_register_effect(c,e,...)
+end
+local equip_cleanup=Effect.GlobalEffect()
+equip_cleanup:SetType(EFFECT_TYPE_FIELD|EFFECT_TYPE_CONTINUOUS)
+equip_cleanup:SetCode(EVENT_ADJUST)
+equip_cleanup:SetOperation(function()
+    for c,link in pairs(retained_equips) do
+        if not retained_equip(c,link.target) then retained_equips[c]=nil end
+    end
+end)
+Duel.RegisterEffect(equip_cleanup,0)
+
 -- Named material checks are made through IsSummonCode by the shared Fusion
 -- procedures. Scope substitution to actual Fusion material checks, not
 -- listed-material searches (sumtype=0), other summon types, or other players.
@@ -180,6 +227,7 @@ refresh:SetCondition(function() return Duel.GetTurnPlayer()==0 end)
 refresh:SetOperation(function()
     refresh_summon_limit()
     grave_enabled = requested.grave_tribute
+    if generic_enabled and not requested.generic then remember_equips() end
     generic_enabled = requested.generic
     stat_fusion = requested.stat_fusion
 end)

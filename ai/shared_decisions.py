@@ -1463,6 +1463,52 @@ def _keep_defensive_walls(v,result):
                               "keep_defensive_wall_without_2000_attacker")
 
 
+def _avoid_outmatched_tribute(v,result):
+    """Do not sacrifice a body simply to deploy another outmatched attacker."""
+    if v.opponent_turn:
+        return
+    threat=max((m.card.attack for m in v.opposing
+                if m.face_up and m.in_attack and m.card and not m.cannot_attack),default=0)
+    if not threat:
+        return
+    from ai.early_rules import tribute_groups
+    for i,item in enumerate(result):
+        c=item.choice
+        if c.action!="normal_summon" or not c.card or c.card.level<=4:
+            continue
+        if boosted(c.card,v).attack>=threat:
+            continue
+        # Preserve dedicated effect monsters and actual enemy-owned
+        # tribute opportunities; this rule targets wasteful normal bodies.
+        if not normal_monster(c.card,v):
+            continue
+        groups=tribute_groups(c.card,v)
+        if not groups or any(all(m.slot in v.stolen_slots for m in g) for g in groups):
+            continue
+        result[i]=_with_score(item,min(item.score,-10000),
+                              "avoid_outmatched_normal_tribute")
+
+
+def _reinforce_outmatched_board(v,result):
+    """Final fallback after deck-specific scoring and shared preferences."""
+    if v.opponent_turn or len(v.own)>=2 or not result:
+        return
+    threat=max((m.card.attack for m in v.opposing
+                if m.face_up and m.in_attack and m.card and not m.cannot_attack),default=0)
+    if not threat or any(m.card and (m.battle_protection or
+            (m.card.attack if m.in_attack else m.card.defense)>=threat)
+            for m in v.own):
+        return
+    if max(result,key=lambda x:x.score).choice.action!="end_phase":
+        return
+    sets=[(i,x) for i,x in enumerate(result) if x.choice.action=="set_monster"
+          and x.choice.card and x.choice.card.level<=4 and x.score>-1000]
+    if sets:
+        i,item=max(sets,key=lambda p:p[1].score)
+        passing=max(x.score for x in result if x.choice.action=="end_phase")
+        result[i]=_with_score(item,passing+1,"final_reinforce_defense")
+
+
 def _strict_high_attack_defense(v,result):
     """Do not expose a weaker monster merely to attack a small enemy."""
     threat=max((m.card.attack for m in v.opposing
@@ -1470,8 +1516,7 @@ def _strict_high_attack_defense(v,result):
     if threat<2800 or v.opponent_turn:
         return
     sets={x.choice.card.code: x for x in result
-          if x.choice.action=="set_monster" and x.choice.card
-          and x.score>-1000}
+          if x.choice.action=="set_monster" and x.choice.card}
     defense_available=any(x.choice.action=="summon_defense" for x in result)
     for i,item in enumerate(result):
         c=item.choice
@@ -1839,4 +1884,6 @@ def apply_shared_preferences(v,ranked,profile=None,plan_intents=None):
     apply_lp_support(v,result)
     _strict_high_attack_defense(v,result)
     _keep_defensive_walls(v,result)
+    _avoid_outmatched_tribute(v,result)
+    _reinforce_outmatched_board(v,result)
     return result
