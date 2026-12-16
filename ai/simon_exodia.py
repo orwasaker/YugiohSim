@@ -5,6 +5,7 @@ from ai.exodia import EXODIA
 HEAD=33396948
 BACKUP=36280194
 TOMATO=83011277
+TOMATO_IDS={83011277,83011278}
 SEARCHERS={26202165,78010363}
 PENGUIN=93920745
 JAR=83968380
@@ -35,7 +36,7 @@ def tomato_targets(v):
     attrs=dict(v.card_attributes)
     # DARK, <=1500 ATK, ordinary summonable monster; use native candidates
     # for the actual selection. Head and searchers have known eligibility.
-    known={HEAD,TOMATO,*SEARCHERS}
+    known={*EXODIA,*TOMATO_IDS,*SEARCHERS}
     from ai.early_rules import normal_monster
     return {code for code,n in v.own_deck_counts if n>0 and
             (code in known or (code in attrs and attrs[code]&0x20 and
@@ -45,12 +46,12 @@ def tomato_targets(v):
 def deck_rank(card,v,source,base):
     if not card:
         return base
-    if source==TOMATO:
-        if card.code==HEAD:
+    if source in TOMATO_IDS:
+        if card.code==HEAD or (v.exodia_possible and card.code in EXODIA):
             return -10000000
         if v.exodia_possible and card.code in SEARCHERS:
             return 20000+card.attack/100
-        if v.exodia_possible and card.code==TOMATO:
+        if v.exodia_possible and card.code in TOMATO_IDS:
             return 19000
     if v.exodia_possible and source in SEARCHERS and card.code in EXODIA:
         return 100000+int(card.code not in {h.code for h in v.hand})*1000
@@ -66,15 +67,20 @@ def apply(v,result):
     alternatives=any(x.choice.action in ("normal_summon","set_monster","summon_defense")
         and x.choice.card and x.choice.card.code not in EXODIA and x.score>-1000 for x in result)
     emergency=live and not alternatives and projected_incoming(v)>=v.life
+    limb_available=any(x.choice.action in ('set_monster','summon_defense')
+        and x.choice.card and x.choice.card.code in EXODIA-{HEAD} for x in result)
+    backup_available=BACKUP in v.own_backrow or any(h.code==BACKUP for h in v.hand) or dict(v.own_deck_counts).get(BACKUP,0)>0
     for i,item in enumerate(result):
         c=item.choice
         code=c.card.code if c.card else c.source_code
         source=c.source_code or code
-        if source==TOMATO and c.action in ("activate","chain","yes") and tomato_targets(v)=={HEAD}:
+        if c.action in ('yes','no') and v.effect_code in TOMATO_IDS:
+            source=v.effect_code
+        if source in TOMATO_IDS and c.action in ("activate","chain","yes") and (tomato_targets(v)=={HEAD} or (live and bool(tomato_targets(v)) and tomato_targets(v)<=EXODIA)):
             score(i,-10000000,"simon_no_head_recruitment")
-        if source==TOMATO and c.action=="no" and tomato_targets(v)=={HEAD}:
+        if source in TOMATO_IDS and c.action=="no" and (tomato_targets(v)=={HEAD} or (live and bool(tomato_targets(v)) and tomato_targets(v)<=EXODIA)):
             score(i,10000000,"simon_decline_head_recruitment")
-        if v.effect_code==TOMATO and c.target_zone==1 and not c.opposing_target and c.card:
+        if v.effect_code in TOMATO_IDS and c.target_zone==1 and not c.opposing_target and c.card:
             score(i,deck_rank(c.card,v,TOMATO,item.score),"simon_recruiter_target")
         if not live:
             continue
@@ -86,7 +92,10 @@ def apply(v,result):
             if not emergency or c.action in ("normal_summon","summon_attack"):
                 score(i,-10000000,"simon_preserve_piece")
             elif c.action in ("set_monster","summon_defense"):
-                score(i,max(item.score,100),"simon_emergency_blocker")
+                if code==HEAD and limb_available:
+                    score(i,-10000000,"simon_preserve_head_before_limb")
+                else:
+                    score(i,max(item.score,100)+(1000 if code!=HEAD and backup_available else 0),"simon_emergency_blocker")
         elif code in EXODIA and c.action in ("discard","tribute","select_toggle") and c.target_zone==2:
             score(i,-10000000,"simon_preserve_piece")
         elif c.action in ("activate","chain") and code in DRAW and item.score>-1000 and v.deck_count>1:
@@ -101,4 +110,21 @@ def apply(v,result):
             score(i,max(item.score,100000),"simon_return_field_piece")
         elif v.effect_code in REVIVE and code in SEARCHERS and c.target_zone==16 and not c.opposing_target and item.score>0:
             score(i,item.score+50,"simon_recycle_searcher")
+    # Shared scoring may have picked a piece as its preferred defensive
+    # placement. Re-evaluate the ordinary sets after excluding pieces.
+    if live and not v.opponent_turn and len(v.own)<2 and result:
+        threat=max((m.card.attack for m in v.opposing if m.face_up and
+                    m.in_attack and m.card and not m.cannot_attack),default=0)
+        wall=any(m.card and (m.battle_protection or
+                 (m.card.attack if m.in_attack else m.card.defense)>=threat)
+                 for m in v.own)
+        if threat>0 and not wall and max(result,key=lambda x:x.score).choice.action=="end_phase":
+            sets=[(i,x) for i,x in enumerate(result)
+                  if x.choice.action=="set_monster" and x.choice.card
+                  and x.choice.card.level<=4 and x.choice.card.code not in EXODIA
+                  and x.score>-1000]
+            if sets:
+                i,item=max(sets,key=lambda p:p[1].score)
+                passing=max(x.score for x in result if x.choice.action=="end_phase")
+                score(i,passing+1,"simon_reinforce_without_piece")
     return result
