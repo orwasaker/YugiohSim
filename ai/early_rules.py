@@ -79,7 +79,8 @@ def boosted(c, v):
         return c
     own, enemy = field_codes(v)
     delta = sum(field_delta(code, c, v) for code in own + enemy)
-    return replace(c, attack=max(0, c.attack + delta), defense=max(0, c.defense + delta))
+    wind = (own+enemy).count(45778932) if dict(v.card_attributes).get(c.code,0)&8 else 0
+    return replace(c, attack=max(0, c.attack + delta + 500*wind), defense=max(0, c.defense + delta - 400*wind))
 
 
 def simple_field_worthwhile(code, v):
