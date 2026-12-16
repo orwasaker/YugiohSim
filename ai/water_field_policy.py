@@ -45,12 +45,16 @@ def value(c,v):
         future=max((delta(h) for h in hand),default=0)
         if board<0 and not level_gain and not synergy:
             return -25
+        if code==UMI and (OCEAN in own or any(h.code==OCEAN for h in v.hand)):
+            return -10000
+        if code==OCEAN and UMI in own and board>=-200:
+            return 150
         if own and board<=0 and not level_gain:
             return -25
         if level_gain:
             return 160
         if board>0 or future>0 or synergy:
-            return 55+board/100+min(15,max(0,future)/100)+15*synergy
+            return (110 if code==OCEAN else 55)+board/100+min(15,max(0,future)/100)+15*synergy
         return -25
     if code==TORNADO:
         if not active&FIELDS or TORNADO in v.own_face_up_backrow:
@@ -66,10 +70,5 @@ def value(c,v):
     if code==INTERVENTION:
         if INTERVENTION in v.own_face_up_backrow:
             return -10000
-        types=dict(v.card_types)
-        own_flips=any(h.level>0 and types.get(h.code,0)&0x200000 for h in v.hand) or any(
-            n>0 and types.get(k,0)&0x200000 for k,n in v.own_deck_counts)
-        if own_flips or any(not m.in_attack for m in v.own):
-            return -25
-        return 25 if strength>=1800 and strength>threat and len(attackers)>=2 else -25
+        return 95
     return None
