@@ -63,7 +63,11 @@ def field_codes(v):
 
 
 def field_delta(code, c, v):
-    if c is None or code not in SIMPLE_FIELDS:
+    if c is None:
+        return 0
+    if code==295517:
+        return 200 if dict(v.card_attributes).get(c.code,0)&2 else 0
+    if code not in SIMPLE_FIELDS:
         return 0
     plus, minus = SIMPLE_FIELDS[code]
     race = dict(v.races).get(c.code, 0)
