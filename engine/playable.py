@@ -1784,7 +1784,7 @@ class PlayableDuel:
                 if source and source.card and source.card.code==42035044:
                     offers=[a for a in actions if a.target and a.target[:2]==(player,LOCATION_MZONE)
                             and a.target[2]!=source_slot and a.label in ("select_card","select_toggle")]
-                    if offers and any(a.label=="cancel_selection" for a in actions):
+                    if offers and any(a.label in ("cancel_selection","finish_selection") for a in actions):
                         def sacrifice(a):
                             m=self.state.monsters[player].get(a.target[2])
                             return (0 if (player,a.target[2]) in self.ai_stolen_slots else 1,
@@ -2271,7 +2271,7 @@ class PlayableDuel:
             # a turn. Keep the guard separate from mandatory-chain ordering.
             repeat_signature=None
             if self.is_ai(player) and kind in (IDLE,CHAIN,BATTLE) and any(x.choice.action in ("end_phase","battle_phase","main_phase_2","pass_chain") for x in ranked):
-                repeat_signature=(player,self.phase[0],bytes(body),view.life,view.opposing_life,view.deck_count,
+                repeat_signature=(self.state.turn,player,self.phase[0],bytes(body),view.life,view.opposing_life,view.deck_count,
                                   view.opposing_deck_count,tuple(c.code for c in view.hand),
                                   tuple((m.slot,m.card.code if m.card else 0,m.face_up,m.in_attack,
                                          m.card.attack if m.card else 0,m.card.defense if m.card else 0)
@@ -2290,6 +2290,10 @@ class PlayableDuel:
                 if self.ai_exodia_decks[player] and self.ai_policies[player]=="current":
                     from ai.simon_exodia import apply as apply_exodia
                     ranked = apply_exodia(view, ranked)
+            if repeat_signature is not None:
+                ranked=[replace(item,contributions={"repeated_attack_no_progress":-1000000000})
+                        if item.choice.action=="attack" and self.ai_optional_repeats[repeat_signature,actions[item.choice.index].response]>=2
+                        else item for item in ranked]
             tribute_priority = None
             destiny_clearance=False
             if self.is_ai(player) and self.pending_tribute and self.ai_profiles[player]=="kaiba_j":
@@ -2344,7 +2348,7 @@ class PlayableDuel:
                     if options:
                         _,materials,target=options[0]
                         self.ai_pronged_plans[key]=(materials,target.slot)
-                if repeat_signature is not None and best.action in ("activate","chain"):
+                if repeat_signature is not None and best.action in ("activate","chain","attack"):
                     self.ai_optional_repeats[repeat_signature,actions[best.index].response]+=1
                 if planning or (self.ai_policies[player] == "current" and profile in RULE_PILOTS and kind == IDLE):
                     intent=plan_intents.get(best.index,{})
