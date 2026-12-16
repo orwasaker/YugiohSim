@@ -690,7 +690,10 @@ def score_choices(view,choices,profile,planning=False,diagnostics=None,plan_inte
             # prefer using the old set, freeing a backrow slot.
             parts["use_previously_set_spell"]=.25
         if plan_intents is not None and outcome and outcome["intent"] and not blocked and (removal is None or removal>-10000):
-            plan_intents[c.index]=outcome["intent"]
+            plan_intents[c.index]=dict(outcome["intent"])
+            if c.action=="normal_summon" and c.card and c.card.level>4:
+                plan_intents[c.index]["cleared_threat_slots"]=outcome.get("cleared_threat_slots",())
+                plan_intents[c.index]["verified_lethal"]=bool(outcome["lethal"] and not outcome["uncertain"] and not outcome.get("resolution_boundary"))
         if parts:
             adjustments=capability_adjustments(c,view)
             if c.action=="battle_phase" and view.battle_removal_available and SWORDS in view.opposing_backrow and not view.attack_declarations_blocked and not view.opposing_battle_protected:
