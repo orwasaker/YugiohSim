@@ -279,6 +279,7 @@ class PlayableDuel:
         # self-play benchmarks unbiased. Use a separate deterministic RNG.
         if not self_play and opposing_deck == EXODIA_PROFILE and self.ai_policies[1] == "current":
             orders[1] = bias_exodia_order(orders[1], Random(seed ^ 0x45584F444941))
+        self.ai_exodia_decks = tuple(EXODIA.issubset(order) for order in orders)
         self.deck_orders = tuple(tuple(order) for order in orders)
         self.initial_extra_decks = tuple(tuple(order) for order in extra_decks)
         self.state = NormalMonsterState(cards)
@@ -1142,9 +1143,9 @@ class PlayableDuel:
         elif kind == MOVE:
             code, old_player, old_location, slot, previous, player, location, new_slot, pos, reason = move
             if code in EXODIA and old_player != player and old_location in (LOCATION_HAND,LOCATION_MZONE,LOCATION_DECK):
-                if self.ai_profiles[old_player] == EXODIA_PROFILE:
+                if self.ai_exodia_decks[old_player]:
                     self.ai_exodia_transferred[old_player].add(code)
-                if self.ai_profiles[player] == EXODIA_PROFILE and location in (LOCATION_HAND,LOCATION_DECK):
+                if self.ai_exodia_decks[player] and location in (LOCATION_HAND,LOCATION_DECK):
                     self.ai_exodia_transferred[player].discard(code)
             cyber_departure = self.resolving_code == 34124316 and old_location == LOCATION_DECK and location in (LOCATION_MZONE, LOCATION_HAND, LOCATION_GRAVE)
             if cyber_departure:
@@ -2047,16 +2048,15 @@ class PlayableDuel:
                 active_plan=(current_key is not None and current_key[0]==player and kind not in (CHAIN,IDLE,BATTLE))
                 pronged_plan=self.ai_pronged_plans.get(current_key,((),None)) if active_plan else ((),None)
                 pronged_selected=self.ai_pronged_commitments.get(current_key,(set(),set())) if active_plan else (set(),set())
-                # Set #4 has exactly one of each piece and no own recovery
-                # from field/GY/banishment to hand. No hidden hand/deck peek.
-                lost_pieces = {c.code for c in self.state.graves[player]} | self.ai_exodia_transferred[player]
-                lost_pieces.update(code for code,_ in self.banished[player])
-                lost_pieces.update(m.card.code for m in view.own if m.card and m.slot not in
-                    {slot for seat,slot in self.ai_stolen_slots | self.ai_equipped_control_slots if seat == player})
-                # A piece returned to hand is again obtainable.
-                lost_pieces.difference_update(c.code for c in view.hand)
+                from ai.simon_exodia import viable
+                lost_pieces = self.ai_exodia_transferred[player] | {code for code,_ in self.banished[player]}
+                exodia_live = self.ai_exodia_decks[player] and viable(
+                    self.ai_deck_counts[player], (c.code for c in view.hand),
+                    (c.code for c in self.state.graves[player]),
+                    (m.card.code for m in view.own if m.card),
+                    (code for code,_ in self.spells[player].values()), lost_pieces)
                 view = replace(view,
-                               exodia_possible=self.ai_profiles[player] == EXODIA_PROFILE and not bool(EXODIA & lost_pieces),
+                               exodia_possible=exodia_live,
                                reserved_removal_slots=tuple(sorted(slot for seat,slot in self.ai_removal_targets if seat == player)),
                                end_phase=self.phase[0]=="end",
                                pending_attack_lock_slots=tuple(sorted({slot for cid,targets in self.ai_lock_commitments.items()
@@ -2249,6 +2249,9 @@ class PlayableDuel:
                 # Apply after all pilot/predictive scores and continuation
                 # bonuses, but never alter the native candidate list.
                 ranked = apply_shared_preferences(view, ranked, profile=self.ai_profiles[player],plan_intents=plan_intents)
+                if self.ai_exodia_decks[player] and self.ai_policies[player]=="current":
+                    from ai.simon_exodia import apply as apply_exodia
+                    ranked = apply_exodia(view, ranked)
             tribute_priority = None
             destiny_clearance=False
             if self.is_ai(player) and self.pending_tribute and self.ai_profiles[player]=="kaiba_j":
@@ -2358,7 +2361,7 @@ class PlayableDuel:
             lo,hi=raw.selection_bounds
             if lo<=len(matched)<=hi:
                 slots=matched
-        if raw.label == "select_group" and (self.resolving_code or self.activating_code) in (83011278,95178994,26202165,78010363) and raw.targets and all(t[:2]==(player,LOCATION_DECK) for t in raw.targets):
+        if raw.label == "select_group" and (self.resolving_code or self.activating_code) in (83011277,83011278,95178994,26202165,78010363) and raw.targets and all(t[:2]==(player,LOCATION_DECK) for t in raw.targets):
             from ai.kaiba_blueeyes import recruiter_rank
             from ai.search_policy import search_rank
             source=self.resolving_code or self.activating_code
@@ -2366,7 +2369,12 @@ class PlayableDuel:
             candidates=[i for i,code in enumerate(raw.candidate_codes) if code in self.state.cards]
             if len(candidates)>=lo:
                 available=tuple(self.state.cards[raw.candidate_codes[i]] for i in candidates)
-                order=sorted(candidates,key=lambda i:recruiter_rank(self.state.cards[raw.candidate_codes[i]],view,source) if source in (83011278,95178994) else search_rank(self.state.cards[raw.candidate_codes[i]],view,self.ai_profiles[player],source,available),reverse=True)
+                from ai.simon_exodia import deck_rank
+                def rank_candidate(i):
+                    target=self.state.cards[raw.candidate_codes[i]]
+                    base=recruiter_rank(target,view,source) if source in (83011277,83011278,95178994) else search_rank(target,view,self.ai_profiles[player],source,available)
+                    return deck_rank(target,view,source,base) if self.ai_exodia_decks[player] else base
+                order=sorted(candidates,key=rank_candidate,reverse=True)
                 count=max(lo,min(hi,5-len(view.own))) if source==95178994 else max(lo,min(1,hi))
                 slots=tuple(order[:count])
         if raw.label == "select_group" and view.effect_code in (17375316,42829885) and raw.targets and all(t[:2]==(1-player,LOCATION_HAND) for t in raw.targets):
@@ -2452,6 +2460,18 @@ class PlayableDuel:
             # Prefer the copy in hand to a duplicate in our Deck.
             lo,hi=raw.selection_bounds
             slots=tuple(sorted(range(len(raw.targets)),key=lambda i:raw.targets[i][1]!=LOCATION_HAND)[:lo])
+        if raw.label=="select_group" and self.ai_exodia_decks[player] and view.exodia_possible and raw.selection_bounds is not None:
+            from ai.simon_exodia import BACKUP, HEAD, PENGUIN
+            lo,hi=raw.selection_bounds
+            if view.effect_code==BACKUP and all(t[:2]==(player,LOCATION_GRAVE) for t in raw.targets):
+                limbs=[i for i,code in enumerate(raw.candidate_codes) if code in EXODIA and code!=HEAD]
+                if limbs:
+                    slots=tuple((limbs+[i for i in range(len(raw.targets)) if i not in limbs])[:max(lo,min(hi,len(limbs)))])
+            elif view.effect_code==PENGUIN:
+                pieces=[i for i,t in enumerate(raw.targets) if t[:2]==(player,LOCATION_MZONE)
+                        and raw.candidate_codes[i] in EXODIA]
+                if pieces:
+                    slots=tuple((pieces+[i for i in range(len(raw.targets)) if i not in pieces and raw.targets[i][0]!=player])[:max(lo,min(hi,len(pieces)))])
         if raw.label == "discard_group":
             slots = best_discards(view, (target[2] for target in raw.targets), raw.selection_count)
         source=raw.code if raw.label == "select_option" or (raw.origin and raw.origin[0] == player) else 0
