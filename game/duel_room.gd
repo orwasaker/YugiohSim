@@ -3981,7 +3981,13 @@ func render_wc2004_deck_library() -> void:
 		wc2004_deck_library_open = false
 		render_menu())
 	spacer(footer)
+	var random_deck := button_item(footer, "Generate Random Deck", generate_trunk_deck.bind(false))
+	random_deck.tooltip_text = "Build from your Trunk and replace the previous Random Trunk Deck."
 	button_item(footer, "New Deck", request_deck_view.bind(""), true)
+
+
+func generate_trunk_deck(stay_editor: bool) -> void:
+	send({"command": "wc2004_random_deck", "wc2004_trunk": true, "stay_editor": stay_editor})
 
 
 func show_wc2004_prizes(cards: Array) -> void:
@@ -4143,6 +4149,7 @@ func render_deck_view(data: Dictionary) -> void:
 	fill_deck_popup(construction.deck_picker.get_popup(), editable_decks, 0, func(index):
 		construction.confirm_replacement(request_deck_view.bind(str(deck_options[index].id))))
 	construction.closed.connect(render_menu)
+	construction.random_deck_requested.connect(generate_trunk_deck.bind(true))
 	construction.import_requested.connect(show_ydke_import.bind(trunk_editor))
 	construction.save_requested.connect(func(deck_name, link):
 		send({"command": "import_ydke", "name": deck_name, "ydke": link, "wc2004_trunk": trunk_editor}))

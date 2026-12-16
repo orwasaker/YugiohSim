@@ -76,6 +76,33 @@ class RandomDeckTests(unittest.TestCase):
         self.assertEqual(ids[835], 4943)
         self.assertTrue(all(ID_MAP[str(cid)] for cid in ids))
 
+    def test_trunk_generator_uses_only_owned_copies_and_feasible_ratios(self):
+        copies = Counter(range(100, 119))
+        copies.update(range(200, 204))
+        copies.update(range(400, 411))
+        copies.update(range(500, 511))
+        copies[600] = 2
+        for seed in range(25):
+            main, extra, side, ratio = generate_sections(self.pool, Random(seed), copies=copies)
+            self.assertEqual(ratio, (23, 11, 11))
+            self.assertEqual(len(main), 45)
+            self.assertEqual(side, [])
+            self.assertLessEqual(Counter(main + extra), copies)
+
+    def test_trunk_generator_can_use_a_starter_trunk_without_traps(self):
+        copies = Counter(range(100, 145))
+        copies.update(range(400, 421))
+        main, extra, _, ratio = generate_sections(self.pool, Random(0), copies=copies)
+        counts = Counter(category(self.cards[code]) for code in main)
+        self.assertEqual(ratio, (counts["monster"], counts["spell"], 0))
+        self.assertGreaterEqual(counts["spell"], 11)
+        self.assertTrue(45 <= len(main) <= 50)
+        self.assertLessEqual(Counter(main + extra), copies)
+
+    def test_trunk_generator_reports_too_few_cards(self):
+        with self.assertRaisesRegex(ValueError, "your WC 2004 Trunk"):
+            generate_sections(self.pool, Random(0), copies={100: 1})
+
     def test_pool_excludes_non_wc_cards_and_deduplicates_artworks(self):
         canonical = Card(89631139, "Blue-Eyes White Dragon", 17, 8)
         alternate = Card(89631140, "Blue-Eyes White Dragon", 17, 8, 89631139)

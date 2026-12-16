@@ -5,6 +5,7 @@ signal import_requested
 signal save_requested(deck_name: String, link: String)
 signal overwrite_requested(deck_id: String, link: String, stay_editor: bool)
 signal page_requested(request: Dictionary)
+signal random_deck_requested
 
 const Inspector = preload("res://duel_inspector.gd")
 const Art = preload("res://duel_art.gd")
@@ -156,6 +157,15 @@ func add_catalogue_controls(style: Callable) -> void:
 	copy.text = "Save As Copy"
 	copy.pressed.connect(save_copy)
 	filter_dock.add_child(copy)
+	if trunk_editor:
+		var random_deck := Button.new()
+		style.call(random_deck)
+		random_deck.clip_text = false
+		random_deck.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		random_deck.text = "Generate Random Deck"
+		random_deck.tooltip_text = "Build from your Trunk and replace the previous Random Trunk Deck."
+		random_deck.pressed.connect(func(): confirm_replacement(random_deck_requested.emit))
+		filter_dock.add_child(random_deck)
 	update_catalogue_controls()
 	fit()
 

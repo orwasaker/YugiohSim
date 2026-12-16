@@ -127,10 +127,14 @@ def serve(stream, core, resources, token, test_seed):
                 elif command == "wc2004_random_deck" and duel is None:
                     try:
                         from engine.wc2004_random import generate_deck
-                        key = generate_deck(resources)
+                        trunk_only = request.get("wc2004_trunk") is True
+                        copies = wc2004.trunk_copies(resources) if trunk_only else None
+                        key = generate_deck(resources, copies=copies)
                         load_library(resources)
                         owned_codes = None
                         response = menu_message(resources, imported_id=key)
+                        if trunk_only and request.get("stay_editor") is True:
+                            response["editor"] = deck_view(resources, key)
                     except (ValueError, OSError) as error:
                         response = {"type": "random_deck_error", "message": str(error)}
                 elif command == "save_deck" and duel is None:

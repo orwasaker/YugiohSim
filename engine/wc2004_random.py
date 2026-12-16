@@ -4,6 +4,7 @@ The catalogue contains all 1,138 numbered entries, including the two
 alternate artworks. The passcode map uses the installed EDOPro database
 to supply card types, levels and native script support.
 """
+from collections import Counter
 from functools import lru_cache
 import json
 from pathlib import Path
@@ -15,6 +16,8 @@ from .ydke_decks import EXTRA_TYPES, validate_deck
 
 DECK_ID = "ydke_wc2004_random"
 DECK_FILE = DECK_ROOT / "WC 2004" / "Random Deck.json"
+TRUNK_DECK_ID = "wc2004_random"
+TRUNK_DECK_FILE = DECK_ROOT / "WC 2004" / "Trunk Decks" / "Random Trunk Deck.json"
 ID_MAP = json.loads(Path(__file__).with_name("wc2004_id_map.json").read_text(encoding="utf-8"))
 CATALOG = Path(__file__).with_name("wc2004_card_pool.json")
 
@@ -66,48 +69,84 @@ def resolve_pool(ids, resources):
 def installed_pool(resources):
     return resolve_pool(load_catalog(), resources)
 
-def draw_capped(rng, cards, count):
-    # Three physical copies of each card identity, sampled without
-    # replacement. Most random decks naturally contain few duplicates.
-    population = [c.code for c in cards for _ in range(3)]
-    if count > len(population):
-        raise ValueError("Not enough supported WC 2004 cards in a deck category.")
-    return rng.sample(population, count)
 
-def generate_sections(pool, rng=None):
+def section_ratios(total):
+    for monsters in range(23, 29):
+        for spells in range(11, 16):
+            traps = total - monsters - spells
+            if 7 <= traps <= 12:
+                yield monsters, spells, traps
+
+
+def generate_sections(pool, rng=None, *, copies=None):
     rng = rng if rng is not None else SystemRandom()
-    total = rng.randint(45, 50)
-    # Randomize the ratio, not just the individual cards. Enforce all
-    # category bounds simultaneously rather than truncating a draw.
-    options = [(m, s, total-m-s) for m in range(23, 29) for s in range(11, 16)
-               if 7 <= total-m-s <= 12]
-    m, s, t = rng.choice(options)
-    monsters = [c for c in pool if category(c) == "monster" and not c.type & EXTRA_TYPES]
-    low = [c for c in monsters if 1 <= (c.level & 0xff) <= 4 and not c.type & 0x80]
-    high = [c for c in monsters if c not in low]
-    spells = [c for c in pool if category(c) == "spell"]
-    traps = [c for c in pool if category(c) == "trap"]
-    extra = [c for c in pool if c.type & EXTRA_TYPES]
-    # Keep a playable opening-hand foundation while allowing all
-    # higher-level, Ritual and other special monsters into the pool.
-    low_count = rng.randint(max(16, m-8), m-4)
-    main = (draw_capped(rng, low, low_count) + draw_capped(rng, high, m-low_count)
-            + draw_capped(rng, spells, s) + draw_capped(rng, traps, t))
+    stock = {group: [] for group in ("low", "high", "spell", "trap", "extra")}
+    for card in pool:
+        group = category(card)
+        if card.type & EXTRA_TYPES:
+            group = "extra"
+        elif group == "monster":
+            group = "low" if 1 <= (card.level & 0xff) <= 4 and not card.type & 0x80 else "high"
+        if group:
+            count = 3 if copies is None else min(3, copies.get(card.code, 0))
+            stock[group].extend([card.code] * count)
+    low, high, spells, traps, extra = stock.values()
+
+    # Choose only ratios that fit the available cards, while keeping the
+    # original size ranges and minimum number of low-level monsters.
+    options = {}
+    for total in range(45, 51):
+        recipes = []
+        for m, s, t in section_ratios(total):
+            low_min = max(16, m - 8, m - len(high))
+            low_max = min(m - 4, len(low))
+            if low_min <= low_max and s <= len(spells) and t <= len(traps):
+                recipes.append((m, s, t, low_min, low_max))
+        if recipes:
+            options[total] = recipes
+    if options:
+        m, s, t, low_min, low_max = rng.choice(options[rng.choice(tuple(options))])
+        low_count = rng.randint(low_min, low_max)
+        main = (rng.sample(low, low_count) + rng.sample(high, m - low_count)
+                + rng.sample(spells, s) + rng.sample(traps, t))
+    elif copies is not None and len(low) + len(high) + len(spells) + len(traps) >= 45:
+        main_stock = low + high + spells + traps
+        total = rng.randint(45, min(50, len(main_stock)))
+        m, s, t = rng.choice(tuple(section_ratios(total)))
+        low_count = rng.randint(max(16, m - 8), m - 4)
+        main = [code for cards, count in zip((low, high, spells, traps), (low_count, m - low_count, s, t))
+                for code in rng.sample(cards, min(count, len(cards)))]
+        remaining = list((Counter(main_stock) - Counter(main)).elements())
+        main += rng.sample(remaining, total - len(main))
+        categories = {card.code: category(card) for card in pool}
+        main_counts = Counter(categories[code] for code in main)
+        m, s, t = (main_counts[group] for group in ("monster", "spell", "trap"))
+    else:
+        source = "your WC 2004 Trunk" if copies is not None else "the WC 2004 card pool"
+        raise ValueError(f"There are not enough playable cards in {source} to generate a 45–50 card deck.")
     rng.shuffle(main)
-    extra_cards = draw_capped(rng, extra, rng.randint(0, min(15, 3*len(extra))))
+    extra_cards = rng.sample(extra, rng.randint(0, min(15, len(extra))))
     return main, extra_cards, [], (m, s, t)
 
-def generate_deck(resources):
-    pool, missing = installed_pool(resources)
-    main, extra, side, (m, s, t) = generate_sections(pool)
+def generate_deck(resources, *, copies=None):
+    trunk_only = copies is not None
+    if trunk_only:
+        pool = tuple(resources.cards[code] for code in sorted(copies))
+        missing = ()
+    else:
+        pool, missing = installed_pool(resources)
+    main, extra, side, (m, s, t) = generate_sections(pool, copies=copies)
     validate_deck([main, extra, side], resources)
-    description = f"Random WC 2004 · {m} Monsters / {s} Spells / {t} Traps"
+    key, path = (TRUNK_DECK_ID, TRUNK_DECK_FILE) if trunk_only else (DECK_ID, DECK_FILE)
+    source = "Random WC 2004 Trunk" if trunk_only else "Random WC 2004"
+    description = f"{source} · {m} Monsters / {s} Spells / {t} Traps"
     if missing:
         description += f" · {len(missing)} unavailable card identities skipped"
-    entry = {"id": DECK_ID, "kind": "imported", "name": "WC 2004 · Random Deck",
+    entry = {"id": key, "kind": "wc2004" if trunk_only else "imported",
+             "name": "WC 2004 · Random Trunk Deck" if trunk_only else "WC 2004 · Random Deck",
              "description": description, "main": main, "extra": extra, "side": side}
     try:
-        save_entry(DECK_FILE, entry)
+        save_entry(path, entry)
     except OSError as error:
         raise ValueError(f"Unable to save the generated deck: {error}") from error
-    return DECK_ID
+    return key
