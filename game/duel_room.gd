@@ -3990,6 +3990,8 @@ func add_menu_deck_selectors(section: VBoxContainer, seat: int) -> void:
 
 	var summary := label_item(section, "", 16, IVORY)
 	summary.custom_minimum_size = Vector2(285, 47)
+	# Give the label its minimum width before it measures wrapped text on a rebuild.
+	summary.size.x = summary.custom_minimum_size.x
 	summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	var count_label := label_item(section, "", 14, MUTED)
 	var show_deck := func(deck_index: int):
