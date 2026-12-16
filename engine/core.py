@@ -3,6 +3,7 @@
 import ctypes as C
 import hashlib
 import os
+import re
 import sys
 from struct import iter_unpack, unpack_from
 
@@ -129,6 +130,28 @@ class Core:
         return function
 
 
+def generic_early_equip_script(data):
+    """Recognize the simple race-only +300 ATK/DEF Equip Spell template."""
+    race = re.search(rb"aux\.AddEquipProcedure\(c,\s*nil,\s*aux\.FilterBoolFunction\(Card\.IsRace,\s*(RACE_[A-Z_]+)\)\s*\)", data)
+    if not race or b"EFFECT_UPDATE_ATTACK" not in data or b"EFFECT_UPDATE_DEFENSE" not in data:
+        return data
+    # Match the complete simple stat effect definitions, including the cloned
+    # DEF effect variant. Leave other equip cards and mixed bonuses untouched.
+    body = re.sub(rb"--[^\r\n]*", b"", data)
+    body = re.sub(rb"\s+", b"", body)
+    prefix = b"locals,id=GetID()functions.initial_effect(c)" + re.sub(rb"\s+", b"", race.group())
+    if not body.startswith(prefix):
+        return data
+    tail = body[len(prefix):]
+    attack = rb"local(e\d+)=Effect\.CreateEffect\(c\)\1:SetType\(EFFECT_TYPE_EQUIP\)\1:SetCode\(EFFECT_UPDATE_ATTACK\)\1:SetValue\(300\)c:RegisterEffect\(\1\)"
+    defense = rb"local(e\d+)=Effect\.CreateEffect\(c\)\2:SetType\(EFFECT_TYPE_EQUIP\)\2:SetCode\(EFFECT_UPDATE_DEFENSE\)\2:SetValue\(300\)c:RegisterEffect\(\2\)"
+    clone = rb"local(e\d+)=\1:Clone\(\)\2:SetCode\(EFFECT_UPDATE_DEFENSE\)c:RegisterEffect\(\2\)"
+    if not re.fullmatch(attack + b"(?:" + defense + b")end", tail) and not re.fullmatch(attack + clone + b"end", tail):
+        return data
+    replacement = b"SetValue(function(e,c) if YugiohSimEarlyEquipBonus then return YugiohSimEarlyEquipBonus(e,c," + race.group(1) + b") end return 300 end)"
+    return data.replace(b"SetValue(300)", replacement)
+
+
 class Duel:
     def __init__(self, core, resources, seed, *, classic_field_spells=True):
         self.core = core
@@ -202,6 +225,8 @@ class Duel:
                 if not is_card_script(name) and name != "c0.lua":
                     self.errors.append(f"Missing Lua helper {name}")
                 return 0
+            if is_card_script(name):
+                data = generic_early_equip_script(data)
             result = self.core.load_script(handle, data, len(data), raw_name)
             if result:
                 self.loaded_scripts.add(name)
