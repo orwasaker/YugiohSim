@@ -1437,6 +1437,41 @@ def _avoid_topdeck_equips(v,result):
             result[i]=_with_score(item,min(item.score,max(scores)-.01),"prefer_equip_without_draw_lock")
 
 
+def _strict_high_attack_defense(v,result):
+    """Do not expose a weaker monster merely to attack a small enemy."""
+    threat=max((m.card.attack for m in v.opposing
+                if m.face_up and m.card),default=0)
+    if threat<2800 or v.opponent_turn:
+        return
+    sets={x.choice.card.code: x for x in result
+          if x.choice.action=="set_monster" and x.choice.card
+          and x.score>-1000}
+    defense_available=any(x.choice.action=="summon_defense" for x in result)
+    for i,item in enumerate(result):
+        c=item.choice
+        if not c.card or c.card.attack>=threat:
+            continue
+        if c.action=="normal_summon" and c.card.code in sets:
+            result[i]=_with_score(item,min(item.score,-10000000),
+                                  "strict_2800_defense")
+        elif c.action=="reposition" and any(m.slot==c.slot and not m.in_attack for m in v.own):
+            result[i]=_with_score(item,min(item.score,-10000000),
+                                  "strict_2800_defense")
+        elif c.action=="summon_attack" and defense_available:
+            result[i]=_with_score(item,min(item.score,-10000000),
+                                  "strict_2800_defense")
+    # Keep a legal low-level defensive placement preferable to passing
+    # when the existing board still needs bodies.
+    if len(v.own)<2 and result and max(result,key=lambda x:x.score).choice.action=="end_phase":
+        candidates=[(i,x) for i,x in enumerate(result)
+                    if x.choice.action=="set_monster" and x.choice.card
+                    and x.choice.card.level<=4 and x.score>-1000]
+        if candidates:
+            i,item=max(candidates,key=lambda pair:pair[1].score)
+            passing=max(x.score for x in result if x.choice.action=="end_phase")
+            result[i]=_with_score(item,passing+1,"strict_2800_defensive_set")
+
+
 def apply_shared_preferences(v,ranked,profile=None,plan_intents=None):
     result=list(ranked)
     _save_raigeki(v,result)
@@ -1776,4 +1811,5 @@ def apply_shared_preferences(v,ranked,profile=None,plan_intents=None):
     _enforce_equip_context(v,result,plan_intents)
     from ai.lp_support import apply_lp_support
     apply_lp_support(v,result)
+    _strict_high_attack_defense(v,result)
     return result
