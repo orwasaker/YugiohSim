@@ -20,6 +20,21 @@ local function wrap_predicate(name, eligible)
         return original(c, mask, ...)
     end
 end
+-- Early race-specific equips use the real race for their bonus, rather
+-- than the relaxed eligibility predicate used by Generic Mode.
+local real_is_race = Card.IsRace
+function YugiohSimEarlyEquipFilter(c,e,tp,race)
+    if generic_enabled and tp==0 then return c:IsType(TYPE_MONSTER) end
+    return real_is_race(c,race)
+end
+function YugiohSimEarlyEquipBonus(e,c,race)
+    if generic_enabled and e:GetHandler():IsControler(0) then
+        local target=e:GetHandler():GetEquipTarget()
+        if target and real_is_race(target,race) then return 600 end
+    end
+    return 300
+end
+
 wrap_predicate("IsRace", generic_monster)
 wrap_predicate("IsAttribute", generic_monster)
 wrap_predicate("IsSetCard", function(c)
