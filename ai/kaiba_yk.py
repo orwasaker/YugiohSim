@@ -125,6 +125,13 @@ def prefer_opening_defensive_sets(v,result):
         c=item.choice
         if c.action!="normal_summon" or not defensive(c.card):
             continue
+        if c.card.code==76812113 and len(v.own)<=3:
+            from ai.floodgates import from_view
+            restrictions=from_view(v)
+            egotist=any(h.code==90219263 for h in (*v.hand,*v.ready_set_spells))
+            sisters=any(h.code==12206212 for h in v.hand) or dict(v.own_deck_counts).get(12206212,0)>0
+            if egotist and sisters and not (restrictions.spell_negated or restrictions.spell_prohibited or restrictions.spell_delayed):
+                continue
         j=sets.get(_code(c))
         if j is not None and result[j].score>-10000000 and item.score>result[j].score:
             result[j]=ScoredChoice(result[j].choice,{"opening_defensive_set":item.score})
