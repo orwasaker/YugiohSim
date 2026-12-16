@@ -2184,6 +2184,18 @@ class PlayableDuel:
                                opposing_normal_summon_slot=(self.last_normal_summon[1] if self.last_normal_summon is not None
                                    and self.last_normal_summon[0] != player else None))
                 choices = tuple(self.yugi_choice(choice, actions[choice.index], player, view) for choice in choices)
+                if kind==SELECT_OPTION and (self.resolving_code or self.activating_code)==86198326:
+                    # The script requests ATK (option zero) or DEF (option one)
+                    # after selecting the equipped Machine.
+                    targets=[slot for seat,zone,slot in self.confirmed_targets if seat==player and zone==LOCATION_MZONE]
+                    target=next((m for m in view.own if m.slot in targets),None)
+                    if target is None:
+                        target=next((m for m in view.own if any(not enemy and not victim_enemy and slot==m.slot and code==86198326 for enemy,victim_enemy,slot,code in view.equip_links)),None)
+                    option=1 if target and not target.in_attack else 0
+                    wanted=next((c for c in choices if actions[c.index].code==(86198326<<20)+option),None)
+                    if wanted is not None:
+                        self.respond(player,wanted,actions[wanted.index])
+                        continue
                 profile = self.ai_profiles[player]
                 planning = kind == IDLE and profile not in RULE_PILOTS and (profile in YUGI_DECKS or profile in KAIBA_DECKS or profile in IMPORTED or profile.startswith("ydke_"))
                 predictions = {} if self.detailed_ai_logs else None
@@ -2482,6 +2494,12 @@ class PlayableDuel:
                         and raw.candidate_codes[i] in EXODIA]
                 if pieces:
                     slots=tuple((pieces+[i for i in range(len(raw.targets)) if i not in pieces and raw.targets[i][0]!=player])[:max(lo,min(hi,len(pieces)))])
+        if raw.label=="select_group" and view.effect_code==90219263 and raw.targets and raw.selection_bounds:
+            lo,hi=raw.selection_bounds
+            candidates=[i for i,t in enumerate(raw.targets) if t[0]==player and raw.candidate_codes[i] in (76812113,12206212)]
+            if len(candidates)>=lo:
+                order=sorted(candidates,key=lambda i:(raw.candidate_codes[i]==12206212,raw.targets[i][1]==LOCATION_DECK),reverse=True)
+                slots=tuple(order[:lo])
         if raw.label == "discard_group":
             slots = best_discards(view, (target[2] for target in raw.targets), raw.selection_count)
         source=raw.code if raw.label == "select_option" or (raw.origin and raw.origin[0] == player) else 0
