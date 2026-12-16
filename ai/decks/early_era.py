@@ -711,14 +711,32 @@ def score_choices(view,choices,profile,planning=False,diagnostics=None,plan_inte
                                   "prepare_superior_battle":priority-item.score})
             updated.append(item)
         result=updated
-    # If passing would expose an empty field, prefer the best legal set
-    # even when every available defense is scored poorly. Do not override
-    # a stronger proactive action or mandatory response.
-    if not view.own and view.opposing and strongest_attack(view.opposing)>0:
-        sets=[item for item in result if item.choice.action=="set_monster"]
+    # When passing leaves an outmatched board, develop a disposable defender
+    # rather than hoarding weak monsters. A second body can protect LP or
+    # survive as tribute material. Never displace a better active play.
+    threat=strongest_attack(view.opposing)
+    own_power=strongest_attack(view.own)
+    reliable_wall=any(m.card and (m.battle_protection or
+                      (not m.in_attack and m.card.defense>=threat))
+                      for m in view.own)
+    attackers=sum(1 for m in view.opposing if m.card and m.in_attack
+                  and not m.cannot_attack and m.card.attack>0)
+    tribute_need=max((2 if c.level>=7 else 1 for c in view.hand
+                      if c.level>4 and dict(view.card_types).get(c.code,0)&1
+                      and not dict(view.card_types).get(c.code,0)&(0x80|0x40|0x2000|0x800000|0x4000000)),
+                     default=0)
+    desired=min(3,max(2,attackers+1,tribute_need+1))
+    needs_defender=(not view.own or
+                    (own_power<threat and not reliable_wall and len(view.own)<desired))
+    if threat>0 and needs_defender:
+        sets=[item for item in result if item.choice.action=="set_monster"
+              and item.choice.card and item.choice.card.level<=4
+              and not any(value<=-1000 for value in item.contributions.values())]
         if sets and result and max(result,key=lambda item:item.score).choice.action=="end_phase":
             best_set=max(sets,key=lambda item:item.score)
-            result=[ScoredChoice(item.choice,{**item.contributions,"last_defender":1-item.score})
+            pass_score=max(item.score for item in result if item.choice.action=="end_phase")
+            result=[ScoredChoice(item.choice,{**item.contributions,
+                       "last_defender" if not view.own else "reinforce_defense":pass_score+1-item.score})
                     if item==best_set else item for item in result]
     if not result:result=[ScoredChoice(c,{"legal_fallback":-100}) for c in choices if c.action not in ("unselect_toggle","untribute")] or [ScoredChoice(c,{"legal_fallback":-100}) for c in choices]
     from ai.ritual_policy import apply_ritual_preferences
