@@ -90,6 +90,8 @@ var context_index := -1
 var sort_menu: Control
 var sort_motion: Tween
 var sort_closing := false
+var sort_dragging := false
+var sort_drag_offset := Vector2.ZERO
 
 func setup(data: Dictionary, graphics: Art, cover: Texture2D, lookup: Callable) -> void:
 	deck = data.duplicate(true)
@@ -730,6 +732,11 @@ func open_deck_sort() -> void:
 	sort_menu.name = "DeckSortMenu"
 	sort_menu.z_index = 4
 	sort_menu.mouse_filter = MOUSE_FILTER_STOP
+	sort_menu.gui_input.connect(func(event: InputEvent):
+		if not sort_closing and event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+			var pointer: Vector2 = sort_menu.get_global_transform_with_canvas() * event.position
+			sort_drag_offset = stage_point(pointer) - sort_menu.position
+			sort_dragging = true)
 	sort_menu.pivot_offset = SORT_WINDOW.size * 0.5
 	sort_menu.scale = Vector2.ONE * 1.10
 	sort_menu.modulate.a = 0.0
@@ -759,6 +766,7 @@ func close_deck_sort(key := "") -> void:
 	if sort_closing:
 		return
 	sort_closing = true
+	sort_dragging = false
 	sort_motion.kill()
 	sort_motion = create_tween().set_parallel()
 	sort_motion.tween_property(sort_menu, "scale", Vector2.ONE * 0.91, SORT_DURATION)
@@ -871,6 +879,16 @@ func stage_point(viewport_point: Vector2) -> Vector2:
 
 func _input(event: InputEvent) -> void:
 	if is_instance_valid(sort_menu):
+		if sort_dragging:
+			if event is InputEventMouseMotion:
+				var destination := stage_point(event.position) - sort_drag_offset
+				sort_menu.position = destination.clamp(Vector2.ZERO, BASE - sort_menu.size)
+				get_viewport().set_input_as_handled()
+				return
+			if event is InputEventMouseButton and not event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+				sort_dragging = false
+				get_viewport().set_input_as_handled()
+				return
 		var escape: bool = event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE
 		var outside_click: bool = event is InputEventMouseButton and event.pressed and (
 			event.button_index == MOUSE_BUTTON_RIGHT or (event.button_index == MOUSE_BUTTON_LEFT
