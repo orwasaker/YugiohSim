@@ -10,7 +10,7 @@ import sqlite3
 
 from engine import wc2004
 from engine.core import Core
-from engine.playable import PlayableDuel, deck_menu, deck_view, construction_card, construction_owned_codes, HOUSE_RULES
+from engine.playable import PlayableDuel, deck_contents, deck_menu, deck_view, construction_card, construction_owned_codes, HOUSE_RULES
 from engine.ydke_decks import load_library, import_deck, overwrite_deck
 from engine.resources import ANIME_MANGA_FLAG, DEFAULT_INSTALL, UPDATE_PATH, Resources
 
@@ -36,9 +36,12 @@ def read(stream):
     return request
 
 
-def menu_message(**fields):
+def menu_message(resources, **fields):
     decks = deck_menu()
-    return {"type": "menu", "decks": decks, "wc2004": wc2004.catalog(decks), **fields}
+    def player_cards(key):
+        _, main, extra = deck_contents(resources, key)
+        return (*main, *extra)
+    return {"type": "menu", "decks": decks, **wc2004.catalog(decks, resources, player_cards), **fields}
 
 
 def serve(stream, core, resources, token, test_seed):
@@ -46,12 +49,13 @@ def serve(stream, core, resources, token, test_seed):
     if not first or first.get("command") != "hello" or first.get("token") != token:
         return
     load_library(resources)
-    write(stream, menu_message())
+    write(stream, menu_message(resources))
     duel = None
     previous_decks = None
     previous_classic_field_spells = True
     previous_house_rules = {}
     wc2004_duelist = None
+    wc2004_challenge = None
     result_recorded = False
     catalog_orders = {}
     owned_codes = None
@@ -61,19 +65,20 @@ def serve(stream, core, resources, token, test_seed):
             command = request.get("command")
             try:
                 if command in ("start", "rematch"):
-                    if command == "rematch":
-                        decks = previous_decks
-                        duelist = wc2004_duelist
-                    else:
-                        duelist = request.get("wc2004_duelist")
-                        opponent = request.get("opponent")
-                        if duelist is not None:
-                            if not isinstance(duelist, str) or duelist not in wc2004.ROSTER:
-                                raise ValueError("Unknown WC 2004 duelist.")
-                            opponent = wc2004.ROSTER[duelist]["deck"]
-                        decks = request.get("deck"), opponent
+                    rematch = command == "rematch"
+                    decks = previous_decks if rematch else (request.get("deck"), request.get("opponent"))
                     if not decks:
                         raise ValueError("Choose decks before starting the duel.")
+                    challenge = wc2004_challenge if rematch else request.get("wc2004_duelist")
+                    duelist = None
+                    if challenge is not None:
+                        try:
+                            _, main, extra = deck_contents(resources, decks[0])
+                            duelist = wc2004.choose_opponent(challenge, (*main, *extra), resources)
+                            decks = (decks[0], wc2004.ROSTER[duelist]["deck"])
+                        except ValueError as error:
+                            write(stream, {"type": "wc2004_error", "message": str(error)})
+                            continue
                     seed = secrets.randbits(64) if test_seed is None else test_seed + starts
                     classic_field_spells = request.get("classic_field_spells", previous_classic_field_spells if command == "rematch" else True)
                     if not isinstance(classic_field_spells, bool):
@@ -88,26 +93,33 @@ def serve(stream, core, resources, token, test_seed):
                         duel.close()
                     duel = fresh
                     previous_decks = decks
+                    wc2004_challenge = challenge
                     wc2004_duelist = duelist
                     result_recorded = False
                     previous_classic_field_spells = classic_field_spells
                     previous_house_rules = rules
                     starts += 1
                     response = duel.snapshot()
+                elif command == "wc2004_open_booster" and duel is None:
+                    try:
+                        cards = wc2004.open_booster(request.get("pack"), resources)
+                        response = menu_message(resources, wc2004_prizes=cards)
+                    except ValueError as error:
+                        response = {"type": "wc2004_error", "message": str(error)}
                 elif command == "wc2004_random_deck" and duel is None:
                     try:
                         from engine.wc2004_random import generate_deck
                         key = generate_deck(resources)
                         load_library(resources)
                         owned_codes = None
-                        response = menu_message(imported_id=key)
+                        response = menu_message(resources, imported_id=key)
                     except (ValueError, OSError) as error:
                         response = {"type": "random_deck_error", "message": str(error)}
                 elif command == "save_deck" and duel is None:
                     try:
                         key = overwrite_deck(request.get("id"), request.get("ydke"), resources)
                         owned_codes = None
-                        response = menu_message()
+                        response = menu_message(resources)
                         if request.get("stay_editor") is True:
                             response["editor"] = deck_view(resources, key)
                     except (ValueError, OSError) as error:
@@ -116,7 +128,7 @@ def serve(stream, core, resources, token, test_seed):
                     try:
                         key = import_deck(request.get('name'), request.get('ydke'), resources)
                         owned_codes = None
-                        response = menu_message(imported_id=key)
+                        response = menu_message(resources, imported_id=key)
                     except ValueError as error:
                         response = {'type': 'import_error', 'message': str(error)}
                 elif command == "construction_page" and duel is None:
@@ -180,7 +192,7 @@ def serve(stream, core, resources, token, test_seed):
                         duel = None
                     load_library(resources)
                     owned_codes = None
-                    response = menu_message()
+                    response = menu_message(resources)
                 elif duel and command == "outside_catalog":
                     response = duel.outside_catalog()
                 elif duel and command == "add_outside_card":

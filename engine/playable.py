@@ -191,8 +191,7 @@ def construction_card(resources, code):
     return details
 
 
-def deck_view(resources, key):
-    """Read-only deck contents, using the same artwork catalog as the duel."""
+def deck_contents(resources, key):
     if not isinstance(key, str):
         raise ValueError("Choose an available deck.")
     if key in IMPORTED:
@@ -209,6 +208,13 @@ def deck_view(resources, key):
         main, extra = sorted(mains[0]), extras[0]
     else:
         raise ValueError("Choose an available deck.")
+
+    return name, main, extra
+
+
+def deck_view(resources, key):
+    """Read-only deck contents, using the same artwork catalog as the duel."""
+    name, main, extra = deck_contents(resources, key)
 
     def section(codes):
         # Keep duplicate copies adjacent, with monsters, Spells and Traps grouped.

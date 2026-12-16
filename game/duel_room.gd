@@ -145,6 +145,9 @@ var overlay: Control
 var snapshot: Dictionary = {}
 var deck_options: Array = []
 var wc2004_roster: Array = []
+var wc2004_boosters: Array = []
+var wc2004_rewards := 0
+var wc2004_trunk_size := 0
 var wc2004_open := false
 var wc2004_opponent := ""
 var artwork_dialog: Window
@@ -898,6 +901,9 @@ func receive(message: Dictionary) -> void:
 				selected_deck_ids.append(str(deck_options[old_index].id) if old_index >= 0 and old_index < deck_options.size() else "")
 			deck_options = message.decks
 			wc2004_roster = message.get("wc2004", [])
+			wc2004_boosters = message.get("wc2004_boosters", [])
+			wc2004_rewards = int(message.get("wc2004_rewards", 0))
+			wc2004_trunk_size = int(message.get("wc2004_trunk_size", 0))
 			for seat_index in range(2):
 				deck_indices[seat_index] = clampi(deck_indices[seat_index], 0, maxi(0, deck_options.size()-1))
 				for item_index in range(deck_options.size()):
@@ -933,6 +939,8 @@ func receive(message: Dictionary) -> void:
 				render_deck_view(message.editor)
 			else:
 				render_menu()
+			if message.has("wc2004_prizes"):
+				show_wc2004_dialog("Cards added to your Trunk", "\n".join(message.wc2004_prizes))
 		"duel":
 			if not bool(message.get("in_damage_step", false)):
 				hidden_battle_caption = Vector3i(-1, -1, -1)
@@ -952,6 +960,8 @@ func receive(message: Dictionary) -> void:
 			show_effect_prompt()
 			if snapshot.prompt == null and snapshot.result == null:
 				schedule_duel_step()
+		"wc2004_error":
+			show_wc2004_dialog("WC 2004", str(message.message))
 		"import_error", "random_deck_error", "save_deck_error":
 			var alert := AcceptDialog.new()
 			alert.title = {"random_deck_error": "Random deck generation failed", "save_deck_error": "Deck save failed", "import_error": "Deck import failed"}.get(str(message.type), "Deck error")
@@ -3808,20 +3818,26 @@ func render_wc2004_menu() -> void:
 	var split := row(content, 16)
 	var roster_panel := panel(split, DEEP, BORDER, 8)
 	roster_panel.custom_minimum_size.x = 462
-	var roster := padded_column(roster_panel, 14, 14, 7)
-	var header := row(roster, 8)
+	var roster_content := padded_column(roster_panel, 14, 14, 7)
+	var header := row(roster_content, 8)
 	label_item(header, "DUELIST", 13, GOLD)
 	spacer(header)
 	label_item(header, "W  /  L  /  D", 13, GOLD).custom_minimum_size.x = 92
 
-	if not wc2004_roster.any(func(duelist): return duelist.id == wc2004_opponent and duelist.available):
-		wc2004_opponent = ""
-		for duelist: Dictionary in wc2004_roster:
-			if duelist.available:
-				wc2004_opponent = duelist.id
-				break
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size.y = 312
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.follow_focus = true
+	roster_content.add_child(scroll)
+	var roster := column(scroll, 7)
+	roster.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var opponents := ButtonGroup.new()
+	var buttons := {}
+	var level := 0
 	for duelist: Dictionary in wc2004_roster:
+		if int(duelist.level) != level:
+			level = int(duelist.level)
+			label_item(roster, "LEVEL %d" % level, 12, MUTED)
 		var line := row(roster, 8)
 		var accent := Color.html(duelist.color)
 		var badge := panel(line, accent.darkened(0.78), accent.darkened(0.38), 6)
@@ -3848,14 +3864,12 @@ func render_wc2004_menu() -> void:
 		var selection := button_item(line, "%s  ·  %s" % [duelist.name, duelist.theme],
 			func(): wc2004_opponent = duelist.id)
 		selection.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		selection.clip_text = true
 		selection.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		selection.custom_minimum_size.y = 42
 		selection.toggle_mode = true
 		selection.button_group = opponents
-		selection.button_pressed = duelist.id == wc2004_opponent
-		selection.disabled = not duelist.available
-		if selection.disabled:
-			selection.tooltip_text = "Opponent deck is unavailable."
+		buttons[duelist.id] = selection
 		label_item(line, "%d  /  %d  /  %d" % duelist.record, 15, IVORY).custom_minimum_size.x = 92
 
 	var player_panel := panel(split, DEEP, BORDER, 8)
@@ -3866,6 +3880,8 @@ func render_wc2004_menu() -> void:
 	var random_deck := button_item(player, "Generate Random Deck", func():
 		send({"command": "wc2004_random_deck"}))
 	random_deck.tooltip_text = "45–50 Main Deck cards, balanced Monsters / Spells / Traps; 0–15 Extra Deck cards. Replaces the previous random deck."
+	var boosters := button_item(player, "Booster Packs (%d)" % wc2004_rewards, show_wc2004_boosters)
+	boosters.tooltip_text = "%d different cards in your Trunk" % wc2004_trunk_size
 
 	var footer := row(content, 12)
 	button_item(footer, "Back to Main Menu", func():
@@ -3878,9 +3894,58 @@ func render_wc2004_menu() -> void:
 		send({"command": "start", "deck": deck_options[deck_indices[0]].id,
 			"wc2004_duelist": wc2004_opponent, "classic_field_spells": classic_field_spells,
 			"house_rules": house_rules}), true)
-	launch.disabled = wc2004_opponent.is_empty()
 	launch.custom_minimum_size = Vector2(172, 44)
 	ui_buttons["start"] = launch
+	var refresh_opponents := func(_index: int):
+		var deck_id := str(deck_options[deck_indices[0]].id)
+		var first := ""
+		for duelist: Dictionary in wc2004_roster:
+			var selection: Button = buttons[duelist.id]
+			var deck_reason := str(duelist.get("blocked_decks", {}).get(deck_id, ""))
+			selection.disabled = not duelist.available or not deck_reason.is_empty()
+			selection.tooltip_text = str(duelist.get("locked_reason", "")) if deck_reason.is_empty() else deck_reason
+			if first.is_empty() and not selection.disabled:
+				first = duelist.id
+		if not buttons.has(wc2004_opponent) or buttons[wc2004_opponent].disabled:
+			wc2004_opponent = first
+		if buttons.has(wc2004_opponent):
+			buttons[wc2004_opponent].set_pressed_no_signal(true)
+		launch.disabled = wc2004_opponent.is_empty()
+	refresh_opponents.call(0)
+	ui_buttons["folder:0"].item_selected.connect(refresh_opponents)
+	ui_buttons["deck:0"].item_selected.connect(refresh_opponents)
+	if buttons.has(wc2004_opponent):
+		scroll.ensure_control_visible.call_deferred(buttons[wc2004_opponent])
+
+
+func show_wc2004_dialog(heading: String, message: String) -> void:
+	var dialog := AcceptDialog.new()
+	dialog.title = heading
+	dialog.dialog_text = message
+	add_child(dialog)
+	dialog.confirmed.connect(dialog.queue_free)
+	dialog.canceled.connect(dialog.queue_free)
+	dialog.popup_centered()
+
+
+func show_wc2004_boosters() -> void:
+	var dialog := AcceptDialog.new()
+	dialog.title = "WC 2004 Booster Packs"
+	dialog.ok_button_text = "Close"
+	add_child(dialog)
+	var details := VBoxContainer.new()
+	details.add_theme_constant_override("separation", 8)
+	dialog.add_child(details)
+	label_item(details, "%d different cards in your Trunk  ·  %d packs to open" % [wc2004_trunk_size, wc2004_rewards], 15, IVORY)
+	for pack: Dictionary in wc2004_boosters:
+		var item := button_item(details, "%s  ·  %d/%d" % [pack.name, pack.owned, pack.total], func():
+			dialog.queue_free()
+			send({"command": "wc2004_open_booster", "pack": pack.id}))
+		item.disabled = wc2004_rewards == 0 or not str(pack.unlock).is_empty()
+		item.tooltip_text = str(pack.unlock) if not str(pack.unlock).is_empty() else "Win a WC 2004 duel to earn a pack."
+	dialog.confirmed.connect(dialog.queue_free)
+	dialog.canceled.connect(dialog.queue_free)
+	dialog.popup_centered(Vector2i(415, 355))
 
 
 func deck_folder(deck: Dictionary) -> String:
