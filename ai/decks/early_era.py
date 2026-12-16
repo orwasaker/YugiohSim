@@ -221,6 +221,9 @@ def tactical(c,v,profile,mandatory):
     from ai.water_field_policy import value as water_field_value
     water_value=water_field_value(c,v)
     if water_value is not None:return water_value
+    from ai.machine_harpie_policy import value as machine_harpie_value
+    special_value=machine_harpie_value(c,v)
+    if special_value is not None:return special_value
     threat=strongest_attack(v.opposing); strength=strongest_attack(v.own)
     if a=="set_spell_trap":
         deferred=delayed_spell_value(card,v)
