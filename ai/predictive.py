@@ -403,6 +403,14 @@ def attack_step(own, opp, life, enemy_life, attacker, target, morphs=(), protect
         if target.card and target.card.code==13945283 and not target.disabled and any(m.slot==attacker.slot for m in own):
             own=tuple(m for m in own if m.slot!=attacker.slot)
             gain-=combat_value(attacker)*(.85 if attacker.card and attacker.card.level>4 else .6)
+    # Nimble Momonga's mandatory GY recovery follows battle destruction.
+    # Battle damage that already ended the duel cannot be reversed.
+    # Do not assume optional copies are available in either deck.
+    if life>0 and enemy_life>0 and target is not None:
+        if removed and target.card and target.card.code==22567609:
+            enemy_life+=1000
+        if lost and attacker.card and attacker.card.code==22567609:
+            life+=1000
     # Black Pendant goes to the GY if its equipped monster leaves.
     # Do not let a later optional line assume its mandatory burn is free.
     if life>0 and enemy_life>0:
