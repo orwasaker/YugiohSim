@@ -407,6 +407,17 @@ class PlayableDuel:
                                   if card.type & 1 and not card.type & (0x800000 | 0x4000000)
                                   and 1 <= (card.level & 0xFF) <= 12)
                 script += f"local YugiohSimFusionLevels = {{{levels}}}\n".encode("ascii")
+                # Include alternate print IDs for the five named house-rule monsters.
+                special_names = {
+                    "metalzoa": "metal", "red-eyes black metal dragon": "metal",
+                    "gate guardian": "guardian", "great moth": "moth",
+                    "perfectly ultimate great moth": "ultimate_moth",
+                }
+                special_ids = ",".join(
+                    f'[{code}]="{special_names[card.name.casefold()]}"'
+                    for code, card in resources.cards.items()
+                    if card.type & 1 and card.name.casefold() in special_names)
+                script += f"local YugiohSimSpecialRules = {{{special_ids}}}\n".encode("ascii")
                 script += Path(__file__).with_name("duel_house_rules.lua").read_bytes()
                 if not self.core.load_script(self.duel.handle, script, len(script), b"duel_house_rules.lua"):
                     raise RuntimeError("Could not load duel house rules.")
