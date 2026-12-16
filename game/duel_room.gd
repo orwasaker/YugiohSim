@@ -144,6 +144,13 @@ var instructions: Label
 var overlay: Control
 var snapshot: Dictionary = {}
 var deck_options: Array = []
+const WC2004_PORTRAIT_CROPS := {
+	"rare_hunter": Rect2(54, 0, 254, 254),
+	"strings": Rect2(132, 0, 226, 226),
+	"shadi": Rect2(62, 0, 330, 330),
+	"simon": Rect2(141, 9, 97, 97),
+	"duel_computer": Rect2(135, 4, 103, 103),
+}
 var wc2004_roster: Array = []
 var wc2004_boosters: Array = []
 var wc2004_rewards := 0
@@ -3849,7 +3856,7 @@ func render_wc2004_menu() -> void:
 			var face := AtlasTexture.new()
 			var side := minf(portrait.get_width(), portrait.get_height())
 			face.atlas = portrait
-			face.region = Rect2(portrait.get_width() - side, 0, side, side)
+			face.region = WC2004_PORTRAIT_CROPS.get(duelist.id, Rect2(portrait.get_width() - side, 0, side, side))
 			face.filter_clip = true
 			var icon := TextureRect.new()
 			icon.texture = face
