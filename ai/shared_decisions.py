@@ -1578,6 +1578,64 @@ def _conserve_swords_behind_wall(v,result):
             result[i]=_with_score(item,min(item.score,-25),"conserve_swords_behind_wall")
 
 
+def _prefer_restricted_attack_order(v,result):
+    """Use Bistro on defenders and Zombyra before its last target is gone."""
+    from ai.predictive import possible_targets, stat, PROBE_THRESHOLD, battle_choice_values
+    BISTRO,ZOMBYRA=71107816,88472456
+    if not result or not v.opposing:
+        return
+    best=max(result,key=lambda x:x.score)
+    action=best.choice.action
+    if action not in ("attack","attack_target") or best.score<=0:
+        return
+    # The ordinary scorer represents a modeled winning sequence at >=1800.
+    # Do not let a local attack preference break a winning continuation.
+    if any(x.choice.action==action and x.score>=1800 for x in result):
+        return
+    candidates=[]
+    for i,item in enumerate(result):
+        c=item.choice
+        if c.action!=action or item.score<=0:
+            continue
+        attacker=(v.attacking if action=="attack_target" else
+                  next((m for m in v.own if m.slot==c.slot),None))
+        if not attacker or not attacker.card or attacker.disabled or attacker.cannot_attack:
+            continue
+        code=attacker.card.code
+        if code not in (BISTRO,ZOMBYRA):
+            continue
+        if code==ZOMBYRA and (action!="attack" or len(v.opposing)!=1):
+            continue
+        targets=(tuple(m for m in v.opposing if m.slot==c.slot)
+                 if action=="attack_target" else possible_targets(attacker,v.opposing))
+        for target in targets:
+            if target is None or target.battle_protection or attacker.slot in target.protected_against:
+                continue
+            if code==BISTRO and target.in_attack:
+                continue
+            if target.card is None:
+                safe=not target.face_up and stat(attacker,True)>PROBE_THRESHOLD
+            else:
+                safe=stat(attacker,True)>stat(target,target.in_attack)
+            if safe:
+                candidates.append((i,item,code))
+                break
+    if not candidates:
+        return
+    # Check unmodified battle rollouts too, in case another preference
+    # lowered a lethal score or made an unsuitable attack look attractive.
+    values=battle_choice_values(v,tuple(x.choice for x in result),rule_trades=True)
+    if any(value>=1800 for value in values.values()):
+        return
+    candidates=[(i,x,code) for i,x,code in candidates if values.get(x.choice.index,-1000)>0]
+    if not candidates:
+        return
+    i,item,code=max(candidates,key=lambda p:(p[2]==ZOMBYRA,p[1].score))
+    if item is not best:
+        result[i]=_with_score(item,best.score+.001,
+            "zombyra_attack_before_last_target_gone" if code==ZOMBYRA else "bistro_attack_defender_first")
+
+
 def apply_shared_preferences(v,ranked,profile=None,plan_intents=None):
     result=list(ranked)
     _save_raigeki(v,result)
@@ -1922,6 +1980,7 @@ def apply_shared_preferences(v,ranked,profile=None,plan_intents=None):
     _avoid_outmatched_tribute(v,result,plan_intents)
     _reinforce_outmatched_board(v,result)
     _conserve_swords_behind_wall(v,result)
+    _prefer_restricted_attack_order(v,result)
     # Absolute field priority: never replace an active Ocean with Umi.
     # Apply last so predictive and tactical bonuses cannot override it.
     from ai.early_rules import field_codes
