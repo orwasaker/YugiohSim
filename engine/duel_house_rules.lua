@@ -291,6 +291,12 @@ local special_rules={
     [50705071]="metal", [64335804]="metal",
     [25833572]="guardian", [14141448]="moth", [48579379]="ultimate_moth"
 }
+for code,rule in pairs(YugiohSimSpecialRules or {}) do
+    special_rules[code]=rule
+end
+local function get_special_rule(c)
+    return special_rules[c:GetOriginalCode()] or special_rules[c:GetCode()]
+end
 local special_registered={}
 local function special_pool(c,tp,rule)
     local g=Duel.GetReleaseGroup(tp):Filter(function(tc)
@@ -365,11 +371,11 @@ special_update:SetType(EFFECT_TYPE_FIELD|EFFECT_TYPE_CONTINUOUS)
 special_update:SetCode(EVENT_ADJUST)
 special_update:SetOperation(function()
     for c in Duel.GetMatchingGroup(function(tc)
-        return special_rules[tc:GetOriginalCode()]~=nil
+        return get_special_rule(tc)~=nil
     end,0,LOCATION_HAND|LOCATION_DECK,0,nil):Iter() do
         if not special_registered[c] then
             special_registered[c]=true
-            add_special_rule(c,special_rules[c:GetOriginalCode()])
+            add_special_rule(c,get_special_rule(c))
         end
     end
 end)
