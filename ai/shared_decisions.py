@@ -1981,6 +1981,29 @@ def apply_shared_preferences(v,ranked,profile=None,plan_intents=None):
     _reinforce_outmatched_board(v,result)
     _conserve_swords_behind_wall(v,result)
     _prefer_restricted_attack_order(v,result)
+    # Develop matching face-up monsters when Chorus gives a real stat
+    # advantage. Reorder only already favorable, legal low-level summons.
+    from ai.machine_harpie_policy import CHORUS
+    from ai.early_rules import boosted
+    if not v.opponent_turn and v.normal_available and len(v.own)<5:
+        restrictions=from_view(v)
+        active=v.active_own_backrow if v.active_own_backrow is not None else v.own_face_up_backrow
+        chorus=active.count(CHORUS)+sum(k==CHORUS for k in v.ready_trap_codes)
+        # Ready trap codes can include active copies; bound the estimate by
+        # physical copies in our backrow.
+        chorus=min(chorus,v.own_backrow.count(CHORUS))
+        if chorus and not (restrictions.trap_negated or restrictions.trap_prohibited):
+            summons=[(i,x) for i,x in enumerate(result) if x.choice.action=="normal_summon"
+                     and x.choice.card and 1<=x.choice.card.level<=4 and x.score>0]
+            if summons:
+                best=max(x.score for _,x in summons)
+                strongest=max(boosted(x.choice.card,v).attack for _,x in summons)
+                for i,item in summons:
+                    card=item.choice.card
+                    matches=[m for m in v.own if m.face_up and m.card and m.card.code==card.code]
+                    enemies=[m for m in v.opposing if m.face_up and m.card and m.card.code==card.code]
+                    if matches and not enemies and boosted(card,v).attack+500*chorus>=strongest and best-item.score<=20:
+                        result[i]=_with_score(item,best+.01,"develop_matching_monster_for_aqua_chorus")
     # Egotist is the dedicated initial summon route for Harpie Lady Sisters.
     # Override generic search rankings on both individual hand and deck prompts.
     if v.effect_code==90219263:
