@@ -2012,6 +2012,36 @@ def apply_shared_preferences(v,ranked,profile=None,plan_intents=None):
             if c.action in ("search_card","effect_summon_target","select_card","effect_target","select_toggle") and c.card and not c.opposing_target:
                 if c.card.code in (76812113,12206212):
                     result[i]=_with_score(item,10000000+(100000 if c.card.code==12206212 else 0)+(100 if c.target_zone==1 else 0),"egotist_sisters_first")
+    # Panther Warrior pays a real monster before each attack.
+    from ai.predictive import initial, projected_battle, possible_targets, stat
+    for i,item in enumerate(result):
+        c=item.choice
+        if c.action!="attack":
+            continue
+        panther=next((m for m in v.own if m.slot==c.slot and m.card and m.card.code==42035044),None)
+        if panther is None:
+            continue
+        materials=[m for m in v.own if m.slot!=panther.slot and m.card]
+        if not materials:
+            result[i]=_with_score(item,-10000000,"panther_no_tribute")
+            continue
+        material=min(materials,key=lambda m:(m.slot not in v.stolen_slots,max(m.card.attack,m.card.defense)))
+        state=initial(v)
+        from ai.predictive import remove_field
+        paid=remove_field(state,(material.slot,))
+        ready=v.battle_ready_slots
+        if ready is not None:
+            paid=replace(paid,own=tuple(replace(m,cannot_attack=True) if m.slot not in ready else m for m in paid.own))
+        win=projected_battle(paid,rule_trades=True)
+        if win.life>0 and win.enemy_life<=0 and any(slot==panther.slot for slot,_ in win.moves):
+            continue
+        targets=possible_targets(panther,v.opposing)
+        value=max(material.card.attack,material.card.defense)
+        worthwhile=any(t is not None and t.card and not t.battle_protection and stat(panther,True)>stat(t,t.in_attack)
+                       and max(t.card.attack,t.card.defense)>=max(1500,value+300) for t in targets)
+        expiring=material.slot in v.stolen_slots and material.slot not in v.equipped_control_slots
+        if not worthwhile and not expiring:
+            result[i]=_with_score(item,min(item.score,-10000),"panther_preserve_tribute_material")
     # Absolute field priority: never replace an active Ocean with Umi.
     # Apply last so predictive and tactical bonuses cannot override it.
     from ai.early_rules import field_codes
