@@ -1553,6 +1553,31 @@ def _strict_high_attack_defense(v,result):
             result[i]=_with_score(item,passing+1,"strict_2800_defensive_set")
 
 
+def _conserve_swords_behind_wall(v,result):
+    """Save Swords when a visible defense already stops the opposing row."""
+    from ai.early_rules import enemy_threat, projected_incoming, boosted
+    if v.life<=2000 or not v.own or not v.opposing:
+        return
+    threat=enemy_threat(v)
+    # Unknown opposing sets can be worth revealing for a real attack.
+    if any(not m.face_up for m in v.opposing):
+        return
+    if not any(m.card and not m.in_attack and not m.disabled
+               and (m.battle_protection or
+                    (m.card if m.face_up else boosted(m.card,v)).defense>=threat)
+               for m in v.own):
+        return
+    # Do not assume one wall protects other exposed attackers, or that
+    # an apparent wall survives a known piercing/other combat threat.
+    if projected_incoming(v)>0 or any(m.card and m.in_attack
+                                      and m.card.attack<threat for m in v.own):
+        return
+    for i,item in enumerate(result):
+        c=item.choice
+        if c.action in ("activate","chain") and (c.card.code if c.card else c.source_code)==72302403:
+            result[i]=_with_score(item,min(item.score,-25),"conserve_swords_behind_wall")
+
+
 def apply_shared_preferences(v,ranked,profile=None,plan_intents=None):
     result=list(ranked)
     _save_raigeki(v,result)
@@ -1896,4 +1921,5 @@ def apply_shared_preferences(v,ranked,profile=None,plan_intents=None):
     _keep_defensive_walls(v,result)
     _avoid_outmatched_tribute(v,result,plan_intents)
     _reinforce_outmatched_board(v,result)
+    _conserve_swords_behind_wall(v,result)
     return result
