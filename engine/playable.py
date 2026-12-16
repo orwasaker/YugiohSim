@@ -1812,6 +1812,16 @@ class PlayableDuel:
                     actions = targets
             view = self.state.observe(player)
             if self.is_ai(player):
+                # Query effective Levels of our own hand monsters when Ocean is
+                # present. Keep the printed card catalog immutable.
+                if any(code==295517 and face for row in self.spells
+                       for code,face in row.values()):
+                    def effective_hand_level(card,slot):
+                        if not self.resources.cards[card.code].type&1:
+                            return card
+                        level=self.duel.card_level(player,LOCATION_HAND,slot)
+                        return replace(card,level=level) if level is not None else card
+                    view=replace(view,hand=tuple(effective_hand_level(c,i) for i,c in enumerate(view.hand)))
                 # Predict from actual public combat stats, including equipment.
                 # Never query an unknown opposing monster for hidden information.
                 def current_stats(monster, seat):
