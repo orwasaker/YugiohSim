@@ -1398,7 +1398,13 @@ def _plan(view,choices,profile,width,depth,diagnostics):
     def terminal(state,score,length,intent,uncertain):
         battle=projected_battle(state) if state.battle else BattleResult(state.own,state.opp,state.life,state.enemy_life)
         unknown=uncertain or any(unknown_set(m) and any(target==m.slot for _,target in battle.moves) for m in state.opp)
-        return {"lethal":battle.enemy_life<=0 and battle.life>0,"uncertain":bool(unknown),
+        # Report which known original attack threats were removed by the
+        # complete predicted line, not merely which weak targets were hit.
+        cleared_threats=tuple(m.slot for m in root.opp
+            if m.face_up and m.in_attack and m.card
+            and not any(n.slot==m.slot for n in battle.opp))
+        return {"cleared_threat_slots":cleared_threats,
+                "lethal":battle.enemy_life<=0 and battle.life>0,"uncertain":bool(unknown),
                 "length":length,"remaining_lp":battle.enemy_life,"own_lp":battle.life,
                 "gain":score,"intent":intent,"battle_attacks":battle.moves,
                 "resolution_boundary":any(interrupts_battle(m) and any(target==m.slot for _,target in battle.moves) for m in state.opp),
