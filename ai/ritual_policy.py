@@ -9,6 +9,42 @@ SENJU=23401839
 SONIC_BIRD=57617178
 GERM=95178994
 SEARCH_TARGET={SENJU:RELINQUISHED,SONIC_BIRD:RITUAL}
+BOSS_RITUALS={76792184:30208479,94377247:49064413}
+
+def boss_ritual_value(c,v):
+    code=c.card.code if c.card else c.source_code
+    if c.action!="activate" or code not in BOSS_RITUALS:return None
+    from ai.floodgates import card_activation_state
+    if card_activation_state(c,v):return -10000
+    from itertools import combinations
+    from ai.predictive import initial, material_spend, summon, projected_battle, combat_value, spend, remove
+    from dataclasses import replace
+    s=initial(v)
+    types=dict(v.card_types)
+    best=-10000
+    for i,boss in enumerate(s.hand):
+        if boss.code!=BOSS_RITUALS[code]:continue
+        pool=[("h",j,h) for j,h in enumerate(s.hand) if j!=i and h.level>0 and types.get(h.code,0)&1]
+        pool += [("f",m.slot,m.card) for m in s.own if m.card and m.card.level>0]
+        for n in range(1,min(8,len(pool))+1):
+            for group in combinations(pool,n):
+                levels=sum(h.level for _,_,h in group)
+                if levels<boss.level or any(levels-h.level>=boss.level for _,_,h in group):continue
+                t=material_spend(s,group)
+                if c.card in t.hand:t=spend(t,c.card)
+                t=replace(t,hand=remove(t.hand,boss))
+                child=summon(t,boss,True)
+                if not child:continue
+                if v.battle_available:
+                    win=projected_battle(child,rule_trades=True)
+                    if win.enemy_life<=0 and win.life>0:return 25000
+                loss=sum(combat_value(m) for m in s.own if any(where=="f" and j==m.slot for where,j,_ in group))
+                gain=combat_value(child.own[-1])-loss
+                cost=sum(view_material_cost(v,h,2 if where=="h" else 4,j) for where,j,h in group)
+                threat=max((m.card.attack for m in v.opposing if m.face_up and m.card),default=0)
+                if gain>0 and boss.attack>threat:best=max(best,100+gain*10-cost*.25)
+    return best
+
 
 
 def absorption_rank(monster,original_attacks=(),original_defenses=()):
@@ -105,11 +141,14 @@ def apply_ritual_preferences(v,result):
             target=next((m for m in v.opposing if m.slot==c.slot),None) if c.opposing_target else None
             value=absorption_rank(target,v.original_attacks,v.original_defenses)
             reason="relinquished_best_absorption"
+        elif optional and a=="activate" and code in BOSS_RITUALS:
+            value=boss_ritual_value(c,v)
+            reason="boss_ritual_development"
         elif optional and a in ("activate","chain") and code==RITUAL:
             if from_view(v).monster_negated or not any(not m.effect_target_restricted for m in v.opposing):
                 value=-10000
                 reason="no_viable_ritual_absorption"
-        elif v.effect_code==RITUAL and a in ("tribute","discard","select_toggle","effect_target","select_card") and c.target_zone in (2,4) and not c.opposing_target:
+        elif v.effect_code in {RITUAL,*BOSS_RITUALS} and a in ("tribute","discard","select_toggle","effect_target","select_card") and c.target_zone in (2,4) and not c.opposing_target:
             # A legal native material that matches the corrected forward
             # model may keep its continuation bonus.
             if not item.contributions.get("continue_predicted_plan"):
