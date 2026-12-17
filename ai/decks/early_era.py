@@ -215,6 +215,9 @@ def soul_exchange_followups(v):
 
 def tactical(c,v,profile,mandatory):
     a=c.action; card=c.card; code=card.code if card else c.source_code
+    from ai.seto_shadi_policy import value as seto_shadi_value
+    seto_shadi=seto_shadi_value(c,v)
+    if seto_shadi is not None:return seto_shadi
     if code==81777047 and a in ("activate","chain"):
         from ai.ishizu_marik_policy import value as field_value
         return field_value(c,v)
