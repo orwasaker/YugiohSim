@@ -16,7 +16,7 @@ def value(c,v):
     r=from_view(v)
     if a=="set_spell_trap":
         if r.trap_negated or r.trap_prohibited:return -10000
-        base={WIDE:45,CYLINDER:55,JUDGMENT:45,FAIRY:28,THORN:12,ANTI:10,GRYPHON:10,DARKNESS:15}[code]
+        base={WIDE:45,CYLINDER:55,JUDGMENT:45,FAIRY:28,THORN:48,ANTI:10,GRYPHON:10,DARKNESS:15}[code]
         return base-25*v.own_backrow.count(code)
     if a not in ("activate","chain"):return None
     if card_activation_state(c,v):return -10000
@@ -50,5 +50,21 @@ def value(c,v):
     if code==GRYPHON:return 90 if not v.chain_is_own and v.chain_code in (18144506,18144507) and v.own_backrow else -10000
     if code==DARKNESS:return 65 if any(m.card for m in v.opposing) and not v.own_grave and v.opposing_grave else -25
     if code==THORN:
-        return 45 if v.chain_code in (72892473,74191942,33508719) else -25
+        return 95 if not c.origin_face_up else -10000
     return None
+
+
+def maintain_fairy_box(v):
+    """User policy: keep Fairy Box at 4000+ LP, otherwise while defending."""
+    if v.life<=500:
+        return False
+    if v.life>=4000:
+        return True
+    attackers=[m for m in v.opposing if m.face_up and m.in_attack and m.card and not m.disabled]
+    if not attackers:
+        return False
+    own_attack=max((m.card.attack for m in v.own if m.card and m.face_up and m.in_attack),default=0)
+    enemy_attack=max(m.card.attack for m in attackers)
+    enemy_pressure=sum(m.card.attack for m in attackers)
+    own_power=sum(m.card.attack for m in v.own if m.card and m.face_up and m.in_attack)
+    return enemy_attack>own_attack or enemy_pressure>own_power
