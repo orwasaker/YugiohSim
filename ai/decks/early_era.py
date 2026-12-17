@@ -230,6 +230,9 @@ def tactical(c,v,profile,mandatory):
     from ai.arkana_strings_policy import value as arkana_strings_value
     special_value=arkana_strings_value(c,v)
     if special_value is not None:return special_value
+    from ai.odion_policy import value as odion_value
+    special_value=odion_value(c,v)
+    if special_value is not None:return special_value
     threat=strongest_attack(v.opposing); strength=strongest_attack(v.own)
     if a=="set_spell_trap":
         deferred=delayed_spell_value(card,v)
