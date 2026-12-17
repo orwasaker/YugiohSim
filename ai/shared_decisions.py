@@ -2021,6 +2021,15 @@ def apply_shared_preferences(v,ranked,profile=None,plan_intents=None):
         panther=next((m for m in v.own if m.slot==c.slot and m.card and m.card.code==42035044),None)
         if panther is None:
             continue
+        # A free, independently lethal direct attack takes precedence.
+        if not v.opposing and not v.opposing_battle_protected:
+            free=[x for x in result if x.choice.action=="attack" and x.choice.slot!=panther.slot
+                  and x.score>=1800 and any(m.slot==x.choice.slot and m.card and
+                  m.card.code!=42035044 and not m.cannot_direct_attack and
+                  m.card.attack>=v.opposing_life for m in v.own)]
+            if free:
+                result[i]=_with_score(item,min(item.score,max(x.score for x in free)-1),"panther_prefer_cost_free_lethal")
+                continue
         materials=[m for m in v.own if m.slot!=panther.slot and m.card]
         if not materials:
             result[i]=_with_score(item,-10000000,"panther_no_tribute")
