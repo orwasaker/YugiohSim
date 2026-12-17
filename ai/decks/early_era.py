@@ -215,6 +215,9 @@ def soul_exchange_followups(v):
 
 def tactical(c,v,profile,mandatory):
     a=c.action; card=c.card; code=card.code if card else c.source_code
+    if code==81777047 and a in ("activate","chain"):
+        from ai.ishizu_marik_policy import value as field_value
+        return field_value(c,v)
     from ai.lp_support import lp_support_value
     support=lp_support_value(c,v)
     if support is not None:return support
