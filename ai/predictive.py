@@ -13,7 +13,7 @@ from ai.floodgates import restrictions, spell_type, MONSTER_GATES, BACKROW_GATES
 UNITED_WE_STAND=56747793
 MAGE_POWER=83746708
 DYNAMIC_EQUIPS={UNITED_WE_STAND,MAGE_POWER}
-EQUIPS={82878489:700,40619825:1000,65169794:500,98495314:500,64047146:700,99597615:700,83225447:700,22046459:0,UNITED_WE_STAND:0,MAGE_POWER:0}
+EQUIPS={82432018:1000,82878489:700,40619825:1000,65169794:500,98495314:500,64047146:700,99597615:700,83225447:700,22046459:0,UNITED_WE_STAND:0,MAGE_POWER:0}
 MONSTER_REBORN={83764718,83764719}
 REBORN=MONSTER_REBORN|{70828912}
 TEMPORARY_CONTROL={4031928,87910978}
@@ -890,7 +890,7 @@ def equip_transition(s,code,m,opposing=False,*,already_in_back=None):
                     for _,target_enemy,slot,linked in s.equips)
         boost=0 if already else original if s.life<s.enemy_life else -(original-original//2) if s.life>s.enemy_life else 0
     if m.card.code==93013676 and not m.disabled and not state_restrictions(s).monster_negated:boost+=500
-    defense_boost=boost-(500 if m.card.code==93013676 and not m.disabled and not state_restrictions(s).monster_negated else 0) if code in DYNAMIC_EQUIPS else {98495314:500,64047146:700}.get(code,0)
+    defense_boost=boost-(500 if m.card.code==93013676 and not m.disabled and not state_restrictions(s).monster_negated else 0) if code in DYNAMIC_EQUIPS else {82432018:-1000,98495314:500,64047146:700}.get(code,0)
     changed=tuple(replace(x,card=replace(x.card,attack=max(0,x.card.attack+boost),defense=x.card.defense+defense_boost)) if x==m else x for x in row)
     # Opponent can switch position or tribute the target; committed equips
     # have a modest exposure cost even when their immediate effect is useful.
