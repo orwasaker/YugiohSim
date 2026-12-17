@@ -2093,4 +2093,6 @@ def apply_shared_preferences(v,ranked,profile=None,plan_intents=None):
                 result[i]=_with_score(item,min(item.score,-1000000000),"never_replace_ocean_with_umi")
     from ai.ishizu_marik_policy import apply as apply_ishizu_marik
     apply_ishizu_marik(v,result)
+    from ai.seto_shadi_policy import apply as apply_seto_shadi
+    apply_seto_shadi(v,result)
     return result
