@@ -2095,4 +2095,6 @@ def apply_shared_preferences(v,ranked,profile=None,plan_intents=None):
     apply_ishizu_marik(v,result)
     from ai.seto_shadi_policy import apply as apply_seto_shadi
     apply_seto_shadi(v,result)
+    from ai.kaiba_destiny import final_zone_reservation
+    final_zone_reservation(v,result)
     return result
