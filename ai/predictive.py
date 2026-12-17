@@ -346,11 +346,13 @@ def dynamic_battle_adjust(before_own,before_opp,own,opp,context):
 def attack_step(own, opp, life, enemy_life, attacker, target, morphs=(), protect_own=False, metal_slots=(), pendants=(), dynamic=(), toon_cost_paid=False):
     """Public-info, ordinary single attack. Never a native response."""
     old_life,old_enemy=life,enemy_life
-    if not toon_cost_paid and attacker.card and attacker.card.code in TOON_ATTACK_COST and not attacker.disabled:
-        if life<=500:
-            return BattleResult(own,opp,0,enemy_life)
-        life-=500
-        old_life=life
+    if not toon_cost_paid and attacker.card and not attacker.disabled:
+        lp_cost=1000 if attacker.card.code==21417692 else 500 if attacker.card.code in TOON_ATTACK_COST else 0
+        if lp_cost:
+            if life<=lp_cost:
+                return BattleResult(own,opp,0,enemy_life)
+            life-=lp_cost
+            old_life=life
     original_own,original_opp=own,opp
     atk = stat(attacker, True)
     # Native visible ATK already contains Metalmorph's permanent +300
@@ -409,6 +411,10 @@ def attack_step(own, opp, life, enemy_life, attacker, target, morphs=(), protect
         if target.card and target.card.code==13945283 and not target.disabled and any(m.slot==attacker.slot for m in own):
             own=tuple(m for m in own if m.slot!=attacker.slot)
             gain-=combat_value(attacker)*(.85 if attacker.card and attacker.card.level>4 else .6)
+    # Bistro Butcher gives the opponent two cards on battle damage.
+    # Price their card advantage in the same units as other battle gains.
+    if attacker.card and attacker.card.code==71107816 and not attacker.disabled and enemy_life<old_enemy and enemy_life>0 and (target is None or target.in_attack and atk>stat(target,True)):
+        gain-=3.0
     # Nimble Momonga's mandatory GY recovery follows battle destruction.
     # Battle damage that already ended the duel cannot be reversed.
     # Do not assume optional copies are available in either deck.
@@ -560,6 +566,8 @@ def battle_rollout(own, opp, life, enemy_life, ready, morphs=(), deck=None, atta
                 rest = battle_rollout(step.own, step.opp, step.life, step.enemy_life,
                                       tuple(i for i in ready if i != attacker.slot),morphs,left,attack_cost,trade_policy,protect_own,metal_slots,pendants,dynamic_battle_after(dynamic,step.own,step.opp))
                 result = replace(rest, gain=step.gain+rest.gain, moves=step.moves+rest.moves)
+            if attacker.card and attacker.card.code==21417692 and not attacker.disabled and life<=2000 and result.enemy_life>0:
+                continue
             # Match the native attack scorer even for generic deck profiles.
             # A hypothetical LP-changing crash cannot justify entering BP
             # unless the same profitable continuation permits that attack.
@@ -743,6 +751,9 @@ def battle_choice_values(view, choices, rule_trades=False):
                 rest=battle_rollout(step.own,step.opp,step.life,step.enemy_life,
                                     tuple(i for i in ready if i!=attacker.slot),morph_targets(s),s.deck-paid,cost,trade_policy,s.own_battle_protected,metalmorph_slots(s),pendant_links(s),dynamic_battle_after(dynamic_battle_context(s),step.own,step.opp))
                 result=replace(rest,gain=step.gain+rest.gain,moves=step.moves+rest.moves)
+            if c.action=="attack" and attacker.card.code==21417692 and not attacker.disabled and s.life<=2000 and result.enemy_life>0:
+                scores.append(-10000.0)
+                continue
             if step.life<=0 or (wasteful_attack(attacker,target,s.opp,step,s.life,s.enemy_life)
                     and not profitable_morph_sacrifice(s.own,s.opp,step,result,s.life,s.enemy_life,ready,morph_targets(s),s.deck,cost,trade_policy,s.own_battle_protected,metalmorph_slots(s),pendant_links(s),attacker,dynamic_battle_context(s))):
                 scores.append(-10000.0)
