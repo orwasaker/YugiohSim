@@ -49,7 +49,16 @@ def log_flags(path):
                 flags.append(("skipped_main2_with_resources", entry))
             elif action == "end_phase" and not view["own"] and view["opposing"] and any(
                     choice["action"] == "set_monster" for choice in entry["choices"]):
-                flags.append(("ended_exposed_with_legal_set", entry))
+                from ai.exodia import EXODIA
+                hand_counts = Counter(card.get("code") for card in view["hand"])
+                sets = [choice for choice in entry["choices"] if choice["action"] == "set_monster"]
+                protected = view.get("exodia_possible") and all(
+                    (choice.get("card") or {}).get("code") in EXODIA and
+                    ((choice.get("card") or {}).get("code") == 33396948 or
+                     hand_counts[(choice.get("card") or {}).get("code")] <= 1)
+                    for choice in sets)
+                if not protected:
+                    flags.append(("ended_exposed_with_legal_set", entry))
     return [{"kind": kind, "turn": entry["turn"], "sequence": entry["sequence"],
              "player": entry.get("player"), "log": str(path.name)} for kind, entry in flags]
 
