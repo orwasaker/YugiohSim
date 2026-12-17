@@ -208,24 +208,50 @@ def shared_destiny_preferences(v,result,profile=None,plan_intents=None):
         if value is not None:result[i]=ScoredChoice(c,{reason:value})
     if viable and progress>=3 and not (r.trap_negated or r.trap_prohibited):
         normal_defense(v,result,progress)
-    if profile=="kaiba_j" and viable:
+    if viable and (has_board or has_hand_board):
         clear_equipped_zones(v,result,plan_intents)
 
 def final_zone_reservation(v,result):
-    """Keep all remaining letter zones free once F is available.
-    Ordinary one-shot spells can still use and vacate a free zone."""
-    if not combo_possible(v) or not (board_present(v) or any(h.code==BOARD for h in v.hand)):
+    """Keep Servant out of a live Destiny Board strategy; free the last
+    letter's zone with a legal, non-suicidal Ring activation."""
+    if not combo_possible(v):
         return
+    from ai.kaiba_blueeyes import RINGS, RING, ring_target_rank
+    from ai.consequences import unsafe_materials
+    from ai.early_rules import removable
     types=dict(v.card_types)
+    available=board_present(v) or any(h.code==BOARD for h in v.hand)
+    blocked=own_board_progress(v)==4 and occupied(v)>=5
+    def safe_ring(m,code,enemy):
+        if not m.card or not m.face_up or not removable(m):return False
+        if code not in (RING,511000825):
+            if not enemy or not v.opponent_turn or m.card.attack>v.opposing_life:return False
+            damage=dict(v.original_attacks).get(m.card.code,m.card.attack)
+        else:
+            damage=m.card.attack
+        return damage<v.life and not unsafe_materials(v,() if enemy else (m.slot,), (m.slot,) if enemy else ())
     for i,item in enumerate(result):
         c=item.choice
         code=c.card.code if c.card else c.source_code
+        if code==16762927 and c.action in ("activate","chain","set_spell_trap"):
+            result[i]=ScoredChoice(c,{"destiny_no_servant_until_combo_lost":-1000000000})
+            continue
+        if not available:continue
+        if blocked and code in RINGS and c.action in ("activate","chain") and c.origin_zone==8 and not card_activation_state(c,v):
+            if any(safe_ring(m,code,enemy) for enemy,row in ((True,v.opposing),(False,v.own)) for m in row):
+                result[i]=ScoredChoice(c,{"destiny_clear_final_zone_with_ring":max(item.score,1750)})
+                continue
+        if blocked and v.effect_code in RINGS and c.target_zone==4 and c.action in ("effect_target","select_toggle","select_card"):
+            m=next((m for m in (v.opposing if c.opposing_target else v.own) if m.slot==c.slot),None)
+            if m and safe_ring(m,v.effect_code,c.opposing_target):
+                result[i]=ScoredChoice(c,{"destiny_ring_clearance_target":max(item.score,1500+int(c.opposing_target)*100+m.card.attack/100)})
+            continue
         if code in PIECES or types.get(code,0)&FIELD:
             continue
         if c.action=="set_spell_trap" or (c.action=="activate" and not c.origin_face_up
                 and c.origin_zone in (0,2,8) and (types.get(code,0)&PERSISTENT or code in LINGERING or code==97077563)):
             if item.score>=1800 and c.action=="activate":
-                continue # verified lethal lines take precedence
+                continue
             result[i]=ScoredChoice(c,{"destiny_reserve_all_remaining_letters":-1000000000})
 
 def equipped_zone_count(v,slots):
