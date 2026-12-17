@@ -23,7 +23,7 @@ def value(c,v,base=0):
         return card is not None and bool(attrs.get(card.code,0)&0x10)
     if a=="set_spell_trap" and code in (DESSERTS,MACHINE):
         return -10000 if r.trap_negated or r.trap_prohibited else 85 if code==MACHINE else 65
-    if a in ("activate","chain") and code in (DESSERTS,MACHINE,SHINE,SPARK,RING,DESTRUCTION):
+    if a in ("activate","chain") and code in (DESSERTS,MACHINE,SPARK,RING,DESTRUCTION):
         if card_activation_state(c,v):return -10000
         if code==MACHINE:
             return 1300 if not c.origin_face_up else None
@@ -32,11 +32,6 @@ def value(c,v,base=0):
             threatened=c.origin_slot in v.threatened_own_backrow_slots or (
                 not v.chain_is_own and v.chain_code in (19613556,18144507,18144506))
             return 25000 if damage>=v.opposing_life else 1250 if damage>=1500 or (damage>0 and threatened) else -10000
-        if code==SHINE:
-            targets=[m for m in v.own if m.face_up and light(m.card) and not m.effect_target_restricted]
-            if not targets:return -10000
-            threat=max((m.card.attack if m.in_attack else m.card.defense for m in v.opposing if m.face_up and m.card),default=0)
-            return 100+max(m.card.attack for m in targets)/100 if any(m.in_attack and (m.card.attack+700>threat or not v.opposing) for m in targets) else -25
         if code==SPARK:
             own,enemy=field_codes(v)
             if code in own or (v.classic_field_spells and code in enemy):return -10000
@@ -60,8 +55,6 @@ def value(c,v,base=0):
             if damage>=2000 and not v.exodia_possible and v.opposing_hand_count>=len(v.hand):
                 return max(base,95+damage/100)
             return None
-    if v.effect_code==SHINE and c.card and a in ("equip_target","effect_target","select_toggle","select_card") and c.target_zone==4:
-        return 100+c.card.attack/100 if not c.opposing_target and light(c.card) else -10000
     if v.effect_code==RING and c.card and a in ("effect_target","select_toggle","select_card") and c.target_zone==4:
         if c.opposing_target and c.card.attack>=v.opposing_life and v.life>c.card.attack:return 25000
     if code==SLATE and a in ("normal_summon","set_monster") and c.card:
@@ -71,24 +64,24 @@ def value(c,v,base=0):
         defensive=threat>max(attack,own)
         if a=="set_monster":return 90 if defensive else -10000
         return -10000 if defensive else max(base,85+attack/100)
-    if a=="attack":
-        m=next((m for m in v.own if m.slot==c.slot and m.card),None)
-        if m and not m.disabled:
-            atk=m.card.attack
-            direct=not v.opposing and not m.cannot_direct_attack
-            lethal=direct and atk>=v.opposing_life and not v.opposing_battle_protected
-            if m.card.code==ELF:
-                if v.life<=1000:return -10000
-                if lethal:return base
-                if direct and v.life<=2000:return -10000
-                return base-10
-            if m.card.code==BUTCHER and direct and not lethal:
-                if v.opposing_deck_count<2 or (THORN in active and any(h.code==DESTRUCTION for h in v.hand)):return base
-                return base-35
     return None
 
 def apply(v,result):
     from ai.decks.beatdown import ScoredChoice
+    # Reassert the low-LP veto after specialist scoring, using the same
+    # legal attack choices and continuation model as the battle planner.
+    low_elf=not v.opponent_turn and v.life<=2000 and any(
+        x.choice.action=="attack" and any(m.slot==x.choice.slot and m.card
+            and m.card.code==ELF and not m.disabled for m in v.own)
+        for x in result)
+    if low_elf:
+        from ai.predictive import battle_choice_values
+        values=battle_choice_values(v,tuple(x.choice for x in result),rule_trades=True)
+        for i,item in enumerate(result):
+            if item.choice.action=="attack" and any(m.slot==item.choice.slot and m.card
+                    and m.card.code==ELF and not m.disabled for m in v.own):
+                if v.life<=1000 or values.get(item.choice.index,-10000)<=-10000:
+                    result[i]=ScoredChoice(item.choice,{"dark_elf_low_lp_no_lethal":-1000000000})
     for i,item in enumerate(result):
         if item.score<=-100000000:continue
         score=value(item.choice,v,item.score)
