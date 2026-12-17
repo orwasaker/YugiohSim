@@ -125,7 +125,7 @@ def summon(s,c,attack=True):
     # An already-active Skill Drain wins over a subsequently summoned Jinzo
     # or Spell Canceller. New bodies do not silently bypass a public lock.
     disabled=state_restrictions(s).monster_negated and bool(dict(s.types).get(c.code,0)&0x20)
-    return replace(s,own=s.own+(Monster(i,c,attack,attack,disabled=disabled),),position_locks=tuple(sorted(set(s.position_locks)|{i})))
+    return replace(s,own=s.own+(Monster(i,c,attack,attack,cannot_attack=c.code in {65458948,91842653,53183600,16392422,9207775} and not disabled,disabled=disabled),),position_locks=tuple(sorted(set(s.position_locks)|{i})))
 
 def spend(s,c):
     return replace(s,hand=remove(s.hand,c),grave=s.grave+(c,))
@@ -345,6 +345,11 @@ def dynamic_battle_adjust(before_own,before_opp,own,opp,context):
 def attack_step(own, opp, life, enemy_life, attacker, target, morphs=(), protect_own=False, metal_slots=(), pendants=(), dynamic=()):
     """Public-info, ordinary single attack. Never a native response."""
     old_life,old_enemy=life,enemy_life
+    if attacker.card and attacker.card.code in TOON_ATTACK_COST and not attacker.disabled:
+        if life<=500:
+            return BattleResult(own,opp,0,enemy_life)
+        life-=500
+        old_life=life
     original_own,original_opp=own,opp
     atk = stat(attacker, True)
     # Native visible ATK already contains Metalmorph's permanent +300
@@ -434,12 +439,24 @@ def attack_step(own, opp, life, enemy_life, attacker, target, morphs=(), protect
                         ((attacker.slot, target.slot if target is not None else None),))
 
 
+# Early Toon monsters can bypass ordinary monsters, but must fight opposing
+# face-up Toons when present. Native choices remain authoritative.
+EARLY_TOONS=frozenset({65458948,91842653,53183600,16392422,9207775})
+TOON_ATTACK_COST=frozenset({65458948,91842653,53183600})
+
 def possible_targets(attacker, defenders):
     if not defenders:
         return () if attacker.cannot_direct_attack else (None,)
     # Restrictions are conditional; do not model a prohibited target when
     # an unrestricted target exists. Native selection remains authoritative.
-    return tuple(m for m in defenders if not m.battle_target_restricted) or defenders
+    legal=tuple(m for m in defenders if not m.battle_target_restricted) or defenders
+    if attacker.card and attacker.card.code in EARLY_TOONS and not attacker.disabled:
+        toons=tuple(m for m in defenders if m.face_up and m.card and m.card.code in EARLY_TOONS)
+        if toons:
+            return tuple(m for m in legal if m in toons) or legal
+        if not attacker.cannot_direct_attack:
+            return legal+(None,)
+    return legal
 
 
 class PlanningLimit(Exception):
