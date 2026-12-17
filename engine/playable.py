@@ -2229,7 +2229,10 @@ class PlayableDuel:
                             self.respond(player,wanted,actions[wanted.index])
                             continue
                 # Mirror Wall's script asks for 2000 LP at our standby.
-                if kind==YES_NO and actions[0].description==(22359980<<20):
+                if (self.phase[0]=="standby" and not view.opponent_turn
+                        and view.effect_code==22359980
+                        and 22359980 in view.own_face_up_backrow
+                        and {c.action for c in choices}=={"yes","no"}):
                     from ai.joey_pegasus_policy import maintain_wall
                     keep=maintain_wall(view)
                     wanted=next((c for c in choices if c.action==("yes" if keep else "no")),None)
