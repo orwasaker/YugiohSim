@@ -2231,8 +2231,12 @@ class PlayableDuel:
                 # Mirror Wall's script asks for 2000 LP at our standby.
                 if kind==YES_NO and actions[0].description==(22359980<<20):
                     from ai.joey_pegasus_policy import maintain_wall
-                    wanted=next((c for c in choices if c.action==("yes" if maintain_wall(view) else "no")),None)
+                    keep=maintain_wall(view)
+                    wanted=next((c for c in choices if c.action==("yes" if keep else "no")),None)
                     if wanted is not None:
+                        from ai.decks.beatdown import ScoredChoice
+                        ranked=[ScoredChoice(c,{"mirror_wall_maintenance":100 if c.index==wanted.index else -100}) for c in choices]
+                        self.decision_logs[player].record(view,choices,ranked,wanted,self.phase,kind,False,self.resources)
                         self.respond(player,wanted,actions[wanted.index])
                         continue
                 profile = self.ai_profiles[player]
