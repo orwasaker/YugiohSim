@@ -1735,12 +1735,6 @@ class PlayableDuel:
                 raise RuntimeError("The engine requested a response without a prompt.")
             kind, body = batch[-1]
             player, actions = decode_prompt(kind, body, include_cancel=True)
-            if self.is_ai(player) and kind == YES_NO and actions[0].description == ATTACK_REPLAY_QUESTION:
-                # The core only offers a replay when the attack has a legal continuation.
-                self.state.selection_hints.pop(player, None)
-                replay = next(action for action in actions if action.label == "yes")
-                self.core.respond(self.duel.handle, replay.response, len(replay.response))
-                continue
             if kind in (IDLE, BATTLE) and player == 0 and self.refresh_house_rules(actions):
                 continue
             if kind in (IDLE, BATTLE) and not self.is_ai(player) and self.debug_mode != self.native_debug_mode:
@@ -2210,6 +2204,36 @@ class PlayableDuel:
                     option=1 if target and not target.in_attack else 0
                     wanted=next((c for c in choices if actions[c.index].code==(86198326<<20)+option),None)
                     if wanted is not None:
+                        self.respond(player,wanted,actions[wanted.index])
+                        continue
+                # A replay is optional: legality alone does not justify
+                # continuing an attack after the opponent changes the field.
+                if kind==YES_NO and actions[0].description==ATTACK_REPLAY_QUESTION:
+                    from ai.predictive import possible_targets, stat, initial, attack_step, battle_reward
+                    from ai.decks.beatdown import ScoredChoice
+                    source=self.battle_source or self.state.attacker
+                    attacker=next((m for m in view.own if source and source[0]==player and m.slot==source[1] and m.card),None)
+                    worthwhile=False
+                    if attacker is not None and not view.opposing_battle_protected:
+                        from ai.predictive import metalmorph_slots, pendant_links, morph_targets, dynamic_battle_context
+                        state=initial(view)
+                        for target in possible_targets(attacker,view.opposing):
+                            # Never crash into a known superior monster just
+                            # because another attacker could profit afterward.
+                            if target is not None and target.card is None and stat(attacker,True)<=1000:
+                                continue
+                            outcome=attack_step(state.own,state.opp,state.life,state.enemy_life,attacker,target,
+                                morph_targets(state),state.own_battle_protected,metalmorph_slots(state),
+                                pendant_links(state),dynamic_battle_context(state),toon_cost_paid=True)
+                            if outcome.life<=0:continue
+                            if outcome.enemy_life<=0 or (battle_reward(outcome,view.life,view.opposing_life)>0
+                                and (outcome.enemy_life<view.opposing_life or len(outcome.opp)<len(view.opposing) or outcome.gain>0)):
+                                worthwhile=True
+                                break
+                    wanted=next((c for c in choices if c.action==("yes" if worthwhile else "no")),None)
+                    if wanted is not None:
+                        ranked=[ScoredChoice(c,{"reevaluate_attack_replay":100 if c.index==wanted.index else -100}) for c in choices]
+                        self.decision_logs[player].record(view,choices,ranked,wanted,self.phase,kind,False,self.resources)
                         self.respond(player,wanted,actions[wanted.index])
                         continue
                 # Core description 31 asks whether to bypass opposing monsters.
