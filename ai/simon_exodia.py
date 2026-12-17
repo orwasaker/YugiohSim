@@ -117,6 +117,17 @@ def apply(v,result):
                 score(i,-1000+min(counts[code],10),"simon_discard_duplicate")
             else:
                 score(i,-10000000,"simon_preserve_piece")
+        elif c.action=="set_spell_trap" and code in (JAR,BACKUP):
+            from ai.floodgates import from_view
+            limits=from_view(v)
+            if not (limits.trap_negated or limits.trap_prohibited) and item.score>-100000000:
+                limbs={h.code for h in v.own_grave}&(EXODIA-{HEAD})
+                rank=90 if code==JAR and v.deck_count>1 else 85 if code==BACKUP and limbs else 50 if code==BACKUP else -10000
+                score(i,rank,"simon_prepare_draw_or_recovery")
+        elif c.action in ("activate","chain") and code==JAR:
+            from ai.floodgates import card_activation_state
+            if not card_activation_state(c,v) and item.score>-100000000:
+                score(i,1300 if v.deck_count>1 else -10000,"simon_auto_jar")
         elif c.action in ("activate","chain") and code in DRAW and item.score>-1000 and v.deck_count>1:
             score(i,max(item.score,500),"simon_draw_acceleration")
         elif c.action in ("activate","chain") and code==BACKUP:
