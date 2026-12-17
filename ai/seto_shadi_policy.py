@@ -10,7 +10,9 @@ RECEIVE=63689843
 GRAVITY=85742772
 INFINITE=94163677
 MUKA=46657337
-TRAPS={CEASEFIRE,RECEIVE,GRAVITY}
+WEAKNESS=57882509
+BRUTALITY=82432018
+TRAPS={CEASEFIRE,RECEIVE,GRAVITY,WEAKNESS}
 
 def active_energy(v):
     own=v.active_own_backrow if v.active_own_backrow is not None else v.own_face_up_backrow
@@ -40,6 +42,10 @@ def value(c,v):
         stein=next((m for m in v.own if m.slot==c.slot and m.card and m.card.code==STEIN),None)
         if stein is not None and stein.face_up:
             return 1400 if stein.in_attack else -10000
+    if a in ("yes","no") and not v.opponent_turn and (v.effect_code==BRUTALITY or c.source_code==BRUTALITY):
+        targets=[m for src,enemy,slot,k in v.equip_links if not src and not enemy and k==BRUTALITY for m in v.own if m.slot==slot and m.card]
+        keep=v.life>500 and any(m.in_attack and not m.cannot_attack for m in targets) and (v.life>=2000 or any(m.card.attack>=v.opposing_life for m in targets))
+        return 1300 if (a=="yes")==keep else -10000
     if a=="set_spell_trap" and code in TRAPS:
         return -10000 if r.trap_negated or r.trap_prohibited else 70
     if a in ("activate","chain") and code in TRAPS|{STEIN,ENERGY,INFINITE}:
@@ -62,6 +68,20 @@ def value(c,v):
             hand_size=len(v.hand)-int(c.origin_zone==2)
             muka=any(h.code==MUKA for h in v.hand) or any(m.card and m.card.code==MUKA for m in v.own)
             return 85 if hand_size>6 or (hand_size>=5 and muka) else -10000
+        if code==WEAKNESS:
+            if not v.opponent_turn or not v.battle_active or v.battle_damage_resolved:return -10000
+            attacker=next((m for m in v.opposing if m.slot==v.incoming_attacker_slot and m.card),None)
+            target=next((m for m in v.own if m.slot==v.incoming_target_slot and m.card),None)
+            if not attacker:return -10000
+            atk=attacker.card.attack
+            reduced=max(0,atk-700)
+            stat=target.card.attack if target and target.in_attack else target.card.defense if target else 0
+            before=max(0,atk-stat) if not target or target.in_attack else 0
+            after=max(0,reduced-stat) if not target or target.in_attack else 0
+            if before>=v.life>after:return 25000
+            if target and atk>=stat and reduced<stat:return 1300
+            if target and not target.in_attack and atk>stat and reduced<=stat:return 1300
+            return -10000
         if code==RECEIVE:return 1300
         if code==CEASEFIRE:
             types=dict(v.card_types)
