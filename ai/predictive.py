@@ -423,6 +423,12 @@ def attack_step(own, opp, life, enemy_life, attacker, target, morphs=(), protect
     if morphs:
         own=morph_adjust(own,False,morphs,old_life,old_enemy,life,enemy_life)
         opp=morph_adjust(opp,True,morphs,old_life,old_enemy,life,enemy_life)
+    # These attackers must change to defense after attacking.
+    if attacker.card and attacker.card.code in (78658564,31553716) and not attacker.disabled:
+        own=tuple(replace(m,in_attack=False,cannot_change_position=True) if m.slot==attacker.slot else m for m in own)
+    # Spear Dragon inflicts piercing damage against defense monsters.
+    if target is not None and not target.in_attack and attacker.card and attacker.card.code==31553716 and not attacker.disabled:
+        enemy_life-=max(0,atk-stat(target,False))
     own,opp=dynamic_battle_adjust(original_own,original_opp,own,opp,dynamic)
     return BattleResult(own, opp, life, enemy_life, gain,
                         ((attacker.slot, target.slot if target is not None else None),))
