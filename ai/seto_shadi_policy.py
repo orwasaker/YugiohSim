@@ -33,6 +33,10 @@ def value(c,v):
     a=c.action
     code=c.card.code if c.card else c.source_code
     r=from_view(v)
+    if a=="reposition" and not v.opponent_turn and v.life<2000:
+        stein=next((m for m in v.own if m.slot==c.slot and m.card and m.card.code==STEIN),None)
+        if stein is not None and stein.face_up:
+            return 1400 if stein.in_attack else -10000
     if a=="set_spell_trap" and code in TRAPS:
         return -10000 if r.trap_negated or r.trap_prohibited else 70
     if a in ("activate","chain") and code in TRAPS|{STEIN,ENERGY}:
@@ -51,7 +55,7 @@ def value(c,v):
             return max((stein_value(v,h) for h in v.extra_cards if dict(v.card_types).get(h.code,0)&0x40),default=-10000)
         if code==ENERGY:
             n=active_energy(v)+1
-            if c.origin_face_up or v.life<=1000*n:return -10000
+            if c.origin_face_up or v.life<2000 or v.life<=1000*n:return -10000
             if v.normal_available and any(h.level<=4 and dict(v.card_types).get(h.code,0)&1 for h in v.hand):return -10000
             own=max((m.card.attack for m in v.own if m.face_up and m.in_attack and m.card),default=0)
             enemy=max((m.card.attack for m in v.opposing if m.face_up and m.in_attack and m.card),default=0)
