@@ -342,10 +342,10 @@ def dynamic_battle_adjust(before_own,before_opp,own,opp,context):
     return update(own,False),update(opp,True)
 
 
-def attack_step(own, opp, life, enemy_life, attacker, target, morphs=(), protect_own=False, metal_slots=(), pendants=(), dynamic=()):
+def attack_step(own, opp, life, enemy_life, attacker, target, morphs=(), protect_own=False, metal_slots=(), pendants=(), dynamic=(), toon_cost_paid=False):
     """Public-info, ordinary single attack. Never a native response."""
     old_life,old_enemy=life,enemy_life
-    if attacker.card and attacker.card.code in TOON_ATTACK_COST and not attacker.disabled:
+    if not toon_cost_paid and attacker.card and attacker.card.code in TOON_ATTACK_COST and not attacker.disabled:
         if life<=500:
             return BattleResult(own,opp,0,enemy_life)
         life-=500
@@ -735,7 +735,7 @@ def battle_choice_values(view, choices, rule_trades=False):
             if unknown_set(target) and stat(attacker,True)<=PROBE_THRESHOLD:
                 scores.append(-1000.0)
                 continue
-            step=attack_step(s.own,s.opp,s.life,s.enemy_life,attacker,target,morph_targets(s),s.own_battle_protected,metalmorph_slots(s),pendant_links(s),dynamic_battle_context(s))
+            step=attack_step(s.own,s.opp,s.life,s.enemy_life,attacker,target,morph_targets(s),s.own_battle_protected,metalmorph_slots(s),pendant_links(s),dynamic_battle_context(s),toon_cost_paid=c.action=='attack_target')
             if interrupts_battle(target):
                 result=step
             else:
