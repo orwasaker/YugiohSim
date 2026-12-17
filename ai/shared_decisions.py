@@ -2091,4 +2091,6 @@ def apply_shared_preferences(v,ranked,profile=None,plan_intents=None):
             c=item.choice
             if c.action in ("activate","chain") and (c.card.code if c.card else c.source_code)==22702055:
                 result[i]=_with_score(item,min(item.score,-1000000000),"never_replace_ocean_with_umi")
+    from ai.ishizu_marik_policy import apply as apply_ishizu_marik
+    apply_ishizu_marik(v,result)
     return result
