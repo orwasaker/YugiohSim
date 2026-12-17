@@ -112,8 +112,11 @@ def apply(v,result):
                     score(i,-10000000,"simon_preserve_head_before_limb")
                 else:
                     score(i,max(item.score,100)+(1000 if code!=HEAD and backup_available else 0),"simon_emergency_blocker")
-        elif code in EXODIA and c.action in ("discard","tribute","select_toggle") and c.target_zone==2:
-            score(i,-10000000,"simon_preserve_piece")
+        elif code in EXODIA and c.action in ("discard","tribute","select_toggle") and c.target_zone==2 and not c.opposing_target:
+            if counts[code]>1 and c.action in ("discard","select_toggle"):
+                score(i,-1000+min(counts[code],10),"simon_discard_duplicate")
+            else:
+                score(i,-10000000,"simon_preserve_piece")
         elif c.action in ("activate","chain") and code in DRAW and item.score>-1000 and v.deck_count>1:
             score(i,max(item.score,500),"simon_draw_acceleration")
         elif c.action in ("activate","chain") and code==BACKUP:
