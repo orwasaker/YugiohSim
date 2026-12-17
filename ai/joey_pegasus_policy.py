@@ -42,6 +42,25 @@ def value(c,v):
         own_strength=max((m.card.attack for m in own if m.in_attack),default=0)
         enemy_strength=max((m.card.attack for m in enemy if m.card and m.in_attack),default=0)
         if loss>=v.life or not enemy:return -10000
+        # Prefer guaranteed combat removal when we can dismantle the known
+        # threat without exposing our stronger monsters to the coin toss.
+        if len(own)>1 and v.battle_available and not v.attack_declarations_blocked and not v.opposing_battle_protected:
+            from ai.predictive import initial, projected_battle, stat
+            ready=v.battle_ready_slots
+            attackers=[m for m in own if m.face_up and m.in_attack and not m.cannot_attack
+                       and m.card.code!=WIZARD and (ready is None or m.slot in ready)]
+            safe=any(not t.effect_protection and not t.battle_protection and t.face_up and t.card
+                     and not t.battle_target_restricted and any(stat(m,True)>stat(t,t.in_attack) for m in attackers)
+                     for t in enemy)
+            if safe:
+                state=initial(v)
+                from dataclasses import replace
+                if ready is not None:
+                    state=replace(state,own=tuple(replace(m,cannot_attack=True) if m.slot not in ready else m for m in state.own))
+                after=projected_battle(state,rule_trades=True)
+                if after.enemy_life<=0 or (len(after.opp)<len(enemy) and len(after.own)==len(own)
+                        and after.life>=v.life and not any(m.card and m.in_attack and m.card.attack>own_strength for m in after.opp)):
+                    return -10000
         # A lone Wizard facing a superior board is a reasonable comeback gamble.
         if enemy_strength>own_strength and len(own)==1 and enemy_value>=1400:
             return 52
