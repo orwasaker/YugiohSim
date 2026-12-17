@@ -2072,6 +2072,16 @@ def apply_shared_preferences(v,ranked,profile=None,plan_intents=None):
             for j,x in enumerate(result):
                 if building(x) and w.score<=x.score<1800:
                     result[j]=_with_score(x,w.score-.01,"resolve_time_wizard_before_board_investment")
+    from ai.arkana_strings_policy import CANNON,CALL,FAITH,value as arkana_value,recovery_rank
+    for i,item in enumerate(result):
+        c=item.choice
+        code=c.card.code if c.card else c.source_code
+        if v.effect_code==FAITH and c.card and not c.opposing_target and c.action in ("grave_target","select_card","select_toggle","effect_target"):
+            result[i]=_with_score(item,recovery_rank(v,c.card),"faith_contextual_spell_recovery")
+        elif code in (CANNON,CALL) or v.effect_code in (CANNON,CALL):
+            rank=arkana_value(c,v)
+            if rank is not None:
+                result[i]=_with_score(item,rank,"cannon_or_call_tactical_policy")
     # Absolute field priority: never replace an active Ocean with Umi.
     # Apply last so predictive and tactical bonuses cannot override it.
     from ai.early_rules import field_codes
