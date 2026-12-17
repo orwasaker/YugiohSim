@@ -2252,6 +2252,20 @@ class PlayableDuel:
                         if wanted is not None:
                             self.respond(player,wanted,actions[wanted.index])
                             continue
+                # Fairy Box upkeep is distinct from its battle coin prompts.
+                if (self.phase[0]=="standby" and not view.opponent_turn
+                        and view.effect_code==21598948
+                        and 21598948 in view.own_face_up_backrow
+                        and {c.action for c in choices}=={"yes","no"}):
+                    from ai.odion_policy import maintain_fairy_box
+                    keep=maintain_fairy_box(view)
+                    wanted=next((c for c in choices if c.action==("yes" if keep else "no")),None)
+                    if wanted is not None:
+                        from ai.decks.beatdown import ScoredChoice
+                        ranked=[ScoredChoice(c,{"fairy_box_maintenance":100 if c.index==wanted.index else -100}) for c in choices]
+                        self.decision_logs[player].record(view,choices,ranked,wanted,self.phase,kind,False,self.resources)
+                        self.respond(player,wanted,actions[wanted.index])
+                        continue
                 # Mirror Wall's script asks for 2000 LP at our standby.
                 if (self.phase[0]=="standby" and not view.opponent_turn
                         and view.effect_code==22359980
