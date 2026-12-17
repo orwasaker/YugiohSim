@@ -7,7 +7,10 @@ STEIN=69015963
 ENERGY=79323590
 CEASEFIRE=36468556
 RECEIVE=63689843
-TRAPS={CEASEFIRE,RECEIVE}
+GRAVITY=85742772
+INFINITE=94163677
+MUKA=46657337
+TRAPS={CEASEFIRE,RECEIVE,GRAVITY}
 
 def active_energy(v):
     own=v.active_own_backrow if v.active_own_backrow is not None else v.own_face_up_backrow
@@ -39,8 +42,26 @@ def value(c,v):
             return 1400 if stein.in_attack else -10000
     if a=="set_spell_trap" and code in TRAPS:
         return -10000 if r.trap_negated or r.trap_prohibited else 70
-    if a in ("activate","chain") and code in TRAPS|{STEIN,ENERGY}:
+    if a in ("activate","chain") and code in TRAPS|{STEIN,ENERGY,INFINITE}:
         if card_activation_state(c,v):return -10000
+        if code==GRAVITY:
+            if c.origin_face_up or GRAVITY in v.own_face_up_backrow or GRAVITY in v.opposing_backrow:return -10000
+            own=[m for m in v.own if m.card and m.face_up and m.in_attack and not m.cannot_attack]
+            enemy=[m for m in v.opposing if m.card and m.face_up and m.in_attack and not m.cannot_attack]
+            incoming=next((m for m in enemy if m.slot==v.incoming_attacker_slot),None)
+            if v.opponent_turn and v.battle_active and not v.battle_damage_resolved and incoming and incoming.card.level>=4:
+                from ai.early_defense import incoming_damage
+                if incoming_damage(v)>=v.life:return 25000
+                # Activate at attack declaration to stop dangerous attacks.
+                if incoming_damage(v)>=1000:return 1200
+            blocked_own=sum(m.card.attack for m in own if m.card.level>=4)
+            blocked_enemy=sum(m.card.attack for m in enemy if m.card.level>=4)
+            return 950 if blocked_enemy>blocked_own and blocked_enemy>=1500 else -10000
+        if code==INFINITE:
+            if c.origin_face_up or INFINITE in v.own_face_up_backrow or INFINITE in v.opposing_backrow:return -10000
+            hand_size=len(v.hand)-int(c.origin_zone==2)
+            muka=any(h.code==MUKA for h in v.hand) or any(m.card and m.card.code==MUKA for m in v.own)
+            return 85 if hand_size>6 or (hand_size>=5 and muka) else -10000
         if code==RECEIVE:return 1300
         if code==CEASEFIRE:
             types=dict(v.card_types)
