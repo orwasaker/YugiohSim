@@ -2051,6 +2051,27 @@ def apply_shared_preferences(v,ranked,profile=None,plan_intents=None):
         expiring=material.slot in v.stolen_slots and material.slot not in v.equipped_control_slots
         if not worthwhile and not expiring:
             result[i]=_with_score(item,min(item.score,-10000),"panther_preserve_tribute_material")
+    # Resolve a worthwhile Time Wizard gamble before investing in bodies
+    # or equips that would be lost on the wrong coin result. Do not promote
+    # a rejected gamble or outrank guaranteed removal and lethal lines.
+    from ai.joey_pegasus_policy import value as joey_pegasus_value
+    wizard=[(i,x) for i,x in enumerate(result) if x.choice.action=="activate"
+            and (x.choice.card.code if x.choice.card else x.choice.source_code)==71625222
+            and x.score>0 and (joey_pegasus_value(x.choice,v) or 0)>0]
+    if wizard:
+        i,w=max(wizard,key=lambda pair:pair[1].score)
+        from ai.predictive import EQUIPS
+        types=dict(v.card_types)
+        def building(x):
+            c=x.choice
+            code=c.card.code if c.card else c.source_code
+            return c.action in ("normal_summon","special_summon","set_monster","reposition") or (
+                c.action=="activate" and (code in EQUIPS or bool(types.get(code,0)&0x40000)))
+        other=max((x.score for x in result if not building(x) and x.choice.index!=w.choice.index),default=-10000)
+        if w.score>=other:
+            for j,x in enumerate(result):
+                if building(x) and w.score<=x.score<1800:
+                    result[j]=_with_score(x,w.score-.01,"resolve_time_wizard_before_board_investment")
     # Absolute field priority: never replace an active Ocean with Umi.
     # Apply last so predictive and tactical bonuses cannot override it.
     from ai.early_rules import field_codes
