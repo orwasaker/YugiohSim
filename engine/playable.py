@@ -2212,6 +2212,29 @@ class PlayableDuel:
                     if wanted is not None:
                         self.respond(player,wanted,actions[wanted.index])
                         continue
+                # Core description 31 asks whether to bypass opposing monsters.
+                if kind==YES_NO and actions[0].description==31 and self.attack_cost_source is not None and self.attack_cost_source[0]==player:
+                    attacker=next((m for m in view.own if m.slot==self.attack_cost_source[1] and m.card),None)
+                    if attacker is not None:
+                        # Direct damage is normally preferable; take a safe
+                        # profitable removal instead only if direct is not lethal.
+                        from ai.predictive import stat
+                        atk=stat(attacker,True)
+                        remove=any(m.face_up and m.card and not m.battle_protection and not m.battle_target_restricted
+                                   and atk>stat(m,m.in_attack) and m.card.attack>=max(1800,atk)
+                                   for m in view.opposing)
+                        yes=atk>=view.opposing_life or not remove
+                        wanted=next((c for c in choices if c.action==("yes" if yes else "no")),None)
+                        if wanted is not None:
+                            self.respond(player,wanted,actions[wanted.index])
+                            continue
+                # Mirror Wall's script asks for 2000 LP at our standby.
+                if kind==YES_NO and actions[0].description==(22359980<<20):
+                    from ai.joey_pegasus_policy import maintain_wall
+                    wanted=next((c for c in choices if c.action==("yes" if maintain_wall(view) else "no")),None)
+                    if wanted is not None:
+                        self.respond(player,wanted,actions[wanted.index])
+                        continue
                 profile = self.ai_profiles[player]
                 planning = kind == IDLE and profile not in RULE_PILOTS and (profile in YUGI_DECKS or profile in KAIBA_DECKS or profile in IMPORTED or profile.startswith("ydke_"))
                 predictions = {} if self.detailed_ai_logs else None
