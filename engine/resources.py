@@ -13,6 +13,7 @@ DEFAULT_INSTALL = Path(r"C:\Games\ProjectIgnis")
 UPDATE_PATH = Path("repositories/delta-bagooska")
 TCG_PICTURES = Path(__file__).resolve().parent.parent / ".reference" / "tcg_cards"
 IMPORTED_PICTURES = TCG_PICTURES.parent.parent / "card_images"
+BLUE_EYES_ULTIMATE_DRAGON = 23995346
 IMPERIAL_ORDER = 61740673
 PRE_ERRATA_IMPERIAL_ORDER = 511002996
 IMPERIAL_ORDER_PRINTS = frozenset((IMPERIAL_ORDER, PRE_ERRATA_IMPERIAL_ORDER))
@@ -119,8 +120,19 @@ class Resources:
             "Banish 2 other cards from your GY; add this card to your hand",
         ) + ("",) * 14
 
+        ultimate_scan = TCG_PICTURES / "blue_eyes_ultimate_dragon_original.jpg"
+        if not ultimate_scan.is_file():
+            ultimate_scan = self.install / "pics" / f"{BLUE_EYES_ULTIMATE_DRAGON}.jpg"
+        fixed_images = {}
+        if ultimate_scan.is_file():
+            fixed_images = {
+                code: ultimate_scan.resolve() for code, card in self.cards.items()
+                if card.name.casefold() == "blue-eyes ultimate dragon"
+                or (card.alias == BLUE_EYES_ULTIMATE_DRAGON
+                    and card.name.casefold().startswith("blue-eyes ultimate dragon ("))
+            }
         self.artwork = ArtworkLibrary(self.cards, TCG_PICTURES, self.install / "pics", TCG_ARTWORK_CODES,
-                                      imported=IMPORTED_PICTURES)
+                                      imported=IMPORTED_PICTURES, fixed_images=fixed_images)
 
         # Repository updates take priority over bundled scripts. Archive and
         # user expansion scripts can be added once custom-card precedence is defined.
@@ -162,6 +174,9 @@ class Resources:
         return self.default_card_image(code)
 
     def default_card_image(self, code):
+        fixed = self.artwork.fixed_images.get(code)
+        if fixed is not None:
+            return str(fixed)
         if code == CUSTOM_CARD_CODE:
             # Local custom art must not depend on the remote anime-card
             # catalogue. Accept the packaged image and the original

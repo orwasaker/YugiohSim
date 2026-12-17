@@ -917,13 +917,6 @@ func _input(event: InputEvent) -> void:
 				return
 			dragged_face = image(stage, drag_face.texture, Rect2(point, drag_face.size))
 			dragged_face.z_index = 5
-			var outline := ReferenceRect.new()
-			outline.editor_only = false
-			outline.border_color = Color.GOLD
-			outline.border_width = 1.5
-			outline.mouse_filter = MOUSE_FILTER_IGNORE
-			outline.size = dragged_face.size
-			dragged_face.add_child(outline)
 			if drag_section != "catalog" and is_instance_valid(drag_face):
 				drag_original = drag_face.modulate
 				drag_face.modulate.a = 0.35

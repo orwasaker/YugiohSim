@@ -56,6 +56,21 @@ class ArtworkTests(unittest.TestCase):
         (self.installed / "101.jpg").unlink()
         self.assertIsNone(library.selected_path(100))
 
+    def test_fixed_artwork_takes_priority_over_saved_selection_and_hd_import(self):
+        library = self.library()
+        key = library.keys[100]
+        library.select(key, "1:101.jpg")
+        (self.imported / "100.png").write_bytes(b"import")
+        original = self.installed / "100.jpg"
+        restored = ArtworkLibrary(
+            self.cards, self.reference, self.installed, preferences=self.prefs, imported=self.imported,
+            fixed_images={100: original, 101: original})
+        self.assertEqual(restored.selected_path(100), original)
+        self.assertEqual(restored.selected_path(101), original)
+        self.assertIsNone(restored.entry(key, str))
+        with self.assertRaisesRegex(ValueError, "fixed artwork"):
+            restored.select(key, "1:101.jpg")
+
     def test_import_loads_by_passcode_and_respects_saved_choices(self):
         image = self.imported / "100.png"
         image.write_bytes(b"import")

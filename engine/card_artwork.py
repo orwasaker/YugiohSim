@@ -10,7 +10,8 @@ PREFERENCES = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "YugiohSi
 
 
 class ArtworkLibrary:
-    def __init__(self, cards, reference, installed, artwork_codes=None, preferences=None, *, imported=None):
+    def __init__(self, cards, reference, installed, artwork_codes=None, preferences=None, *,
+                 imported=None, fixed_images=None):
         self.cards = cards
         self.roots = (Path(reference), Path(installed))
         if imported is not None:
@@ -18,6 +19,7 @@ class ArtworkLibrary:
             self.roots += (Path(imported),)
         self.preferences_path = Path(preferences) if preferences is not None else PREFERENCES
         self.artwork_codes = dict(artwork_codes or {})
+        self.fixed_images = dict(fixed_images or {})
         self.groups = defaultdict(list)
         self.keys = {}
         # Identical printed names and card types group alternate passcodes
@@ -91,6 +93,8 @@ class ArtworkLibrary:
         return result
 
     def selected_path(self, code):
+        if code in self.fixed_images:
+            return self.fixed_images[code]
         key = self.keys.get(code)
         selected = self.preferences.get(key, "")
         if ":" in selected:
@@ -112,7 +116,7 @@ class ArtworkLibrary:
 
     def entry(self, key, default_image, indexes=None):
         codes = self.groups.get(key)
-        if not codes:
+        if not codes or any(code in self.fixed_images for code in codes):
             return None
         # Avoid hashing singleton images when building the catalog.
         candidates = self._candidates(key, indexes)
@@ -149,6 +153,8 @@ class ArtworkLibrary:
     def select(self, key, variant):
         if not isinstance(key, str) or key not in self.groups or not isinstance(variant, str):
             raise ValueError("Invalid card or artwork selection.")
+        if any(code in self.fixed_images for code in self.groups[key]):
+            raise ValueError("This card uses fixed artwork.")
         if variant and not any(option["id"] == variant for option in self._candidates(key)):
             raise ValueError("That artwork is no longer available.")
         updated = dict(self.preferences)
