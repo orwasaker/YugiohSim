@@ -13,7 +13,7 @@ from ai.floodgates import restrictions, spell_type, MONSTER_GATES, BACKROW_GATES
 UNITED_WE_STAND=56747793
 MAGE_POWER=83746708
 DYNAMIC_EQUIPS={UNITED_WE_STAND,MAGE_POWER}
-EQUIPS={40619825:1000,65169794:500,98495314:500,64047146:700,99597615:700,83225447:700,22046459:0,UNITED_WE_STAND:0,MAGE_POWER:0}
+EQUIPS={82878489:700,40619825:1000,65169794:500,98495314:500,64047146:700,99597615:700,83225447:700,22046459:0,UNITED_WE_STAND:0,MAGE_POWER:0}
 MONSTER_REBORN={83764718,83764719}
 REBORN=MONSTER_REBORN|{70828912}
 TEMPORARY_CONTROL={4031928,87910978}
@@ -100,6 +100,7 @@ class State:
     set_spell_codes: tuple=()
     own_deck_counts: tuple=()
     opening_turn: bool=False
+    card_attributes: tuple=()
 
 def initial(v):
     return State(v.hand,v.own,v.opposing,v.own_grave,v.opposing_grave,v.own_backrow,v.opposing_backrow,v.normal_available,v.life,v.opposing_life,v.deck_count,v.opposing_deck_count,v.opposing_hand_count,v.extra_cards,v.stolen_slots,battle=v.battle_available,types=v.card_types,original_attacks=v.original_attacks,position_locks=v.position_locks,equips=v.equip_links,external_tributes=v.extra_tribute_slots,own_face_up_backrow=v.own_face_up_backrow if v.active_own_backrow is None else v.active_own_backrow,
@@ -111,7 +112,7 @@ def initial(v):
                  original_defenses=v.original_defenses,absorption_used=v.relinquished_used_slots,
                  active_other_backrow=v.active_opposing_backrow,disabled_floodgates=v.disabled_floodgates,
                  ready_set_spells=v.ready_set_spells,set_spell_codes=v.set_spell_codes,own_deck_counts=v.own_deck_counts,
-                 opening_turn=v.turn==1 and not v.opponent_turn)
+                 opening_turn=v.turn==1 and not v.opponent_turn,card_attributes=v.card_attributes)
 
 def remove(seq,item):
     a=list(seq); a.remove(item); return tuple(a)
@@ -812,6 +813,8 @@ def equip_context_allowed(s,code,m,opposing=False):
     With battle unavailable, a lone harmless live Wall is not a reason
     to expose equipment before the next turn."""
     if not m or not m.card or not m.face_up or m.effect_target_restricted:
+        return False
+    if code==82878489 and (opposing or not dict(s.card_attributes).get(m.card.code,0)&0x10):
         return False
     if opposing and code==22046459 and not m.in_attack:
         return False
