@@ -19,14 +19,17 @@ def viable(deck_counts,hand,grave,field,backrow,lost):
     lost=set(lost)-hand
     backup=BACKUP in hand or BACKUP in backrow or deck_counts.get(BACKUP,0)>0
     penguin=PENGUIN in hand or PENGUIN in field or deck_counts.get(PENGUIN,0)>0
+    revival=any(code in hand or code in backrow or deck_counts.get(code,0)>0 for code in REVIVE)
     for code in EXODIA-hand:
-        if code in lost:
-            return False
+        # A transferred or banished copy is not proof that all copies
+        # are lost. Check actual remaining accessible copies first.
         if deck_counts.get(code,0)>0:
             continue
         if code in grave and code!=HEAD and backup:
             continue
         if code in field and penguin:
+            continue
+        if code in grave and revival and penguin:
             continue
         return False
     return True
@@ -108,6 +111,14 @@ def apply(v,result):
                 score(i,min(item.score,-10000),"simon_save_backup")
         elif v.effect_code==PENGUIN and code in EXODIA and c.target_zone==4 and not c.opposing_target:
             score(i,max(item.score,100000),"simon_return_field_piece")
+        elif v.effect_code in REVIVE and code in EXODIA and c.target_zone==16 and not c.opposing_target:
+            missing=code not in {h.code for h in v.hand} and dict(v.own_deck_counts).get(code,0)==0
+            backup_route=code!=HEAD and backup_available
+            penguin=any(h.code==PENGUIN for h in v.hand) or any(m.card and m.card.code==PENGUIN for m in v.own) or dict(v.own_deck_counts).get(PENGUIN,0)>0
+            if missing and penguin and not backup_route:
+                score(i,100000,"simon_revival_for_penguin_recovery")
+            else:
+                score(i,-10000000,"simon_avoid_unnecessary_piece_revival")
         elif v.effect_code in REVIVE and code in SEARCHERS and c.target_zone==16 and not c.opposing_target and item.score>0:
             score(i,item.score+50,"simon_recycle_searcher")
     # Shared scoring may have picked a piece as its preferred defensive
