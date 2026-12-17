@@ -12,6 +12,9 @@ TRAPS={WIDE,CYLINDER,JUDGMENT,FAIRY,THORN,ANTI,GRYPHON,DARKNESS}
 def value(c,v):
     a=c.action
     code=c.card.code if c.card else c.source_code
+    # The optional attack effect is free; upkeep is a separate standby prompt.
+    if a in ("yes","no") and v.battle_active and v.opponent_turn and not v.battle_damage_resolved and (v.effect_code==FAIRY or code==FAIRY):
+        return 100 if a=="yes" else -100
     if code not in TRAPS:return None
     r=from_view(v)
     if a=="set_spell_trap":
