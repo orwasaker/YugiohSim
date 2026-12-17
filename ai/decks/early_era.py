@@ -224,6 +224,9 @@ def tactical(c,v,profile,mandatory):
     from ai.machine_harpie_policy import value as machine_harpie_value
     special_value=machine_harpie_value(c,v)
     if special_value is not None:return special_value
+    from ai.joey_pegasus_policy import value as joey_pegasus_value
+    special_value=joey_pegasus_value(c,v)
+    if special_value is not None:return special_value
     threat=strongest_attack(v.opposing); strength=strongest_attack(v.own)
     if a=="set_spell_trap":
         deferred=delayed_spell_value(card,v)
