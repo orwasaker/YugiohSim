@@ -1,0 +1,80 @@
+"""Shared Cyber-Stein and Shadi burn policies; native legality is authoritative."""
+from dataclasses import replace
+from ai.floodgates import from_view, card_activation_state
+from ai.observation import Monster
+
+STEIN=69015963
+ENERGY=79323590
+CEASEFIRE=36468556
+RECEIVE=63689843
+TRAPS={CEASEFIRE,RECEIVE}
+
+def active_energy(v):
+    own=v.active_own_backrow if v.active_own_backrow is not None else v.own_face_up_backrow
+    enemy=v.active_opposing_backrow if v.active_opposing_backrow is not None else v.opposing_backrow
+    return 0 if from_view(v).spell_negated else own.count(ENERGY)+enemy.count(ENERGY)
+
+def stein_value(v,card):
+    if v.life<=5000 or len(v.own)>=5:return -10000
+    from ai.predictive import initial, projected_battle, opponent_reply
+    s=initial(v)
+    slot=next(i for i in range(5) if all(m.slot!=i for m in v.own))
+    future=replace(s,life=v.life-5000,own=s.own+(Monster(slot,card,True,True),))
+    if v.battle_available:
+        win=projected_battle(future,rule_trades=True)
+        if win.enemy_life<=0 and win.life>0:return 25000
+    threat=max((m.card.attack for m in v.opposing if m.face_up and m.card),default=0)
+    # A nonlethal 5000 payment needs a dominant monster and a life buffer.
+    if future.life<2000 or card.attack<=max(2500,threat):return -10000
+    if any(m.card and m.face_up and m.card.attack>=card.attack for m in v.own):return -10000
+    return 110+card.attack/100
+
+def value(c,v):
+    a=c.action
+    code=c.card.code if c.card else c.source_code
+    r=from_view(v)
+    if a=="set_spell_trap" and code in TRAPS:
+        return -10000 if r.trap_negated or r.trap_prohibited else 70
+    if a in ("activate","chain") and code in TRAPS|{STEIN,ENERGY}:
+        if card_activation_state(c,v):return -10000
+        if code==RECEIVE:return 1300
+        if code==CEASEFIRE:
+            types=dict(v.card_types)
+            known=sum(bool(types.get(m.card.code,0)&0x20) for m in v.own+v.opposing if m.card and (m in v.own or m.face_up))
+            damage=500*known
+            threatened=c.origin_slot in v.threatened_own_backrow_slots or (not v.chain_is_own and v.chain_code in (19613556,18144507,18144506))
+            if damage>=v.opposing_life:return 25000
+            lost_flip=any(m.card and not m.face_up and types.get(m.card.code,0)&0x200000 for m in v.own)
+            return 1250 if (damage>=1500 and not lost_flip) or (damage>0 and threatened) else -10000
+        if code==STEIN:
+            if v.opponent_turn or r.monster_negated:return -10000
+            return max((stein_value(v,h) for h in v.extra_cards if dict(v.card_types).get(h.code,0)&0x40),default=-10000)
+        if code==ENERGY:
+            n=active_energy(v)+1
+            if c.origin_face_up or v.life<=1000*n:return -10000
+            if v.normal_available and any(h.level<=4 and dict(v.card_types).get(h.code,0)&1 for h in v.hand):return -10000
+            own=max((m.card.attack for m in v.own if m.face_up and m.in_attack and m.card),default=0)
+            enemy=max((m.card.attack for m in v.opposing if m.face_up and m.in_attack and m.card),default=0)
+            if not v.own or own<enemy:return -10000
+            return 65 if v.opposing_life<=3000*n or v.life>v.opposing_life+1000 else -10000
+    if v.effect_code==STEIN and c.card and not c.opposing_target and a in ("effect_summon_target","select_card","select_toggle","effect_target","grave_target"):
+        if c.target_zone==64 or dict(v.card_types).get(c.card.code,0)&0x40:return 1000+c.card.attack/10
+    return None
+
+def apply(v,result):
+    from ai.decks.beatdown import ScoredChoice
+    n=active_energy(v)
+    for i,item in enumerate(result):
+        if item.score<=-100000000:continue
+        c=item.choice
+        score=value(c,v)
+        if score is not None:
+            result[i]=ScoredChoice(c,{"seto_shadi_policy":score})
+        # The cost applies to playing cards directly from hand, not attacks
+        # or effects of cards already on the field. Native core handles payment.
+        if n and (c.action in ("normal_summon","set_monster","set_spell_trap","special_summon") and c.origin_zone in (0,2) or c.action=="activate" and c.origin_zone==2):
+            current=result[i]
+            if v.life<=500*n:
+                result[i]=ScoredChoice(c,{"chain_energy_unaffordable":-1000000000})
+            elif current.score>0 and current.score<1800:
+                result[i]=ScoredChoice(c,{"chain_energy_hand_cost":current.score-10*n*(2 if v.life<=2000 else 1)})
