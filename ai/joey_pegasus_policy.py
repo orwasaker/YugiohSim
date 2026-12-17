@@ -57,3 +57,26 @@ def value(c,v):
         defense=target.card.attack if target.in_attack else target.card.defense
         return 95 if atk>=defense and atk//2<defense else 45 if target.in_attack and atk>defense else -25
     return None
+
+
+def maintain_wall(v):
+    """Keep Wall only when the public board justifies its 2000 LP upkeep."""
+    if v.life<=2000 or from_view(v).trap_negated:
+        return False
+    enemy=[m for m in v.opposing if m.face_up and m.card and not m.cannot_attack]
+    if not enemy:
+        return False
+    originals=dict(v.original_attacks)
+    # Current ATK may already be halved by Mirror Wall. Estimate the
+    # unmodified threat conservatively from known printed and current ATK.
+    threats=[max(m.card.attack,originals.get(m.card.code,m.card.attack)) for m in enemy]
+    defenders=[m.card.attack if m.in_attack else m.card.defense for m in v.own if m.card]
+    strongest=max(defenders,default=0)
+    saved=sum(a-a//2 for a in threats if a>strongest)
+    protected=any(a>defense>=a//2 and defense>=1400 for a in threats for defense in defenders)
+    vulnerable=any(a//2>strongest for a in threats)
+    if not defenders:
+        return sum(threats)>=v.life and sum(a//2 for a in threats)<v.life-2000
+    if vulnerable and v.life-2000<=sum(a//2 for a in threats if a//2>strongest):
+        return False
+    return (protected and v.life>=4000) or (saved>2000 and v.life-2000>sum(a//2 for a in threats if a//2>strongest))
