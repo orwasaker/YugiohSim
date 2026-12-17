@@ -211,6 +211,23 @@ def shared_destiny_preferences(v,result,profile=None,plan_intents=None):
     if profile=="kaiba_j" and viable:
         clear_equipped_zones(v,result,plan_intents)
 
+def final_zone_reservation(v,result):
+    """Keep all remaining letter zones free once F is available.
+    Ordinary one-shot spells can still use and vacate a free zone."""
+    if not combo_possible(v) or not (board_present(v) or any(h.code==BOARD for h in v.hand)):
+        return
+    types=dict(v.card_types)
+    for i,item in enumerate(result):
+        c=item.choice
+        code=c.card.code if c.card else c.source_code
+        if code in PIECES or types.get(code,0)&FIELD:
+            continue
+        if c.action=="set_spell_trap" or (c.action=="activate" and not c.origin_face_up
+                and c.origin_zone in (0,2,8) and (types.get(code,0)&PERSISTENT or code in LINGERING or code==97077563)):
+            if item.score>=1800 and c.action=="activate":
+                continue # verified lethal lines take precedence
+            result[i]=ScoredChoice(c,{"destiny_reserve_all_remaining_letters":-1000000000})
+
 def equipped_zone_count(v,slots):
     """Only our equipment leaves our own S/T row."""
     slots=set(slots)
