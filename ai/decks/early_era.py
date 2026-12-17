@@ -215,6 +215,9 @@ def soul_exchange_followups(v):
 
 def tactical(c,v,profile,mandatory):
     a=c.action; card=c.card; code=card.code if card else c.source_code
+    from ai.ritual_policy import boss_ritual_value
+    ritual=boss_ritual_value(c,v)
+    if ritual is not None:return ritual
     from ai.seto_shadi_policy import value as seto_shadi_value
     seto_shadi=seto_shadi_value(c,v)
     if seto_shadi is not None:return seto_shadi
