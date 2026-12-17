@@ -1,5 +1,9 @@
 # WC 2004 roster portraits
 
+The roster uses the user-supplied `profiles.png` sheet of original World Championship Tournament 2004 icons. The sheet credits Ragengow for ripping the sprites.
+
+## Previous portraits
+
 The Duel Links icons are Konami artwork, sourced from [Yugipedia's character icon gallery](https://yugipedia.com/wiki/List_of_Yu-Gi-Oh!_Duel_Links_icons#Character_icons).
 
 - [Tristan Taylor](https://yugipedia.com/wiki/File:TristanTaylor-DULI-Icon-Unlock.png)

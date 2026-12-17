@@ -3,6 +3,7 @@ extends Control
 const Connection = preload("res://duel_connection.gd")
 const ArenaBackdrop = preload("res://arena_backdrop.gd")
 const DuelArt = preload("res://duel_art.gd")
+const WC2004Selector = preload("res://wc2004_selector.gd")
 const FieldSpellAssets = preload("res://field_spell_assets.gd")
 const DuelStats = preload("res://duel_stats.gd")
 const DuelTurnTimer = preload("res://duel_turn_timer.gd")
@@ -144,13 +145,6 @@ var instructions: Label
 var overlay: Control
 var snapshot: Dictionary = {}
 var deck_options: Array = []
-const WC2004_PORTRAIT_CROPS := {
-	"rare_hunter": Rect2(54, 0, 254, 254),
-	"strings": Rect2(132, 0, 226, 226),
-	"shadi": Rect2(62, 0, 330, 330),
-	"simon": Rect2(141, 9, 97, 97),
-	"duel_computer": Rect2(135, 4, 103, 103),
-}
 var wc2004_roster: Array = []
 var wc2004_boosters: Array = []
 var wc2004_rewards := 0
@@ -158,6 +152,8 @@ var wc2004_trunk_size := 0
 var wc2004_open := false
 var wc2004_deck_library_open := false
 var wc2004_opponent := ""
+var wc2004_last_deck := ""
+var wc2004_starting_deck := ""
 var artwork_dialog: Window
 var artwork_entries: Array = []
 var artwork_list: ItemList
@@ -275,6 +271,7 @@ func _ready() -> void:
 	if not smoke_mode:
 		var settings := ConfigFile.new()
 		if settings.load(SETTINGS_PATH) == OK:
+			wc2004_last_deck = str(settings.get_value("wc2004", "last_deck", ""))
 			var saved_folders = settings.get_value("deck_menu", "folders", [])
 			if saved_folders is Array and saved_folders.size() == deck_folders.size():
 				for seat in range(deck_folders.size()):
@@ -761,6 +758,8 @@ func _process(_delta: float) -> void:
 func send(request: Dictionary, keep_deck_list := false) -> void:
 	if duel_paused or pending or playing_animation:
 		return
+	if request.get("command") == "start" and request.has("wc2004_duelist"):
+		wc2004_starting_deck = str(request.deck)
 	if is_instance_valid(deck_list) and not keep_deck_list:
 		deck_list.hide()
 		deck_list.queue_free()
@@ -883,6 +882,7 @@ func receive(message: Dictionary) -> void:
 	frame_number += 1
 	match str(message.get("type", "")):
 		"menu":
+			wc2004_starting_deck = ""
 			clicked_monster_flash = Vector3i(-1, -1, -1)
 			fusion_material_notice = false
 			fusion_mark_started.clear()
@@ -950,6 +950,10 @@ func receive(message: Dictionary) -> void:
 			if message.has("wc2004_prizes"):
 				show_wc2004_prizes(message.wc2004_prizes)
 		"duel":
+			if not wc2004_starting_deck.is_empty():
+				wc2004_last_deck = wc2004_starting_deck
+				wc2004_starting_deck = ""
+				save_settings()
 			if not bool(message.get("in_damage_step", false)):
 				hidden_battle_caption = Vector3i(-1, -1, -1)
 			if not snapshot.is_empty() and bool(snapshot.get("debug_mode", false)) and not bool(message.get("debug_mode", false)):
@@ -969,6 +973,7 @@ func receive(message: Dictionary) -> void:
 			if snapshot.prompt == null and snapshot.result == null:
 				schedule_duel_step()
 		"wc2004_error":
+			wc2004_starting_deck = ""
 			show_wc2004_dialog("WC 2004", str(message.message))
 		"import_error", "random_deck_error", "save_deck_error":
 			var alert := AcceptDialog.new()
@@ -979,6 +984,7 @@ func receive(message: Dictionary) -> void:
 			alert.canceled.connect(alert.queue_free)
 			alert.popup_centered(Vector2i(640, 180))
 		"error":
+			wc2004_starting_deck = ""
 			clicked_monster_flash = Vector3i(-1, -1, -1)
 			previewed_discards.clear()
 			attack_clicked_at = -1
@@ -3652,6 +3658,7 @@ func save_settings() -> void:
 		settings.set_value("duel", "game_speed", effects.game_speed)
 		settings.set_value("duel", "music_volume", effects.sfx.music_volume)
 		settings.set_value("deck_menu", "folders", deck_folders)
+		settings.set_value("wc2004", "last_deck", wc2004_last_deck)
 		if settings.save(SETTINGS_PATH) != OK:
 			push_warning("Could not save the duel settings.")
 
@@ -3805,6 +3812,11 @@ func render_menu() -> void:
 	button_item(footer, "Card Artwork", show_artwork_menu)
 	button_item(footer, "WC 2004", func():
 		wc2004_open = true
+		for index in range(deck_options.size()):
+			if deck_options[index].id == wc2004_last_deck:
+				deck_indices[0] = index
+				deck_folders[0] = deck_folder(deck_options[index])
+				break
 		render_menu())
 	spacer(footer)
 	var launch := button_item(footer, "Start Duel", func():
@@ -3826,70 +3838,20 @@ func render_wc2004_menu() -> void:
 	content.add_child(rule())
 
 	var split := row(content, 16)
-	var roster_panel := panel(split, DEEP, BORDER, 8)
-	roster_panel.custom_minimum_size.x = 462
-	var roster_content := padded_column(roster_panel, 14, 14, 7)
-	var header := row(roster_content, 8)
-	label_item(header, "DUELIST", 13, GOLD)
-	spacer(header)
-	label_item(header, "W  /  L  /  D", 13, GOLD).custom_minimum_size.x = 92
-
-	var scroll := ScrollContainer.new()
-	scroll.custom_minimum_size.y = 312
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	scroll.follow_focus = true
-	roster_content.add_child(scroll)
-	var roster := column(scroll, 7)
-	roster.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var opponents := ButtonGroup.new()
-	var buttons := {}
-	var level := 0
-	for duelist: Dictionary in wc2004_roster:
-		if int(duelist.level) != level:
-			level = int(duelist.level)
-			label_item(roster, "LEVEL %d" % level, 12, MUTED)
-		var line := row(roster, 8)
-		var accent := Color.html(duelist.color)
-		var badge := panel(line, accent.darkened(0.78), accent.darkened(0.38), 6)
-		badge.custom_minimum_size.x = 42
-		var portrait_path := ProjectSettings.globalize_path("res://assets/wc2004_portraits/%s.png" % duelist.id)
-		var portrait := texture_at(portrait_path) if FileAccess.file_exists(portrait_path) else null
-		if portrait != null:
-			# The Duel Links files place the character to the right of a wide banner.
-			var face := AtlasTexture.new()
-			var side := minf(portrait.get_width(), portrait.get_height())
-			face.atlas = portrait
-			face.region = WC2004_PORTRAIT_CROPS.get(duelist.id, Rect2(portrait.get_width() - side, 0, side, side))
-			face.filter_clip = true
-			var icon := TextureRect.new()
-			icon.texture = face
-			icon.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
-			icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-			icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-			icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			badge.add_child(icon)
-		else:
-			var icon := label_item(badge, duelist.icon, 22, accent)
-			icon.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		var selection := button_item(line, "%s  ·  %s" % [duelist.name, duelist.theme],
-			func(): wc2004_opponent = duelist.id)
-		selection.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		selection.clip_text = true
-		selection.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		selection.custom_minimum_size.y = 42
-		selection.toggle_mode = true
-		selection.button_group = opponents
-		buttons[duelist.id] = selection
-		label_item(line, "%d  /  %d  /  %d" % duelist.record, 15, IVORY).custom_minimum_size.x = 92
+	var selector := WC2004Selector.new()
+	split.add_child(selector)
 
 	var player_panel := panel(split, DEEP, BORDER, 8)
 	player_panel.custom_minimum_size.x = 355
 	var player := padded_column(player_panel, 18, 14, 12)
 	label_item(player, "YOUR DECK", 13, GOLD)
 	add_menu_deck_selectors(player, 0)
-	button_item(player, "Game Specific Deck Editor", func():
+	var game_editor := button_item(player, "Game Specific Deck Editor", func():
 		wc2004_deck_library_open = true
 		render_menu())
+	game_editor.add_theme_stylebox_override("normal", box(Color("#32204e"), Color("#8162af"), 5, 1, 12))
+	game_editor.add_theme_stylebox_override("hover", box(Color("#4b2d70"), Color("#bf98f1"), 5, 1, 12))
+	game_editor.add_theme_stylebox_override("pressed", box(Color("#5a3584"), Color("#d3b5f8"), 5, 1, 12))
 	var random_deck := button_item(player, "Generate Random Deck", func():
 		send({"command": "wc2004_random_deck"}))
 	random_deck.tooltip_text = "45–50 Main Deck cards, balanced Monsters / Spells / Traps; 0–15 Extra Deck cards. Replaces the previous random deck."
@@ -3909,26 +3871,16 @@ func render_wc2004_menu() -> void:
 			"house_rules": house_rules}), true)
 	launch.custom_minimum_size = Vector2(172, 44)
 	ui_buttons["start"] = launch
+	selector.selection_changed.connect(func(id: String, available: bool):
+		wc2004_opponent = id
+		launch.disabled = not available)
+	var profiles := texture_at(ProjectSettings.globalize_path("res://assets/wc2004_portraits/profiles.png"))
+	selector.setup(wc2004_roster, wc2004_opponent, str(deck_options[deck_indices[0]].id), profiles)
+	ui_buttons["wc2004_selector"] = selector
 	var refresh_opponents := func(_index: int):
-		var deck_id := str(deck_options[deck_indices[0]].id)
-		var first := ""
-		for duelist: Dictionary in wc2004_roster:
-			var selection: Button = buttons[duelist.id]
-			var deck_reason := str(duelist.get("blocked_decks", {}).get(deck_id, ""))
-			selection.disabled = not duelist.available or not deck_reason.is_empty()
-			selection.tooltip_text = str(duelist.get("locked_reason", "")) if deck_reason.is_empty() else deck_reason
-			if first.is_empty() and not selection.disabled:
-				first = duelist.id
-		if not buttons.has(wc2004_opponent) or buttons[wc2004_opponent].disabled:
-			wc2004_opponent = first
-		if buttons.has(wc2004_opponent):
-			buttons[wc2004_opponent].set_pressed_no_signal(true)
-		launch.disabled = wc2004_opponent.is_empty()
-	refresh_opponents.call(0)
+		selector.set_player_deck(str(deck_options[deck_indices[0]].id))
 	ui_buttons["folder:0"].item_selected.connect(refresh_opponents)
 	ui_buttons["deck:0"].item_selected.connect(refresh_opponents)
-	if buttons.has(wc2004_opponent):
-		scroll.ensure_control_visible.call_deferred(buttons[wc2004_opponent])
 
 
 func show_wc2004_dialog(heading: String, message: String) -> void:
