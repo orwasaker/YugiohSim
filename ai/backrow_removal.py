@@ -57,6 +57,13 @@ def target_value(removal,opposing,slot,code,face,v):
     if opposing and face and code==65169794 and v.life<=500:return -10000
     if removal in FACEUP_ONLY and not face:return -10000
     if face and spent_chain_card(code,opposing,slot,v):return -10000
+    # A non-message occupying the fifth zone is the final obstacle to
+    # a live Destiny Board win. Never target a letter or Board itself.
+    if not opposing and 0<=slot<5 and code is not None:
+        from ai.kaiba_destiny import own_board_progress, occupied, PIECES
+        if code not in PIECES and own_board_progress(v)==4 and occupied(v)>=5:
+            return 500
+
     if face and opposing and code in SINGLE_MONSTER_LOCKS:
         if circle_unlock_value(v,slot,code)>0:
             return circle_unlock_value(v,slot,code)
