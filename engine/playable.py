@@ -2254,7 +2254,10 @@ class PlayableDuel:
                             continue
                 # Fairy Box upkeep is distinct from its battle coin prompts.
                 if (self.phase[0]=="standby" and not view.opponent_turn
-                        and view.effect_code==21598948
+                        and (view.effect_code==21598948 or (
+                            not view.effect_code and kind==YES_NO and actions[0].description is not None
+                            and actions[0].description in ((21598948<<20)+1,(21598948<<4)+1))
+                            or (not view.effect_code and any(c.source_code==21598948 for c in choices)))
                         and 21598948 in view.own_face_up_backrow
                         and {c.action for c in choices}=={"yes","no"}):
                     from ai.odion_policy import maintain_fairy_box
