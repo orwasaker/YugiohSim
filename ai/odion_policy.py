@@ -48,7 +48,7 @@ def value(c,v):
         return -25
     if code==ANTI:return 100 if not v.chain_is_own and v.chain_code==12580477 and v.own else -10000
     if code==GRYPHON:return 90 if not v.chain_is_own and v.chain_code in (18144506,18144507) and v.own_backrow else -10000
-    if code==DARKNESS:return 65 if any(m.card for m in v.opposing) and not v.own_grave and v.opposing_grave else -25
+    if code==DARKNESS:return -10000 # Native engine handles the targeted Monster Reborn response.
     if code==THORN:
         return 95 if not c.origin_face_up else -10000
     return None
