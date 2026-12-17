@@ -382,6 +382,8 @@ class PlayableDuel:
         self.chain_equips = []
         self.backrow_arrivals = {}
         self.revived_slots = set()
+        self.ai_reborn_slots = set()
+        self.ai_reborn_target = None
         self.decks_reversed = False
         self.visible_deck_cards = ({}, {})
         self.cyber_revealed = [None, None]
@@ -894,6 +896,8 @@ class PlayableDuel:
         elif kind == CHAINING:
             code, player, location, slot = unpack_from("<IBBI", body)
             self.activating_code = code
+            if code in (83764718,83764719):
+                self.ai_reborn_target = None
             if code==64631466 and location==LOCATION_MZONE:
                 self.ai_relinquished_used.add((player,slot))
             chain_id, = unpack_from("<I", body, 28)
@@ -961,6 +965,10 @@ class PlayableDuel:
                     self.visual_events.append({"type": "random_hand_selection", "player": seat, "slots": slots})
         elif kind == BECOME_TARGET:
             targets = [(seat, zone, slot) for seat, zone, slot, _ in iter_unpack("<BBII", body[4:])]
+            if self.activating_code in (83764718,83764719):
+                for seat,zone,slot in targets:
+                    if zone==LOCATION_GRAVE and 0<=slot<len(state.graves[seat]):
+                        self.ai_reborn_target=state.graves[seat][slot]
             fresh = [location for location in targets if location not in self.confirmed_targets]
             self.confirmed_targets.difference_update(targets)
             if fresh:
@@ -1193,6 +1201,12 @@ class PlayableDuel:
                     "grave_source_slot": slot,
                 }
             revival = from_grave is not None and location == LOCATION_MZONE and reason & REASON_SPSUMMON
+            if old_location==LOCATION_MZONE and (old_player,slot) in self.ai_reborn_slots:
+                self.ai_reborn_slots.discard((old_player,slot))
+                if location==LOCATION_MZONE:
+                    self.ai_reborn_slots.add((player,new_slot))
+            if revival and self.resolving_code in (83764718,83764719):
+                self.ai_reborn_slots.add((player,new_slot))
             if revival and self.resolving_chain:
                 self.revived_slots.add((player, new_slot))
             if from_grave is not None and not revival and not backrow_move:
@@ -2194,6 +2208,17 @@ class PlayableDuel:
                                opposing_normal_summon_slot=(self.last_normal_summon[1] if self.last_normal_summon is not None
                                    and self.last_normal_summon[0] != player else None))
                 choices = tuple(self.yugi_choice(choice, actions[choice.index], player, view) for choice in choices)
+                darkness=next((c for c in choices if c.action in ('activate','chain') and (c.card.code if c.card else c.source_code)==78637313),None)
+                if darkness is not None and view.chain_code in (83764718,83764719) and not view.chain_is_own:
+                    from ai.floodgates import from_view
+                    target=self.ai_reborn_target
+                    stronger=any(m.card and (player,m.slot) in self.ai_reborn_slots and (target is None or m.card.attack>target.attack) for m in view.own)
+                    if not stronger and not from_view(view).trap_negated and not from_view(view).trap_prohibited:
+                        from ai.decks.beatdown import ScoredChoice
+                        ranked=[ScoredChoice(c,{'call_of_darkness_reborn_response':100 if c.index==darkness.index else -100}) for c in choices]
+                        self.decision_logs[player].record(view,choices,ranked,darkness,self.phase,kind,False,self.resources)
+                        self.respond(player,darkness,actions[darkness.index])
+                        continue
                 if any(c.action=='select_option' for c in choices) and (self.resolving_code or self.activating_code)==86198326:
                     # The script requests ATK (option zero) or DEF (option one)
                     # after selecting the equipped Machine.
