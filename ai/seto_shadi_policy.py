@@ -34,6 +34,25 @@ def stein_value(v,card):
     if any(m.card and m.face_up and m.card.attack>=card.attack for m in v.own):return -10000
     return 110+card.attack/100
 
+def maintain_brutality(v):
+    # The native script charges 1000 LP, not 500.
+    if v.life<=1000 or from_view(v).spell_negated:return False
+    targets=[m for src,enemy,slot,k in v.equip_links if not src and not enemy and k==BRUTALITY
+             for m in v.own if m.slot==slot and m.card and m.face_up]
+    hostile=any(not src and enemy and k==BRUTALITY for src,enemy,slot,k in v.equip_links)
+    # Description-only prompts cannot distinguish duplicate masks.
+    if not targets or hostile:return False
+    from ai.early_rules import projected_incoming
+    for m in targets:
+        weaker=replace(m,card=replace(m.card,attack=max(0,m.card.attack-1000),defense=m.card.defense+1000))
+        without=replace(v,own=tuple(weaker if x.slot==m.slot else x for x in v.own))
+        if projected_incoming(without)>=v.life and projected_incoming(v)<v.life-1000:return True
+        if not m.in_attack:continue
+        if not v.opposing and m.card.attack>=v.opposing_life>weaker.card.attack:return True
+        threat=max((x.card.attack for x in v.opposing if x.card and x.face_up and x.in_attack),default=0)
+        if v.life>=3000 and (not threat or m.card.attack>=threat):return True
+    return False
+
 def value(c,v):
     a=c.action
     code=c.card.code if c.card else c.source_code
@@ -43,8 +62,7 @@ def value(c,v):
         if stein is not None and stein.face_up:
             return 1400 if stein.in_attack else -10000
     if a in ("yes","no") and not v.opponent_turn and (v.effect_code==BRUTALITY or c.source_code==BRUTALITY):
-        targets=[m for src,enemy,slot,k in v.equip_links if not src and not enemy and k==BRUTALITY for m in v.own if m.slot==slot and m.card]
-        keep=v.life>500 and any(m.in_attack and not m.cannot_attack for m in targets) and (v.life>=2000 or any(m.card.attack>=v.opposing_life for m in targets))
+        keep=maintain_brutality(v)
         return 1300 if (a=="yes")==keep else -10000
     if a=="set_spell_trap" and code in TRAPS:
         return -10000 if r.trap_negated or r.trap_prohibited else 70
