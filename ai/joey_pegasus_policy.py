@@ -36,12 +36,16 @@ def value(c,v):
         if v.opponent_turn or limits.monster_negated:return -10000
         own=[m for m in v.own if m.card]
         enemy=[m for m in v.opposing if not m.effect_protection]
-        loss=sum(max(m.card.attack,m.card.defense)/2 for m in own if not m.effect_protection)
+        loss=sum(m.card.attack/2 for m in own if not m.effect_protection)
+        own_value=sum(max(m.card.attack,m.card.defense) for m in own if not m.effect_protection)
         enemy_value=sum(max(m.card.attack,m.card.defense) if m.card else 1200 for m in enemy)
         own_strength=max((m.card.attack for m in own if m.in_attack),default=0)
         enemy_strength=max((m.card.attack for m in enemy if m.card and m.in_attack),default=0)
         if loss>=v.life or not enemy:return -10000
-        return 65 if enemy_value>2*loss+800 and (enemy_strength>own_strength or len(enemy)>len(own)) else -35
+        # A lone Wizard facing a superior board is a reasonable comeback gamble.
+        if enemy_strength>own_strength and len(own)==1 and enemy_value>=1400:
+            return 52
+        return 58 if enemy_value>own_value+400+loss*.4 and (enemy_strength>own_strength or len(enemy)>len(own)) else -35
     if code==WALL:
         if not v.opponent_turn or v.incoming_attacker_slot is None or v.battle_damage_resolved:return -10000
         attacker=next((m for m in v.opposing if m.slot==v.incoming_attacker_slot and m.card),None)
