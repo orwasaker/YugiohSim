@@ -2294,6 +2294,23 @@ class PlayableDuel:
                         self.decision_logs[player].record(view,choices,ranked,wanted,self.phase,kind,False,self.resources)
                         self.respond(player,wanted,actions[wanted.index])
                         continue
+                # Mask of Brutality's native upkeep uses Stringid(id,0).
+                if (self.phase[0]=="standby" and not view.opponent_turn
+                        and (view.effect_code==82432018 or (
+                            not view.effect_code and kind==YES_NO and actions[0].description is not None
+                            and actions[0].description in (82432018<<20,82432018<<4))
+                            or (not view.effect_code and any(c.source_code==82432018 for c in choices)))
+                        and 82432018 in view.own_face_up_backrow
+                        and {c.action for c in choices}=={"yes","no"}):
+                    from ai.seto_shadi_policy import maintain_brutality
+                    keep=maintain_brutality(view)
+                    wanted=next((c for c in choices if c.action==("yes" if keep else "no")),None)
+                    if wanted is not None:
+                        from ai.decks.beatdown import ScoredChoice
+                        ranked=[ScoredChoice(c,{"mask_of_brutality_maintenance":100 if c.index==wanted.index else -100}) for c in choices]
+                        self.decision_logs[player].record(view,choices,ranked,wanted,self.phase,kind,False,self.resources)
+                        self.respond(player,wanted,actions[wanted.index])
+                        continue
                 # Mirror Wall's script asks for 2000 LP at our standby.
                 if (self.phase[0]=="standby" and not view.opponent_turn
                         and view.effect_code==22359980
