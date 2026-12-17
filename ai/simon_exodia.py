@@ -70,6 +70,16 @@ def apply(v,result):
     alternatives=any(x.choice.action in ("normal_summon","set_monster","summon_defense")
         and x.choice.card and x.choice.card.code not in EXODIA and x.score>-1000 for x in result)
     emergency=live and not alternatives and projected_incoming(v)>=v.life
+    # Extra limbs are expendable blockers, but never spend the last copy
+    # merely to reinforce a nonlethal position.
+    from collections import Counter
+    counts=Counter(h.code for h in v.hand)
+    threat=max((m.card.attack for m in v.opposing if m.face_up and m.in_attack
+                and m.card and not m.cannot_attack and not m.disabled),default=0)
+    wall=any(m.card and (m.battle_protection or
+             (m.card.attack if m.in_attack else m.card.defense)>=threat)
+             for m in v.own)
+    duplicate_defense=live and not alternatives and not v.opponent_turn and not v.own and threat>0 and not wall
     limb_available=any(x.choice.action in ('set_monster','summon_defense')
         and x.choice.card and x.choice.card.code in EXODIA-{HEAD} for x in result)
     backup_available=BACKUP in v.own_backrow or any(h.code==BACKUP for h in v.hand) or dict(v.own_deck_counts).get(BACKUP,0)>0
@@ -92,7 +102,10 @@ def apply(v,result):
         if v.effect_code==BACKUP and c.target_zone==16 and not c.opposing_target and code in EXODIA-{HEAD}:
             score(i,max(item.score,100000),"simon_recover_piece")
         if code in EXODIA and c.action in ("normal_summon","set_monster","summon_attack","summon_defense"):
-            if not emergency or c.action in ("normal_summon","summon_attack"):
+            if duplicate_defense and code!=HEAD and counts[code]>1 and c.action in ("set_monster","summon_defense"):
+                passing=max((x.score for x in result if x.choice.action=="end_phase"),default=0)
+                score(i,max(100,passing+1)+c.card.defense/100,"simon_duplicate_limb_blocker")
+            elif not emergency or c.action in ("normal_summon","summon_attack"):
                 score(i,-10000000,"simon_preserve_piece")
             elif c.action in ("set_monster","summon_defense"):
                 if code==HEAD and limb_available:
