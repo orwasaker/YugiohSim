@@ -1933,9 +1933,9 @@ class PlayableDuel:
                 if not groups:
                     raise RuntimeError("No valid material sum in native prompt.")
                 if self.is_ai(player):
-                    from ai.ritual_policy import RITUAL, view_material_cost
+                    from ai.ritual_policy import RITUAL, BOSS_RITUALS, view_material_cost
                     def cost(group):
-                        if self.resolving_code in (RITUAL, CUSTOM_CARD_CODE):
+                        if self.resolving_code in (RITUAL, CUSTOM_CARD_CODE, *BOSS_RITUALS):
                             return sum(view_material_cost(view,self.state.cards.get(raw.candidate_codes[i]),
                                                          raw.targets[i][1],raw.targets[i][2]) for i in group)
                         return sum(hand_value(self.state.cards[raw.candidate_codes[i]], view)
