@@ -53,6 +53,34 @@ def maintain_brutality(v):
         if v.life>=3000 and (not threat or m.card.attack>=threat):return True
     return False
 
+def weakness_rank(v,available=1):
+    """Value only the additional reduction needed for the current attack."""
+    if not v.opponent_turn or not v.battle_active or v.battle_damage_resolved or v.own_battle_protected:
+        return -10000
+    attacker=next((m for m in v.opposing if m.slot==v.incoming_attacker_slot and m.card),None)
+    target=next((m for m in v.own if m.slot==v.incoming_target_slot and m.card),None)
+    if not attacker or available<1:return -10000
+    from ai.chain_defense import pending_links, destroys, ATTACK_STOPS, SINGLE_MONSTER_LOCKS
+    pending=pending_links(v)
+    # A committed removal or attack stop makes further combat boosts wasteful.
+    # Threatening Roar does not cancel an attack already declared.
+    if any((code in ATTACK_STOPS and code!=36361633)
+           or attacker.slot in destroys(v,code,targets)
+           or (code in SINGLE_MONSTER_LOCKS and (True,attacker.slot) in targets)
+           for code,targets in pending):
+        return -10000
+    # The native ATK still excludes unresolved Masks. Count only live own
+    # commitments, including duplicate physical copies, not challenged links.
+    atk=max(0,attacker.card.attack-700*sum(code==WEAKNESS for code,_ in pending))
+    reduced=max(0,atk-700*available)
+    stat=target.card.attack if target and target.in_attack else target.card.defense if target else 0
+    before=max(0,atk-stat) if not target or target.in_attack else 0
+    after=max(0,reduced-stat) if not target or target.in_attack else 0
+    if before>=v.life>after:return 25000
+    if target and target.in_attack and atk>=stat and reduced<stat:return 1300
+    if target and not target.in_attack and atk>stat and reduced<=stat:return 1300
+    return -10000
+
 def value(c,v):
     a=c.action
     code=c.card.code if c.card else c.source_code
@@ -87,19 +115,7 @@ def value(c,v):
             muka=any(h.code==MUKA for h in v.hand) or any(m.card and m.card.code==MUKA for m in v.own)
             return 85 if hand_size>6 or (hand_size>=5 and muka) else -10000
         if code==WEAKNESS:
-            if not v.opponent_turn or not v.battle_active or v.battle_damage_resolved:return -10000
-            attacker=next((m for m in v.opposing if m.slot==v.incoming_attacker_slot and m.card),None)
-            target=next((m for m in v.own if m.slot==v.incoming_target_slot and m.card),None)
-            if not attacker:return -10000
-            atk=attacker.card.attack
-            reduced=max(0,atk-700)
-            stat=target.card.attack if target and target.in_attack else target.card.defense if target else 0
-            before=max(0,atk-stat) if not target or target.in_attack else 0
-            after=max(0,reduced-stat) if not target or target.in_attack else 0
-            if before>=v.life>after:return 25000
-            if target and atk>=stat and reduced<stat:return 1300
-            if target and not target.in_attack and atk>stat and reduced<=stat:return 1300
-            return -10000
+            return weakness_rank(v)
         if code==RECEIVE:return 1300
         if code==CEASEFIRE:
             types=dict(v.card_types)
@@ -127,10 +143,29 @@ def value(c,v):
 def apply(v,result):
     from ai.decks.beatdown import ScoredChoice
     n=active_energy(v)
+    def code_of(choice):
+        return choice.card.code if choice.card else choice.source_code
+    # Count distinct native choices so the first Mask may be committed when
+    # two or more are necessary to cross the survival/combat threshold.
+    masks={item.choice.origin_slot if item.choice.origin_slot is not None else item.choice.index
+           for item in result if item.score>-100000000 and item.choice.action in ("activate","chain")
+           and code_of(item.choice)==WEAKNESS and not card_activation_state(item.choice,v)}
+    # Shared scoring has already applied Mirror Force's threat/lethal rule
+    # and final chain coordination. Prefer a legal, positively scored Force.
+    mirror_score=max((item.score for item in result if item.score>0
+                      and item.choice.action in ("activate","chain")
+                      and code_of(item.choice)==44095762 and not card_activation_state(item.choice,v)),default=0)
+    if mirror_score:
+        from ai.early_defense import mirror_force_rank
+        if mirror_force_rank(v)<=0:mirror_score=0
     for i,item in enumerate(result):
         if item.score<=-100000000:continue
         c=item.choice
         score=value(c,v)
+        if c.action in ("activate","chain") and code_of(c)==WEAKNESS and not card_activation_state(c,v):
+            score=weakness_rank(v,len(masks))
+            if score>0 and mirror_score>0:
+                score=min(score,mirror_score-1)
         if score is not None:
             result[i]=ScoredChoice(c,{"seto_shadi_policy":score})
         # The cost applies to playing cards directly from hand, not attacks
