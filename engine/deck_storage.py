@@ -30,7 +30,6 @@ def read_entries(root=None, *, paths=None):
                     raise ValueError(f"Invalid {section} card IDs")
                 entry[section]=cards
             if not 0<=len(entry["main"])<=60 or len(entry["extra"])>15 or len(entry["side"])>15:
-            if not (6 if is_anime_deck(entry) else 40)<=len(entry["main"])<=60 or len(entry["extra"])>15 or len(entry["side"])>15:
                 raise ValueError("Invalid deck size")
             if key in entries:
                 logging.warning("Duplicate deck ID %s in %s; keeping first file",key,path)
