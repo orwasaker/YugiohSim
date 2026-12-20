@@ -10,6 +10,7 @@ from ai.floodgates import from_view, card_activation_state
 RINGS=frozenset({511000824,511000825,83555666})
 HISTORICAL_RINGS=RINGS-{83555666}
 TRAP_HOLE=4206964
+TORRENTIAL_TRIBUTE=53582587
 MIRROR_FORCE=44095762
 NEGATE_ATTACK=14315573
 WABOKU=12607053
@@ -100,6 +101,13 @@ def coordinate(v,ranked):
         if c.action not in ("activate","chain") or item.score<=-100000000 or card_activation_state(c,v):
             continue
         if code not in TRACKED_TARGETS|ATTACK_STOPS|{MIRROR_FORCE,TWO_PRONGED}|set(v.crush_card_codes):
+            continue
+        # Torrential Tribute already destroys every monster on the field as
+        # part of the same chain. Trap Hole's summon trigger can remain
+        # technically selectable, but chaining it afterward is redundant and
+        # wastes the trap.
+        if code == TRAP_HOLE and any(link_code == TORRENTIAL_TRIBUTE for link_code, _ in pending):
+            veto(i, "trap_hole_redundant_after_torrential")
             continue
         # Determine actual intended scope. Ring may choose between several
         # monsters; only the positively ranked, preferred target is relevant.

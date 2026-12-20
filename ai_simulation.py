@@ -378,6 +378,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--worker",type=Path,help=argparse.SUPPRESS)
     parser.add_argument("--interactive",action="store_true")
+    parser.add_argument("--gui-menu",type=Path,help=argparse.SUPPRESS)
     parser.add_argument("--install",type=Path)
     parser.add_argument("--duels",type=int,default=100)
     parser.add_argument("--player1",default="kaiba_gensaku")
@@ -412,6 +413,9 @@ def main():
     resources = Resources(install)
     load_library(resources)
     menu = deck_menu()
+    if args.gui_menu:
+        write_json(args.gui_menu, {"menu":menu,"settings":previous_test(args,menu) or test_settings(args)})
+        return
     if args.interactive and not args.jobs:
         choose_test(args,menu)
     if not 1 <= args.workers <= 32 or args.timeout < 1 or args.max_turns < 2:

@@ -287,6 +287,22 @@ end
 add_pile_command(0x59530003, LOCATION_DECK)
 add_pile_command(0x59530004, LOCATION_GRAVE)
 
+-- Return up to five random cards from the Graveyard and banished zone to the
+-- Deck.  This is a debug/test action; the native MOVE messages are preserved
+-- so the frontend can animate each departure using the normal pile paths.
+add_command(0x59530042, function()
+    return Duel.GetFieldGroupCount(0, LOCATION_GRAVE|LOCATION_REMOVED, 0) > 0
+end, function()
+    local group = Duel.GetFieldGroup(0, LOCATION_GRAVE|LOCATION_REMOVED, 0)
+    local count = math.min(5, group:GetCount())
+    if count <= 0 then return end
+    local picked = Duel.RandomSelect(0, group, count)
+    -- Send the native Group in one operation; mutating the Group while
+    -- iterating it can invalidate the core's card references and stop a duel.
+    Duel.SendtoDeck(picked, 0, SEQ_DECKTOP, REASON_RULE)
+    Duel.ShuffleDeck(0)
+end)
+
 
 -- Debug-only battle position toggle. Native voluntary reposition commands
 -- cannot be offered twice in a turn or on a newly summoned monster. Use a

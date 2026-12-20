@@ -82,7 +82,8 @@ const SLOT_ACTIONS := ["place", "attack_target", "effect_target", "equip_target"
 const EFFECT_TARGET_ACTIONS := ["effect_target", "equip_target", "grave_target", "effect_group"]
 const GROUP_ACTIONS := ["tribute_group", "discard_group", "effect_group", "hand_to_deck_group"]
 const DEBUG_ACTIONS := ["debug_enable", "debug_disable", "debug_deck", "debug_grave",
-	"debug_take_card", "debug_close_pile", "debug_coin_heads", "debug_coin_tails"]
+	"debug_take_card", "debug_close_pile", "debug_coin_heads", "debug_coin_tails",
+	"shuffle_grave_banish_to_deck"]
 const PRIMARY_BADGES := {"normal_summon": "summon", "tribute_summon": "summon", "activate": "activate"}
 const SET_ACTIONS := ["set_monster", "tribute_set", "set_spell_trap"]
 
@@ -204,6 +205,7 @@ var grave_tribute_list: DuelDeckList
 var house_rule_buttons: Dictionary = {}
 var outside_card_button: Button
 var card_picker_button: Button
+var shuffle_piles_button: Button
 var outside_card_speed := 1.0
 var house_rules_changed := false
 var attack_ready := {}
@@ -357,6 +359,10 @@ func _ready() -> void:
 	card_picker_button.tooltip_text = "Search all installed cards and add one from outside the duel."
 	card_picker_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	card_picker_button.hide()
+	shuffle_piles_button = button_item(control_buttons, "Shuffle GY/Banish", request_shuffle_piles)
+	shuffle_piles_button.tooltip_text = "Shuffle up to five random cards from your Graveyard and banished cards into your Deck."
+	shuffle_piles_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	shuffle_piles_button.hide()
 	get_tree().process_frame.connect(inspect_while_paused)
 	for button in [back_button, options_button, debug_button, chain_button, pause_button, ai_log_button]:
 		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -693,6 +699,12 @@ func open_card_picker(cards: Array) -> void:
 
 func request_outside_card() -> void:
 	var choice := find_action("add_random_spell_trap")
+	if not choice.is_empty():
+		act(choice)
+
+
+func request_shuffle_piles() -> void:
+	var choice := find_action("shuffle_grave_banish_to_deck")
 	if not choice.is_empty():
 		act(choice)
 
@@ -1193,6 +1205,8 @@ func play_visual_events(events: Array, next_board: Array = []) -> void:
 						await get_tree().create_timer(0.40 * effects.playback_scale, false).timeout
 			"hand_to_deck":
 				await animate_hand_to_deck(event, seat)
+			"pile_to_deck":
+				await animate_pile_to_deck(event, seat)
 			"deck_shuffle":
 				await animate_deck_shuffle(seat, int(event.count))
 			"opposing_deck_order":
@@ -3061,6 +3075,29 @@ func animate_hand_to_deck(event: Dictionary, seat: int) -> void:
 	set_deck_top(deck_seat, null)
 
 
+func animate_pile_to_deck(event: Dictionary, seat: int) -> void:
+	var source_location := int(event.source_location)
+	var source: Control
+	if source_location == 16:
+		source = pile_art["grave:%d" % seat]
+		advance_grave_pile({"grave_player": seat, "grave_count": event.grave_count,
+			"card": event.grave_top, "grave_source_slot": event.source_slot})
+	else:
+		source = banish_markers[seat]
+		set_banish_count(seat, int(event.banished_count))
+	var destination: TextureRect = pile_art["deck:%d" % int(event.deck_player)]
+	var face := card_texture(event.card) if event.card != null else card_back
+	if face == null:
+		face = card_back
+	await effects.move_to_pile(face, card_back, effects.center_of(source),
+		effects.center_of(destination), source.size, destination.size,
+		monster_card_angle(seat, true), monster_card_angle(int(event.deck_player), true),
+		DuelEffects.HAND_TO_PILE_TRAVEL)
+	displayed_decks[int(event.deck_player)] = int(event.deck_count)
+	show_deck_count(int(event.deck_player), displayed_decks[int(event.deck_player)])
+	set_deck_top(int(event.deck_player), null)
+
+
 func show_deck_count(seat: int, count: int) -> void:
 	var face: TextureRect = pile_art["deck:%d" % seat]
 	deck_meters[seat].set_amount(count)
@@ -4434,6 +4471,8 @@ func render_duel() -> void:
 	outside_card_button.disabled = find_action("add_random_spell_trap").is_empty()
 	card_picker_button.show()
 	card_picker_button.disabled = outside_card_button.disabled
+	shuffle_piles_button.show()
+	shuffle_piles_button.disabled = find_action("shuffle_grave_banish_to_deck").is_empty()
 	duel_details.reparent(board_surface, false)
 	anchor_to_field(duel_details, Rect2(90, 12, 390, 46))
 	add_phase_sidebar(inspector.surface)
@@ -4468,7 +4507,7 @@ func add_opposing_hand_card(index: int, reflow_existing := true, card = null) ->
 func dock_duel_controls(field_column: Control) -> void:
 	control_buttons.reparent(field_column, false)
 	control_buttons.columns = 1
-	for button in [back_button, options_button, debug_button, chain_button, pause_button, ai_log_button, outside_card_button, card_picker_button] + house_rule_buttons.values():
+	for button in [back_button, options_button, debug_button, chain_button, pause_button, ai_log_button, outside_card_button, card_picker_button, shuffle_piles_button] + house_rule_buttons.values():
 		style_button(button, false, true)
 	for slot in reserved_button_slots:
 		slot.custom_minimum_size.x = 0.0
@@ -4476,7 +4515,7 @@ func dock_duel_controls(field_column: Control) -> void:
 		var edge := field_column.size.x * FIELD_WIDTH_RATIO
 		var width := maxf(1.0, field_column.size.x - edge - DUEL_DOCK_MARGIN * 2.0)
 		control_buttons.position = Vector2(edge + DUEL_DOCK_MARGIN, 12.0)
-		for button: Button in [back_button, options_button, debug_button, chain_button, pause_button, ai_log_button, outside_card_button, card_picker_button] + house_rule_buttons.values():
+		for button: Button in [back_button, options_button, debug_button, chain_button, pause_button, ai_log_button, outside_card_button, card_picker_button, shuffle_piles_button] + house_rule_buttons.values():
 			var label: String = button.text.replace("\n", " ")
 			if button == chain_button:
 				label = "Chain: Normal"
@@ -6381,6 +6420,7 @@ func reset_body(preserve_tribute_markers := false, preserve_pile_list := false) 
 	ai_log_button.hide()
 	outside_card_button.hide()
 	card_picker_button.hide()
+	shuffle_piles_button.hide()
 	for button in house_rule_buttons.values():
 		button.hide()
 	if control_buttons.get_parent() != menu_row:

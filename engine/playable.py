@@ -116,6 +116,7 @@ PRESENT_ACTIONS = {
     "special_summon", "summon_attack", "summon_defense", "summon_set_attack", "summon_set_defense",
     "debug_enable", "debug_disable", "debug_deck", "debug_grave", "debug_take_card",
     "debug_close_pile", "debug_coin_heads", "debug_coin_tails", "add_random_spell_trap",
+    "shuffle_grave_banish_to_deck",
     "effect_group", "grave_target", "equip_target", "search_card", "hand_to_deck_target", "hand_to_deck_group", "opponent_hand_target",
     "announce_race", "announce_number", "sort_deck", "select_option",
 }
@@ -1269,6 +1270,19 @@ class PlayableDuel:
                 if (location, player) != (old_location, old_player) and not backrow_move:
                     self.visual_events.append({"type": "banish_count", "player": old_player,
                                                "count": len(self.banished[old_player]), "slot": slot})
+            if location == LOCATION_DECK and old_location in (LOCATION_GRAVE, LOCATION_REMOVED):
+                # Dedicated pile-return event used by the debug pile shuffle.
+                # It keeps the card face-up while leaving the GY/banished pile,
+                # then the frontend flips it face-down during deck travel.
+                grave_count = len(state.graves[old_player]) if old_location == LOCATION_GRAVE else None
+                grave_top = self.describe(state.graves[old_player][-1]) if old_location == LOCATION_GRAVE and state.graves[old_player] else None
+                self.visual_events.append({"type": "pile_to_deck", "player": old_player,
+                    "source_location": old_location, "source_slot": slot,
+                    "card": self.describe(state.cards[code]), "deck_player": player,
+                    "deck_count": self.deck_sizes[player],
+                    "deck_top": new_slot == self.deck_sizes[player] - 1,
+                    "grave_count": grave_count, "grave_top": grave_top,
+                    "banished_count": len(self.banished[old_player]) if old_location == LOCATION_REMOVED else None})
             if location == LOCATION_REMOVED:
                 self.banished[player].insert(new_slot, (code, bool(pos & FACE_UP)))
                 if (old_location, old_player) != (location, player):
@@ -2403,6 +2417,31 @@ class PlayableDuel:
                 if self.ai_exodia_decks[player] and self.ai_policies[player]=="current":
                     from ai.simon_exodia import apply as apply_exodia
                     ranked = apply_exodia(view, ranked)
+                # Nimble Momonga's battle-destruction effect explicitly
+                # permits up to two copies to be Special Summoned from the
+                # Deck.  This is a mandatory AI preference: accept the
+                # optional summon and fill the native group with the maximum
+                # number of legal Momongas, rather than relying on the
+                # generic minimum-selection fallback.
+                if (self.resolving_code or self.activating_code or view.effect_code) == 22567609:
+                    adjusted = []
+                    for item in ranked:
+                        raw = actions[item.choice.index]
+                        choice = item.choice
+                        if choice.action == "yes":
+                            item = replace(item, contributions={**item.contributions,
+                                "nimble_momonga_summon": 10000000})
+                        elif choice.action == "select_group" and raw.selection_bounds is not None:
+                            lo, hi = raw.selection_bounds
+                            candidates = tuple(i for i, code in enumerate(raw.candidate_codes)
+                                               if code == 22567609 and raw.targets[i][:2] == (player, LOCATION_DECK))
+                            if len(candidates) >= lo:
+                                picked = candidates[:min(hi, len(candidates))]
+                                item = replace(item, choice=replace(choice, slots=picked),
+                                    contributions={**item.contributions,
+                                        "nimble_momonga_summon": 10000000 + len(picked)})
+                        adjusted.append(item)
+                    ranked = adjusted
             if repeat_signature is not None:
                 ranked=[replace(item,contributions={"repeated_attack_no_progress":-1000000000})
                         if item.choice.action=="attack" and self.ai_optional_repeats[repeat_signature,actions[item.choice.index].response]>=2

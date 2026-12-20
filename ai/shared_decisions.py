@@ -1171,6 +1171,87 @@ def _prepare_normal_summons(v,result):
         result[i]=_with_score(result[i],max(result[i].score,priority),"normal_summon_before_offensive_battle")
 
 
+def _set_weak_non_attackers(v,result):
+    """Set sub-1000 ATK monsters when there is no intended attack.
+
+    A weak body should not be exposed face-up merely to spend the Normal
+    Summon.  Keep the face-up line available when it has a concrete legal
+    attack (directly or against a weaker opposing monster); otherwise prefer
+    the matching face-down set choice.
+    """
+    if v.opponent_turn or not v.normal_available:
+        return
+    from ai.decks.beatdown import has_viable_target
+    sets = {item.choice.card.code: item for item in result
+            if item.choice.action == "set_monster" and item.choice.card}
+    for i, item in enumerate(result):
+        c = item.choice
+        if c.action != "normal_summon" or not c.card or c.card.attack >= 1000:
+            continue
+        # A direct attack is a concrete offensive plan when the opposing
+        # field is empty; otherwise require a favorable target.
+        intends_attack = bool(v.battle_available and
+                              ((not v.opposing) or has_viable_target(c.card, v)))
+        if intends_attack:
+            continue
+        set_item = sets.get(c.card.code)
+        if set_item is None:
+            continue
+        result[i] = _with_score(item, -10000000, "set_weak_non_attacker")
+        result[set_item.choice.index] = _with_score(
+            set_item, max(set_item.score, item.score + 0.1),
+            "set_weak_non_attacker")
+
+
+def _penguin_soldier_policy(v,result):
+    """Use Penguin Soldier only when it has a useful bounce target.
+
+    With no opposing monster, flipping it is pure exposure.  When its effect
+    is resolving, prefer returning Penguin Soldier itself so it can be set or
+    flipped again later, rather than returning an unrelated own monster.
+    """
+    from ai.simon_exodia import PENGUIN
+    for i, item in enumerate(result):
+        c = item.choice
+        code = c.card.code if c.card else c.source_code
+        if c.action in ("activate", "chain") and code == PENGUIN:
+            # Penguin Soldier is not part of the small legacy FLIP_MONSTERS
+            # set used by generic beatdown scoring, so give its legal trigger
+            # an explicit activation preference whenever it has a target.
+            has_target = bool(v.own or v.opposing)
+            result[i] = _with_score(item, 10000000 if has_target else -10000000,
+                                    "penguin_bounce_available")
+        if c.action == "reposition" and c.card and c.card.code == PENGUIN and not v.opposing:
+            result[i] = _with_score(item, -10000000, "penguin_no_opposing_target")
+        if v.effect_code != PENGUIN:
+            continue
+        if c.action in ("effect_target", "select_card", "select_toggle") and c.target_zone == 4:
+            if not c.opposing_target and c.card and c.card.code == PENGUIN:
+                result[i] = _with_score(item, max(item.score, 10000000),
+                                        "penguin_recycle_self")
+            elif not c.opposing_target:
+                result[i] = _with_score(item, min(item.score, -10000000),
+                                        "penguin_prefer_self_recycle")
+
+
+def _preserve_stronger_attack_position(v,result):
+    """Never turn an attack-locked monster into its weaker statistic.
+
+    Effects such as Paralyzing Potion can set ``cannot_attack`` without
+    changing the monster's useful ATK position.  The lock is not, by itself,
+    a reason to expose a lower DEF value.
+    """
+    row = {m.slot: m for m in v.own}
+    for i, item in enumerate(result):
+        c = item.choice
+        m = row.get(c.slot)
+        if (c.action == "reposition" and m is not None and m.in_attack
+                and m.cannot_attack and m.card is not None
+                and m.card.defense < m.card.attack):
+            result[i] = _with_score(item, -10000000,
+                                    "keep_attack_position_when_defense_weaker")
+
+
 def _safer_unknown_probe(v,result):
     # Weakest adequate attacker, not the weakest possible attacker.
     # Do not override known matchups or direct-attack effects.
@@ -1647,6 +1728,9 @@ def apply_shared_preferences(v,ranked,profile=None,plan_intents=None):
     _kk_preferences(v,result)
     _prepare_attack_positions(v,result)
     _prepare_normal_summons(v,result)
+    _set_weak_non_attackers(v,result)
+    _penguin_soldier_policy(v,result)
+    _preserve_stronger_attack_position(v,result)
     _safer_unknown_probe(v,result)
     _kuriboh_policy(v,result)
     _prefer_cheaper_lethal_removal(v,result)

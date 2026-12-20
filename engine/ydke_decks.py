@@ -35,8 +35,8 @@ def decode_ydke(link):
 
 def validate_deck(sections, resources):
     main, extra, side = sections
-    if not 40 <= len(main) <= 60 or len(extra) > 15 or len(side) > 15:
-        raise ValueError("Deck requires 40–60 Main cards and at most 15 each in Extra and Side.")
+    if not 0 <= len(main) <= 60 or len(extra) > 15 or len(side) > 15:
+        raise ValueError("Deck allows 0–60 Main cards and at most 15 each in Extra and Side.")
     errors = []
     for code in set(main + extra + side):
         card = resources.cards.get(code)

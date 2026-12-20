@@ -26,7 +26,7 @@ def read_entries(root=None, *, paths=None):
                 if not isinstance(cards,list) or any(type(c)!=int or c<=0 for c in cards):
                     raise ValueError(f"Invalid {section} card IDs")
                 entry[section]=cards
-            if not 40<=len(entry["main"])<=60 or len(entry["extra"])>15 or len(entry["side"])>15:
+            if not 0<=len(entry["main"])<=60 or len(entry["extra"])>15 or len(entry["side"])>15:
                 raise ValueError("Invalid deck size")
             if key in entries:
                 logging.warning("Duplicate deck ID %s in %s; keeping first file",key,path)
