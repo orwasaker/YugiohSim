@@ -9,7 +9,7 @@ from collections import Counter
 from pathlib import Path
 import logging
 import re
-from .deck_storage import DECK_ROOT, read_entries, save_entry
+from .deck_storage import DECK_ROOT, read_entries, save_entry, is_anime_deck
 
 LIBRARY_PATH = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "YugiohSim" / "imported_decks.json"
 IMPORTED = {}
@@ -33,10 +33,11 @@ def decode_ydke(link):
         result.append([code for (code,) in struct.iter_unpack("<I", raw)])
     return result
 
-def validate_deck(sections, resources):
+def validate_deck(sections, resources, *, allow_short=False):
     main, extra, side = sections
-    if not 40 <= len(main) <= 60 or len(extra) > 15 or len(side) > 15:
-        raise ValueError("Deck requires 40–60 Main cards and at most 15 each in Extra and Side.")
+    minimum = 6 if allow_short else 40
+    if not minimum <= len(main) <= 60 or len(extra) > 15 or len(side) > 15:
+        raise ValueError(f"Deck requires {minimum}–60 Main cards and at most 15 each in Extra and Side.")
     errors = []
     for code in set(main + extra + side):
         card = resources.cards.get(code)
@@ -75,7 +76,7 @@ def load_library(resources):
     for key,entry in read_entries(DECK_ROOT).items():
         if entry["kind"] not in ("imported", "wc2004"):continue
         try:
-            validate_deck([entry[k] for k in ("main","extra","side")],resources)
+            validate_deck([entry[k] for k in ("main","extra","side")],resources, allow_short=is_anime_deck(entry))
             IMPORTED[key]=entry
         except (ValueError,KeyError,TypeError) as exc:
             logging.warning("Skipping imported deck %s: %s",key,exc)
@@ -116,8 +117,8 @@ def overwrite_deck(key, link, resources):
     if key not in entries:
         raise ValueError("This deck has no editable source file. Use Save As Copy.")
     sections = decode_ydke(link)
-    validate_deck(sections, resources)
     entry = dict(entries[key])
+    validate_deck(sections, resources, allow_short=is_anime_deck(entry))
     if entry["kind"] == "wc2004":
         from .wc2004 import validate_trunk_deck
         validate_trunk_deck(sections, resources)

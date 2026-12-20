@@ -7,6 +7,9 @@ from pathlib import Path
 DECK_ROOT=Path(os.environ.get("YUGIOH_DECKS_DIR",str(Path(__file__).resolve().parent.parent/"decks")))
 KINDS={"kaiba","yugi","imported","wc2004"}
 
+def is_anime_deck(entry):
+    return entry.get("kind") == "imported" and entry.get("anime_deck") is True
+
 def read_entries(root=None, *, paths=None):
     root=Path(root) if root is not None else DECK_ROOT
     entries={}
@@ -26,7 +29,7 @@ def read_entries(root=None, *, paths=None):
                 if not isinstance(cards,list) or any(type(c)!=int or c<=0 for c in cards):
                     raise ValueError(f"Invalid {section} card IDs")
                 entry[section]=cards
-            if not 40<=len(entry["main"])<=60 or len(entry["extra"])>15 or len(entry["side"])>15:
+            if not (6 if is_anime_deck(entry) else 40)<=len(entry["main"])<=60 or len(entry["extra"])>15 or len(entry["side"])>15:
                 raise ValueError("Invalid deck size")
             if key in entries:
                 logging.warning("Duplicate deck ID %s in %s; keeping first file",key,path)
